@@ -1,4 +1,7 @@
-import { afterAll, beforeAll, beforeEach, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest';
+import { inventoryForecast } from '../src/domain/candy-forecast.ts';
+import { initialState } from '../src/domain/initial.ts';
+import { dispatchNotifications, telegramTick } from '../src/server/telegram.ts';
 import { PgBackend } from './support/backend.ts';
 import { admin, NOW } from './support/fixture.ts';
 let root: PgBackend, store: PgBackend, branch: string;
@@ -11,7 +14,9 @@ afterAll(async () => {
   await root?.db.close();
 });
 beforeEach(async () => {
+  vi.restoreAllMocks();
   await root.db.exec('delete from public.notifications;delete from private.notification_dispatch;');
+  await root.db.exec('delete from private.telegram_once;delete from private.telegram_forecast_cache;');
 });
 async function seed() {
   const id = crypto.randomUUID();
@@ -99,4 +104,93 @@ it('cada nueva resolución tiene cinco intentos como máximo', async () => {
     }
     expect(await store.security('telegram_resolutions')).toEqual([]);
   }
+});
+
+it('un minuto sin novedades conserva la revisión y nunca carga el historial', async () => {
+  await root.db.exec(`update public.settings set data=data||'{"v4Enabled":true}'::jsonb`);
+  const before = await store.revision();
+  const load = vi.spyOn(PgBackend.prototype, 'load').mockRejectedValue(new Error('Historial prohibido'));
+  await telegramTick(root, {}, 'https://test.invalid');
+  const after = await store.revision();
+  await telegramTick(root, {}, 'https://test.invalid');
+  expect(await store.revision()).toBe(after);
+  expect(after).toBeGreaterThanOrEqual(before);
+  expect(load).not.toHaveBeenCalled();
+  await dispatchNotifications(store, {}, 'https://test.invalid');
+  expect(load).not.toHaveBeenCalled();
+});
+
+it('el pronóstico agregado coincide con el historial, se reutiliza y detecta cambios', async () => {
+  const full = (await store.load()).state;
+  const context = await store.security('telegram_context', { at: NOW });
+  const bounded = { ...initialState(), ...context.state };
+  expect(inventoryForecast(bounded, NOW, context.forecast)).toEqual(inventoryForecast(full, NOW));
+  await store.security('telegram_prepare', { notices: [], forecastKey: context.forecastKey });
+  expect((await store.security('telegram_context', { at: NOW })).forecast).toBeNull();
+  await root.db.exec(`update public.settings set data=jsonb_set(data,'{cashLimit}','123456')`);
+  expect((await store.security('telegram_context', { at: NOW })).forecast).not.toBeNull();
+  expect((await store.security('telegram_context', { at: '2026-10-24T16:00:00Z' })).forecast).not.toBeNull();
+});
+
+it('el resumen se calcula una vez por día y la preparación vacía conserva la revisión', async () => {
+  const at = '2026-10-23T23:30:00-05:00';
+  expect((await store.security('telegram_context', { at })).summary).toBe(true);
+  const id = crypto.randomUUID();
+  await store.security('telegram_prepare', {
+    notices: [{ id, key: 'resumen:2026-10-23', type: 'resumen', at, text: 'Resumen' }],
+  });
+  expect((await store.security('telegram_context', { at })).summary).toBe(false);
+  const revision = await store.revision();
+  await store.security('telegram_prepare', { notices: [] });
+  expect(await store.revision()).toBe(revision);
+});
+
+it('el agregado conserva el saldo del arqueo base y el consumo diario por artículo', async () => {
+  const countId = crypto.randomUUID();
+  const article = 'supply:pitillo-cuchara';
+  await root.db.query('insert into public.counts(id,branch_id,data) values($1,$2,$3)', [
+    countId,
+    branch,
+    { id: countId, items: { [article]: 100 } },
+  ]);
+  await root.db.query(`update public.settings set data=data||$1`, [
+    { rehearsalBaseline: { at: NOW, countId } },
+  ]);
+  for (const [at, quantity, reason, referenceId] of [
+    ['2026-10-22T12:00:00Z', 50, 'delivery', ''],
+    [NOW, 100, 'audit_adjustment', countId],
+    ['2026-10-23T18:00:00Z', -5, 'open_supply', ''],
+    ['2026-10-23T19:00:00Z', -7, 'open_supply', ''],
+  ] as const) {
+    const id = crypto.randomUUID();
+    await root.db.query('insert into public.stock(id,branch_id,data) values($1,$2,$3)', [
+      id,
+      branch,
+      { id, article, at, quantity, reason, referenceId },
+    ]);
+  }
+  const at = '2026-10-24T16:00:00Z';
+  const full = (await store.load()).state;
+  const context = await store.security('telegram_context', { at });
+  expect(context.forecast.balances[article]).toBe(88);
+  expect(inventoryForecast({ ...initialState(), ...context.state }, at, context.forecast)).toEqual(
+    inventoryForecast(full, at),
+  );
+});
+
+it('la merma vencida cambia una sola vez y avisa a las cajas mediante la revisión', async () => {
+  const id = crypto.randomUUID();
+  await root.db.query('insert into public.requests(id,branch_id,data) values($1,$2,$3)', [
+    id,
+    branch,
+    { id, type: 'damage', at: '2020-01-01T00:00:00Z', merma: { state: 'open', history: [] } },
+  ]);
+  const revision = await store.revision();
+  await store.security('telegram_prepare', { notices: [] });
+  expect(await store.revision()).toBe(revision + 1);
+  const row = (await root.db.query<any>('select data from public.requests where id=$1', [id])).rows[0].data;
+  expect(row.merma.state).toBe('lost');
+  expect(row.merma.history).toHaveLength(1);
+  await store.security('telegram_prepare', { notices: [] });
+  expect(await store.revision()).toBe(revision + 1);
 });

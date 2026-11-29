@@ -1,11 +1,15 @@
 import type { State } from './types.ts';
 import { businessDay } from './business-date.ts';
 import { articles, stockBalances } from './engine.ts';
-export function inventoryForecast(state: State, at: string) {
+export function inventoryForecast(
+  state: State,
+  at: string,
+  aggregate?: { balances: Record<string, number>; consumption: State['stock'] },
+) {
   const day = businessDay(at),
     today = Date.parse(day + 'T12:00:00Z');
   return articles(state).map((c) => {
-    const recent = state.stock.filter(
+    const recent = (aggregate?.consumption ?? state.stock).filter(
       (m) =>
         m.article === c.id &&
         [
@@ -34,7 +38,7 @@ export function inventoryForecast(state: State, at: string) {
         )
       : 28;
     const fallback = total / observed;
-    const balance = stockBalances(state)[c.id] ?? 0;
+    const balance = (aggregate?.balances ?? stockBalances(state))[c.id] ?? 0;
     let remaining = balance,
       days = 0;
     if (total > 0)
