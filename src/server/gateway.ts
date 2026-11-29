@@ -649,6 +649,7 @@ export function createGateway(options: GatewayOptions) {
         if (body.visible === true) {
           assert(
             !shiftBlocksSales(shift) ||
+              shift.v4ClosingStarted ||
               closingNeedsRecount(shift) ||
               (body.blind !== true &&
                 shift.blindClosing?.status === 'ready' &&

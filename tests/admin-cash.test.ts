@@ -1,4 +1,4 @@
-import { shiftCountArticles, stockBalances } from '../src/domain/engine.ts';
+import { shiftCountArticles, stockBalances, visibleClosingArticles } from '../src/domain/engine.ts';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { createGateway } from '../src/server/gateway.ts';
 import { blindCountArticles, locationBalance } from '../src/domain/engine.ts';
@@ -150,6 +150,42 @@ it.each([admin, owner])(
     expect((await db.devices()).find((d) => d.primary)).toEqual(primary);
   },
 );
+
+it('continúa el cierre v4 al día siguiente sin repetir la apertura ya contada', async () => {
+  await db.db.query('update public.settings set data=data||$1', [{ v4Enabled: true }]);
+  const opening = await accepted('request_shift', { base: 0 });
+  const shiftId = opening.result.referenceId;
+  await accepted('submit_blind_count', {
+    kind: 'opening',
+    shiftId,
+    cash: 0,
+    items: countedItems(fixture()),
+    attempt: 1,
+  });
+  const original = (await db.load()).state;
+  gateway = createGateway({
+    backend: db,
+    allowedOrigins: [],
+    now: () => new Date('2026-10-24T16:00:00.000Z'),
+  });
+  await accepted('v4', { action: 'start_closing', shiftId });
+  const preview = await request('closing-preview', { shiftId, visible: true, blind: true });
+  expect(preview.status, JSON.stringify(preview.body)).toBe(200);
+  expect((await request('closing-preview', { shiftId, visible: true, blind: true }, other)).status).toBe(403);
+  const state = (await db.load()).state;
+  await accepted('submit_blind_count', {
+    kind: 'closing',
+    shiftId,
+    cash: 0,
+    attempt: 1,
+    blind: true,
+    items: Object.fromEntries(visibleClosingArticles(state, state.shifts[0]).map(({ id }) => [id, 0])),
+  });
+  const closed = (await db.load()).state;
+  expect(closed.shifts[0].blindClosing?.status).toBe('ready');
+  expect(closed.shifts[0].openingCountId).toBe(original.shifts[0].openingCountId);
+  expect(closed.counts.find((c) => c.id === original.shifts[0].openingCountId)).toEqual(original.counts[0]);
+});
 
 it('el encargado abre con un conteo ciego y apoyo no puede abrir caja', async () => {
   expect((await send('request_shift', {}, support)).result.status).toBe('conflict');

@@ -1,4 +1,5 @@
 import type { Order, State } from './types.ts';
+import { currentMerma } from './mermas.ts';
 import { currentPayments, isSale, paymentTotals, salePayments } from './payment-methods.ts';
 import { additionsTotal } from './additions.ts';
 import { hasAlcohol, lineFlavorIds, orderedFlavors } from './flavors.ts';
@@ -80,7 +81,7 @@ export function dashboardData(state: State, filter: DashboardFilter) {
     .filter((e) => e.status === 'approved' && matchesShift(e.shiftId) && inRange(e.at))
     .reduce((n, e) => n + e.amount, 0);
   const losses = state.requests.filter(
-    (r) => r.merma && !r.merma.superseded && matchesShift(r.merma.shiftId) && inRange(r.at),
+    (r) => currentMerma(state, r) && matchesShift(r.merma!.shiftId) && inRange(r.at),
   );
   const lossCost = losses.reduce((n, r) => n + r.merma!.quantity * r.merma!.unitCost, 0);
   const lossRecovered = losses.reduce(

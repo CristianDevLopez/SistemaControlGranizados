@@ -4,6 +4,7 @@ import { isSale, salePayments } from '../domain/payment-methods.ts';
 import { componentCost, logistics } from '../domain/v4-catalog.ts';
 import { lineTotal } from '../domain/pricing.ts';
 import type { State } from '../domain/types.ts';
+import { currentMerma } from '../domain/mermas.ts';
 
 export interface ExportRange {
   from: string;
@@ -218,6 +219,7 @@ export function v4ExportRows(state: State, range?: ExportRange) {
         fecha_utc: r.at,
         fecha_colombia: colombiaDate(r.at),
         ...r.merma,
+        anteriorAlReinicio: !currentMerma(state, r),
         costo: r.merma!.quantity * r.merma!.unitCost,
         recuperado: r.merma!.recoveries.reduce((n, x) => n + x.amount, 0),
         perdida_neta:

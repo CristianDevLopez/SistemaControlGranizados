@@ -127,6 +127,30 @@ test('Mermas muestra las cuatro cifras y Telegram permite editar el destino', as
   });
 });
 
+test('el reinicio de mermas separa el historial del conteo vigente', async ({ page, request }) => {
+  await request.post('http://127.0.0.1:5180/reset', { data: { v4: true, v4LossReset: true } });
+  await login(page);
+  await nav(page, 'Revisiones');
+  await page.getByRole('button', { name: 'Mermas', exact: true }).click();
+  const total = page.locator('.stat').filter({ hasText: 'Mermas del período' });
+  await expect(total).toContainText('100');
+  await expect(total).not.toContainText('700');
+  await expect(page.getByRole('button', { name: 'Conciliar', exact: true })).toHaveCount(1);
+  await expect(page.getByRole('button', { name: 'Conciliar', exact: true })).toBeEnabled();
+  await page.getByRole('button', { name: 'Ver historial anterior al reinicio' }).click();
+  await expect(page.getByRole('heading', { name: /Historial anterior al reinicio/ })).toBeVisible();
+  await expect(total).toContainText('700');
+  await expect(page.getByRole('button', { name: 'Conciliar', exact: true })).toBeDisabled();
+  await page.getByRole('button', { name: 'Volver al conteo vigente' }).click();
+  await expect(total).toContainText('100');
+  await page.reload();
+  await expect(page.getByRole('heading', { name: 'Hagamos un gran día.' })).toBeVisible();
+  await nav(page, 'Revisiones');
+  await page.getByRole('button', { name: 'Mermas', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Ver historial anterior al reinicio' })).toBeVisible();
+  await expect(total).toContainText('100');
+});
+
 test('el empleado ve las cantidades anunciadas y confirma solo lo que llegó bueno', async ({
   page,
   request,

@@ -15,6 +15,7 @@ export interface ExpenseCategory {
   adminOnly?: boolean;
 }
 export interface V4Settings {
+  lossTrackingFrom?: string;
   candyConvertedAt?: string;
   candies?: Candy[];
   recipes?: Record<ID, Record<string, number>>;

@@ -3,6 +3,7 @@ import { hasPermission, isShiftCashier } from './access.ts';
 import { candies, candyRecipe, additionRecipe, componentCost, expenseCategories } from './v4-catalog.ts';
 import type { Actor, Command, Count, Order, State } from './types.ts';
 import type { Merma } from './v4-types.ts';
+import { currentMerma, inLossPeriod } from './mermas.ts';
 import { closingProposal, resolveClosing } from './v4-closing.ts';
 
 export type V4Context = { state: State; command: Command; actor: Actor; at: string };
@@ -662,6 +663,7 @@ function reconcile(ctx: V4Context) {
     p = command.payload as Record<string, any>;
   const request = state.requests.find((r) => r.id === p.mermaId && r.merma && !r.merma.superseded);
   assert(request?.merma, 'Merma no disponible.');
+  assert(currentMerma(state, request), 'Esta merma pertenece al historial anterior al reinicio.');
   const m = request.merma,
     notes = v4Note(p.notes);
   if (p.kind === 'loss' || p.kind === 'reopen') {
@@ -697,7 +699,9 @@ function reconcile(ctx: V4Context) {
           .filter((r) => r.from === p.surplusCountId)
           .reduce((n, r) => n + r.quantity, 0);
         assert(
-          count && (count.differences?.[m.article] ?? 0) - used >= qty,
+          count &&
+            inLossPeriod(state, count.cutoffAt ?? count.at) &&
+            (count.differences?.[m.article] ?? 0) - used >= qty,
           'El sobrante disponible no cubre la recuperación.',
         );
       } else v4Move(ctx, m.article, qty, 'merma_recovery', request.id);

@@ -1,0 +1,36 @@
+import { businessDay } from './business-date.ts';
+import type { Request, State } from './types.ts';
+
+export const lossTrackingFrom = (state: State) => state.settings[0].v4?.lossTrackingFrom;
+
+export function inLossPeriod(state: State, at: string) {
+  const from = lossTrackingFrom(state);
+  return !from || businessDay(at) >= from;
+}
+
+// Use the original operation date even when an administrator reviews it later.
+export function mermaDate(state: State, request: Request): string {
+  const m = request.merma;
+  if (!m) return request.at;
+  const count = state.counts.find((c) => c.id === m.sourceId);
+  const original = count?.revisesId ? state.counts.find((c) => c.id === count.revisesId) : count;
+  const shiftCount =
+    m.type === 'Cierre' && m.shiftId && !m.orderId
+      ? state.counts.find((c) => c.shiftId === m.shiftId && c.kind === 'closing' && !c.revisesId)
+      : undefined;
+  const source = original ?? shiftCount;
+  const order = m.orderId ? state.orders.find((o) => o.id === m.orderId) : undefined;
+  return (
+    source?.cutoffAt ??
+    source?.at ??
+    state.receipts.find((r) => r.id === m.receiptId)?.at ??
+    state.requests.find((r) => r.id === m.sourceId)?.at ??
+    order?.originalAt ??
+    order?.createdAt ??
+    request.at
+  );
+}
+
+export function currentMerma(state: State, request: Request) {
+  return !!request.merma && !request.merma.superseded && inLossPeriod(state, mermaDate(state, request));
+}

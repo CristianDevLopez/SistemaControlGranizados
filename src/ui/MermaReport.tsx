@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { businessDay, periodStart } from '../domain/business-date.ts';
 import { visibleCounts } from '../domain/closing-archive.ts';
+import { inLossPeriod } from '../domain/mermas.ts';
 import { articles, compensatedInventory, countHasDifferences } from '../domain/engine.ts';
 import { useApp } from '../lib/store.tsx';
 import { Empty, Panel, date, money } from './components.tsx';
@@ -12,7 +13,9 @@ export function MermaReport({ onTurn }: { onTurn: (id: string) => void }) {
   const [article, setArticle] = useState('');
   const catalog = articles(state);
   const counts = visibleCounts(state).filter(
-    (count) => periodStart(businessDay(count.cutoffAt ?? count.at), period) === periodStart(day, period),
+    (count) =>
+      inLossPeriod(state, count.cutoffAt ?? count.at) &&
+      periodStart(businessDay(count.cutoffAt ?? count.at), period) === periodStart(day, period),
   );
   const countIds = new Set(counts.map((count) => count.id));
   const rows = new Map<

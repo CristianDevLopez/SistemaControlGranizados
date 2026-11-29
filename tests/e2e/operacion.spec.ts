@@ -859,13 +859,18 @@ for (const seller of [support, admin])
       await incoming.click();
       await expect(cash.locator('.cart-meta')).toContainText(seller.name);
       const name = cash.getByLabel('Nombre del pedido (opcional)');
+      const sync = cash.getByRole('button', { name: 'Estado de sincronización' });
       await name.fill('');
       await cash.getByRole('button', { name: 'Guardar nombre', exact: true }).click();
       await expect(cash.getByRole('heading', { name: /^Pedido #[A-Z0-9]+$/ })).toBeVisible();
+      await expect(sync).toContainText('Sincronizado');
       await name.fill('María González');
       await cash.getByRole('button', { name: 'Guardar nombre', exact: true }).click();
       await expect(cash.getByRole('heading', { name: /^Pedido #.* · María González$/ })).toBeVisible();
+      await expect(sync).toContainText('Sincronizado');
       await cash.getByRole('button', { name: 'Aumentar cantidad', exact: true }).click();
+      await expect(cash.locator('.cart-line-bottom .quantity-control span')).toHaveText('2');
+      await expect(sync).toContainText('Sincronizado');
       await expect(cash.locator('.cart-total')).toContainText('28.000');
       await cash.getByRole('button', { name: 'Cobrar y entregar', exact: true }).click();
       await expect(cash.getByText(/Venta registrada/)).toBeVisible();
