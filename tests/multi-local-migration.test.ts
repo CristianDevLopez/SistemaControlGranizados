@@ -71,7 +71,9 @@ it('convierte las bolsas existentes conservando la identidad de cada movimiento'
     );
     const folder = new URL('../supabase/migrations/', import.meta.url);
     const files = (await readdir(folder)).filter((f) => f.endsWith('.sql')).sort();
-    for (const file of files.slice(0, -1)) await db.exec(await readFile(new URL(file, folder), 'utf8'));
+    const conversionIndex = files.findIndex((file) => file.endsWith('_dexter_v4.sql'));
+    for (const file of files.slice(0, conversionIndex))
+      await db.exec(await readFile(new URL(file, folder), 'utf8'));
     const branch = (await db.query<any>('select private.legacy_branch() as id')).rows[0].id;
     for (const article of ['supply:gomas-gusanitos', 'supply:bombones', 'supply:minichicles']) {
       const id = crypto.randomUUID();
@@ -89,7 +91,8 @@ it('convierte las bolsas existentes conservando la identidad de cada movimiento'
         },
       ]);
     }
-    await db.exec(await readFile(new URL(files.at(-1)!, folder), 'utf8'));
+    for (const file of files.slice(conversionIndex))
+      await db.exec(await readFile(new URL(file, folder), 'utf8'));
     const result = await db.query<any>(
       "select data->>'article' as article,sum((data->>'quantity')::numeric)::float as quantity from public.stock group by 1 order by 1",
     );
