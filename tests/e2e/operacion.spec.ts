@@ -1036,7 +1036,7 @@ test('admin aprueba permisos y revisa diferencias ciegas y transferencias', asyn
   await page.getByRole('button', { name: 'Revisar turno', exact: true }).click();
   const review = page.getByRole('dialog');
   await expect(review).toContainText('Verificada por');
-  await expect(review.getByRole('columnheader', { name: 'Corrección del admin' })).toBeVisible();
+  await expect(review.getByRole('columnheader', { name: 'Conteo final del administrador' })).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath('revision-cierre.png'), fullPage: true });
   await review.getByRole('button', { name: 'Confirmar sin ajustar inventario', exact: true }).click();
   await expect(review).toContainText('Inventario por verificar');
@@ -1172,8 +1172,9 @@ test('comparte un QR legible y canjea dos de tres cortesías sin consumir la sob
     .click();
   const image = page.getByRole('dialog').getByRole('img');
   await expect(image).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Compartir código', exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Compartir QR', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Compartir', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Descargar QR', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Copiar código', exact: true })).toBeVisible();
   const pixels = await image.evaluate((img: HTMLImageElement) => {
     const canvas = document.createElement('canvas');
     canvas.width = img.naturalWidth;
