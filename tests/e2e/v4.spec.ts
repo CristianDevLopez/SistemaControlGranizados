@@ -184,6 +184,8 @@ test('Versus ofrece subir de 12 a 16 y aplica automáticamente la campaña', asy
   await page.getByRole('button', { name: 'Mini 12 onzas', exact: true }).click();
   await page.locator('.flavor-card').filter({ hasText: 'Sabor de prueba con licor' }).click();
   await page.getByRole('button', { name: 'Cambiar a 16', exact: true }).click();
+  await expect(page.locator('.cart-line-head small').first()).toContainText('16 oz · Con licor');
+  await expect(page.getByRole('button', { name: 'Estado de sincronización' })).toContainText('Sincronizado');
   await page.getByRole('button', { name: 'Cobrar y entregar', exact: true }).click();
   await expect(page.getByText(/Venta registrada/)).toBeVisible();
   const s = (await snapshot(request)).state as State;
