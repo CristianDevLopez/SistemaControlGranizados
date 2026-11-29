@@ -1067,8 +1067,12 @@ test('ofrece dos promociones excluyentes y guarda el descuento en Pedidos', asyn
   await page.getByRole('button', { name: 'Medio 16 onzas', exact: true }).click();
   await page.locator('.flavor-card').filter({ hasText: 'Sabor de prueba con licor' }).click();
   const add = page.getByRole('button', { name: 'Aumentar cantidad', exact: true });
+  const quantity = page.locator('.cart-line-bottom .quantity-control span');
+  await expect(quantity).toHaveText('1');
   await add.click();
+  await expect(quantity).toHaveText('2');
   await add.click();
+  await expect(quantity).toHaveText('3');
   await page.getByRole('button', { name: 'Revisar cobro', exact: true }).click();
   const dialog = page.getByRole('dialog');
   const three = dialog.getByRole('checkbox', { name: /Promoción 3x2/ });
