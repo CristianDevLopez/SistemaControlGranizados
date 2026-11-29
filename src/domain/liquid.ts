@@ -2,6 +2,7 @@ import { orderedFlavors } from './flavors.ts';
 import { addDays } from './business-date.ts';
 import { fortnight } from './reconciliation.ts';
 import type { State } from './types.ts';
+import { lossTrackingFrom } from './mermas.ts';
 export function liquidReconciliation(state: State) {
   return orderedFlavors(state.flavors).map((flavor) => {
     const bags = state.bags.filter((b) => b.flavorId === flavor.id),
@@ -49,6 +50,7 @@ export function liquidReconciliation(state: State) {
 
 export function liquidFortnight(state: State, day: string, now = new Date()) {
   const period = fortnight(day);
+  const trackingFrom = lossTrackingFrom(state);
   const midnight = (value: string) => Date.parse(`${value}T00:00:00-05:00`);
   const bagAlert = state.settings[0].bagOunces * 0.9;
   const history: ReturnType<typeof fortnight>[] = [];
@@ -104,7 +106,11 @@ export function liquidFortnight(state: State, day: string, now = new Date()) {
       return { measured, ounces: measured ? 0 : Math.max(0, estimate) };
     };
     const interval = (bounds: ReturnType<typeof fortnight>) => {
-      const start = midnight(bounds.from);
+      const start = midnight(
+        trackingFrom && bounds.until > trackingFrom && bounds.from < trackingFrom
+          ? trackingFrom
+          : bounds.from,
+      );
       const end = Math.min(midnight(bounds.until), now.getTime());
       const opening = boundary(start);
       const closing = boundary(end);
@@ -120,7 +126,10 @@ export function liquidFortnight(state: State, day: string, now = new Date()) {
       return { ...flow, opening, closing, unexplained, ratio, available, nearBag };
     };
     const row = interval(period);
-    const historical = history.map(interval).filter((entry) => entry.ratio !== null && !entry.nearBag);
+    const historical = history
+      .filter((bounds) => !trackingFrom || bounds.from >= trackingFrom)
+      .map(interval)
+      .filter((entry) => entry.ratio !== null && !entry.nearBag);
     const tolerance =
       state.settings[0].liquidTolerance ??
       (historical.length >= 2

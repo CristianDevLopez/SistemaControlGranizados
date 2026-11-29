@@ -28,7 +28,7 @@ for (const account of [
     page,
     request,
   }, testInfo) => {
-    await request.post('http://127.0.0.1:5180/reset', { data: { emptyCash: true } });
+    await request.post('http://127.0.0.1:5180/reset', { data: { emptyCash: true, v4: true } });
     await page.goto('/');
     await page.getByRole('button', { name: 'Administrador', exact: true }).click();
     await page.getByLabel('Correo electrónico').fill(account.email);
@@ -97,9 +97,10 @@ for (const account of [
     await submitCashDistribution(page, '26.000');
     await nav(page, 'Revisiones');
     await page.getByRole('button', { name: 'Revisar turno', exact: true }).click();
+    await expect(page.getByRole('dialog')).toContainText('Otro administrador debe confirmar tu cierre.');
     await expect(
       page.getByRole('button', { name: 'Confirmar y ajustar inventario', exact: true }),
-    ).toBeDisabled();
+    ).toHaveCount(0);
     await page.getByRole('dialog').getByRole('button', { name: 'Cerrar', exact: true }).click();
     await nav(page, 'Turno y caja');
     await expect(page.getByRole('button', { name: 'Iniciar caja', exact: true })).toBeVisible();

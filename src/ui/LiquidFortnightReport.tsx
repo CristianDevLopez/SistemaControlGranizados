@@ -3,6 +3,7 @@ import { addDays, businessDay } from '../domain/business-date.ts';
 import { liquidFortnight } from '../domain/liquid.ts';
 import { fortnight } from '../domain/reconciliation.ts';
 import type { State } from '../domain/types.ts';
+import { lossTrackingFrom } from '../domain/mermas.ts';
 import { Badge, Empty } from './components.tsx';
 
 const format = new Intl.NumberFormat('es-CO', { maximumFractionDigits: 2 });
@@ -13,6 +14,8 @@ export function LiquidFortnightReport({ state }: { state: State }) {
   const today = businessDay();
   const [day, setDay] = useState(today);
   const { from, until } = fortnight(day);
+  const trackingFrom = lossTrackingFrom(state);
+  const displayedFrom = trackingFrom && until > trackingFrom && from < trackingFrom ? trackingFrom : from;
   const rows = useMemo(
     () =>
       liquidFortnight(state, day).filter(
@@ -39,7 +42,7 @@ export function LiquidFortnightReport({ state }: { state: State }) {
         />
       </label>
       <p>
-        {from} a {addDays(until, -1)}. Las onzas servidas incluyen ventas, cortesías y otras entregas
+        {displayedFrom} a {addDays(until, -1)}. Las onzas servidas incluyen ventas, cortesías y otras entregas
         registradas. El saldo estimado indica que hay líquido pendiente de verificar al corte.
       </p>
       {rows.length ? (
