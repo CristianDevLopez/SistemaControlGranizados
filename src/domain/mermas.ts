@@ -15,7 +15,7 @@ export function mermaDate(state: State, request: Request): string {
   const count = state.counts.find((c) => c.id === m.sourceId);
   const original = count?.revisesId ? state.counts.find((c) => c.id === count.revisesId) : count;
   const shiftCount =
-    m.type === 'Cierre' && m.shiftId && !m.orderId
+    ['Cierre', 'Efectivo'].includes(m.type) && m.shiftId && !m.orderId
       ? state.counts.find((c) => c.shiftId === m.shiftId && c.kind === 'closing' && !c.revisesId)
       : undefined;
   const source = original ?? shiftCount;
@@ -32,5 +32,9 @@ export function mermaDate(state: State, request: Request): string {
 }
 
 export function currentMerma(state: State, request: Request) {
-  return !!request.merma && !request.merma.superseded && inLossPeriod(state, mermaDate(state, request));
+  return (
+    !!request.merma &&
+    !request.merma.superseded &&
+    inLossPeriod(state, request.merma.posterior ? request.at : mermaDate(state, request))
+  );
 }
