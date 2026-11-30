@@ -194,3 +194,33 @@ it('la merma vencida cambia una sola vez y avisa a las cajas mediante la revisiÃ
   await store.security('telegram_prepare', { notices: [] });
   expect(await store.revision()).toBe(revision + 1);
 });
+
+it('apagar Telegram excluye el local del programador y evita reclamar avisos o cargar contexto', async () => {
+  const id = await seed();
+  const original = await store.security('telegram_settings');
+  await root.db.exec(
+    "create schema if not exists cron; create table if not exists cron.job(jobname text primary key,active boolean); insert into cron.job values('dexter-v4-minute',true) on conflict(jobname) do update set active=true;",
+  );
+  await root.db.query('update public.settings set data=data||$1 where branch_id=$2', [
+    { v4Enabled: true, v4: { ...original.v4, telegram: { ...original.v4?.telegram, enabled: false } } },
+    branch,
+  ]);
+  const security = vi.spyOn(PgBackend.prototype, 'security');
+  await telegramTick(root, {}, 'https://test.invalid');
+  await dispatchNotifications(store, {}, 'https://test.invalid');
+  expect(
+    security.mock.calls.some(([action]) => action === 'telegram_context' || action === 'notifications_claim'),
+  ).toBe(false);
+  expect(await store.security('notifications_claim')).toEqual([]);
+  expect(
+    (await root.db.query<any>("select active from cron.job where jobname='dexter-v4-minute'")).rows[0].active,
+  ).toBe(false);
+  await store.security('notification_retry', { id });
+  expect(
+    (await root.db.query<any>('select count(*)::int as n from private.notification_dispatch')).rows[0].n,
+  ).toBe(0);
+  await root.db.query('update public.settings set data=$1 where branch_id=$2', [original, branch]);
+  expect(
+    (await root.db.query<any>("select active from cron.job where jobname='dexter-v4-minute'")).rows[0].active,
+  ).toBe(true);
+});

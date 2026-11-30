@@ -1,6 +1,7 @@
+import { GlobalCountDialog } from './V5Inventory.tsx';
 import { turnMoneyCards } from '../domain/employee-view.ts';
 import { businessDay } from '../domain/business-date.ts';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Plus, ClipboardCheck, ShieldCheck, Wallet } from 'lucide-react';
 import { useApp } from '../lib/store.tsx';
 import { parseMoney } from '../lib/money.ts';
@@ -38,9 +39,9 @@ import {
 } from './components.tsx';
 
 const closingModes: Record<ClosingCountMode, string> = {
-  cash: 'Efectivo, medios de pago y vasos',
-  simple: 'Efectivo, medios de pago y vasos',
-  full: 'Efectivo, medios de pago y vasos',
+  cash: 'Cierre básico',
+  simple: 'Cierre básico',
+  full: 'Cierre básico',
 };
 
 function closingModeLabel(shift: Shift) {
@@ -353,6 +354,21 @@ function OpeningCountDialog({
   ).filter((a) => !request || request.items.includes(a.id));
   const cash = request?.cash !== false || (kind === 'audit' && !list.length);
   const attempt = kind === 'opening' && shift.blindOpening?.status === 'recount' ? 2 : 1;
+  const [expectedOpening, setExpectedOpening] = useState<{ cash: number; items: Record<string, number> }>();
+  useEffect(() => {
+    if (attempt !== 2) return;
+    let active = true;
+    api<{ cash: number; items: Record<string, number> }>('opening-preview', { shiftId: shift.id })
+      .then((value) => {
+        if (active) setExpectedOpening(value);
+      })
+      .catch((error: Error) => {
+        if (active) setError(error.message);
+      });
+    return () => {
+      active = false;
+    };
+  }, [attempt, shift.id]);
   const title =
     kind === 'opening_audit' || (kind === 'audit' && state.settings[0].auditRequest?.opening)
       ? 'Arqueo de apertura'
@@ -368,10 +384,12 @@ function OpeningCountDialog({
     (kind === 'audit' && state.settings[0].auditRequest?.opening && !shift.openingCountId)
       ? (state.settings[0].openingChecklist ?? [])
       : [];
+  if (kind === 'opening' && shift.v5GlobalStatus === 'counting')
+    return <GlobalCountDialog shift={shift} onClose={onClose} />;
   return (
     <Modal title={attempt === 2 ? `${title} · Recuento` : title} onClose={onClose}>
       {kind === 'opening' && shift.blindOpening?.depth && (
-        <p>{shift.blindOpening.depth === 'deep' ? 'Conteo profundo' : 'Conteo sencillo'}</p>
+        <p>{shift.blindOpening.depth === 'deep' ? 'Arqueo configurado' : 'Conteo de apertura'}</p>
       )}
       <form
         className="fields-form"
@@ -432,6 +450,7 @@ function OpeningCountDialog({
           <label className="field">
             <span>Efectivo contado *</span>
             <MoneyInput name="cash" required />
+            {expectedOpening && <small>Debería haber {money(expectedOpening.cash)}</small>}
           </label>
         )}
         <div className="count-list">
@@ -439,6 +458,7 @@ function OpeningCountDialog({
             <label key={article.id}>
               <span>
                 {article.name}
+                {expectedOpening && <small>Debería haber {expectedOpening.items[article.id] ?? 0}</small>}
                 <small>
                   {article.id.startsWith('cup:')
                     ? 'Vasos sueltos'
@@ -794,6 +814,7 @@ function EmployeeCash() {
 
 export function Cash({ onRequests }: { onRequests: () => void }) {
   const { actor, state } = useApp().data!;
+  const [globalOpen, setGlobalOpen] = useState(false);
   const active = state.shifts.find((shift) => shift.status === 'open');
   const pendingPaymentChange =
     !!active &&
@@ -807,6 +828,13 @@ export function Cash({ onRequests }: { onRequests: () => void }) {
       : !!state.paymentChangeOrderIds?.length);
   return (
     <div className="page-stack">
+      {active?.v5GlobalStatus === 'counting' && (
+        <button className="button primary" onClick={() => setGlobalOpen(true)}>
+          Contar arqueo global
+        </button>
+      )}
+      {globalOpen && active && <GlobalCountDialog shift={active} onClose={() => setGlobalOpen(false)} />}
+
       {pendingPaymentChange && (
         <div className="notice warning">
           <span>Hay cambios de medio de pago pendientes en este turno. Revísalos antes de cuadrar.</span>
@@ -908,7 +936,7 @@ function AdminCash() {
           )
         }
       >
-        {admin && nextOpeningAudit && <p className="notice info">Próxima apertura · Conteo profundo</p>}
+        {admin && nextOpeningAudit && <p className="notice info">Arqueo programado para apertura</p>}
         {active ? (
           <>
             <div className="shift-summary">

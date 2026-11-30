@@ -9,6 +9,7 @@ import {
   type ReactNode,
 } from 'react';
 import { applyCommand, syncOrderId } from '../domain/engine.ts';
+import { orderSyncIntent } from '../domain/sync-reconciliation.ts';
 import { employeeView, operatingShift } from '../domain/employee-view.ts';
 import {
   type Actor,
@@ -154,6 +155,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const preview = useRef<Role | null>(null);
   const current = useRef<Snapshot | null>(null),
     syncLock = useRef(false),
+    syncReviewChecked = useRef(''),
     syncDone = useRef<Promise<void>>(Promise.resolve()),
     commandLock = useRef<Promise<unknown>>(Promise.resolve()),
     live = useRef(true),
@@ -409,6 +411,20 @@ export function AppProvider({ children }: { children: ReactNode }) {
         const checkingReview = entries.some((entry) => entry.status === 'conflict');
         let full = entries.some((entry) => entry.status === 'acknowledged');
         if (checkingReview) {
+          const requestIds = entries
+            .filter((entry) => entry.status === 'conflict' && entry.reviewRecorded)
+            .slice(0, 100)
+            .map((entry) => entry.id);
+          const checkKey = JSON.stringify([
+            current.current?.actor.branchId,
+            current.current?.actor.id,
+            current.current?.revision,
+            requestIds,
+          ]);
+          if (requestIds.length && (manual || syncReviewChecked.current !== checkKey)) {
+            await api('sync-check', { requestIds });
+            syncReviewChecked.current = checkKey;
+          }
           await refresh(full);
           full = false;
           entries = await queued();
@@ -559,6 +575,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
           };
           const orderId = syncOrderId(command);
           const payment = type === 'pay' || type === 'redeem_coupon';
+          const sourceOrder = snapshot.state.orders.find((order) => order.id === orderId);
+          if (sourceOrder && ['pay', 'deliver'].includes(type))
+            command.payload.syncIntent = orderSyncIntent(sourceOrder, command);
           if (orderId) {
             const queued = (await db.outbox.toArray()).filter(
               (entry) =>
@@ -566,7 +585,35 @@ export function AppProvider({ children }: { children: ReactNode }) {
                 awaitsSync(entry) &&
                 syncOrderId(entry.command) === orderId,
             );
+            if (
+              !isOnline &&
+              type !== 'create_order' &&
+              !queued.some((entry) => entry.command.type === 'create_order' && entry.status === 'pending')
+            )
+              throw new Error(
+                'Sin conexión solo puedes editar y cobrar pedidos nuevos creados en este equipo. El pedido compartido queda en consulta.',
+              );
+            if (
+              isOnline &&
+              type !== 'create_order' &&
+              !queued.some((entry) => entry.command.type === 'create_order' && entry.status === 'pending')
+            ) {
+              const lease = await api<{ allowed: boolean; owner?: string }>('order-lease', {
+                orderId,
+                action: 'acquire',
+              });
+              if (!lease.allowed)
+                throw new Error(
+                  'Este pedido lo está editando ' +
+                    (lease.owner ?? 'otro equipo') +
+                    '. Espera a que termine.',
+                );
+            }
             const conflict = queued.find((entry) => entry.status === 'conflict');
+            if (!payment && queued.some((entry) => ['pay', 'redeem_coupon'].includes(entry.command.type)))
+              throw new Error(
+                'El cobro de este pedido está pendiente de confirmación. Sincroniza antes de editarlo o registrar otra entrega.',
+              );
             if (conflict)
               throw new Error(
                 `Este pedido tiene la operación ${conflict.sequence} por conciliar. Revisa Estado de sincronización.`,
@@ -601,6 +648,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
             next =
               snapshot.actor.role === 'admin' ? applied.state : employeeView(applied.state, snapshot.actor);
             result = applied.result;
+          }
+          if (type === 'update_order') {
+            const intendedOrder = next.orders.find((order) => order.id === orderId);
+            if (intendedOrder) command.payload.syncIntent = orderSyncIntent(intendedOrder, command);
           }
           await db.transaction('rw', db.meta, db.outbox, async () => {
             await db.outbox.add({

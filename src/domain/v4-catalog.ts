@@ -103,19 +103,26 @@ export function promotionMessage(p: Promotion, coupon: Coupon, state: State) {
   );
 }
 export function candyRecipe(state: State, sizeId: string): Record<string, number> {
+  const active = new Set(
+    candies(state)
+      .filter((c) => c.active !== false)
+      .map((c) => c.id),
+  );
   const configured = state.settings[0].v4?.recipes?.[sizeId];
-  if (configured) return configured;
+  if (configured) return Object.fromEntries(Object.entries(configured).filter(([id]) => active.has(id)));
   const size = state.sizes.find((s) => s.id === sizeId);
   const cooler = size?.cups === 0;
-  return {
-    'supply:minichicles': cooler ? 6 : (size?.ounces ?? 0) >= 24 ? 2 : 1,
-    'supply:gomas-gusanitos': cooler ? 12 : (size?.ounces ?? 0) >= 20 ? 3 : 2,
-    'supply:cintas': cooler ? 6 : 1,
-    'supply:bombones': cooler ? 6 : 1,
-  };
+  return Object.fromEntries(
+    Object.entries({
+      'supply:minichicles': cooler ? 6 : (size?.ounces ?? 0) >= 24 ? 2 : 1,
+      'supply:gomas-gusanitos': cooler ? 12 : (size?.ounces ?? 0) >= 20 ? 3 : 2,
+      'supply:cintas': cooler ? 6 : 1,
+      'supply:bombones': cooler ? 6 : 1,
+    }).filter(([id]) => active.has(id)),
+  );
 }
 export function additionRecipe(state: State, id: string): Record<string, number> {
-  return (
+  const recipe =
     state.settings[0].v4?.additionRecipes?.[id] ??
     (
       {
@@ -131,11 +138,23 @@ export function additionRecipe(state: State, id: string): Record<string, number>
         },
       } as Record<string, Record<string, number>>
     )[id] ??
-    {}
+    {};
+  const active = new Set(
+    candies(state)
+      .filter((c) => c.active !== false)
+      .map((c) => c.id),
   );
+  return Object.fromEntries(Object.entries(recipe).filter(([id]) => active.has(id)));
 }
 export function componentCost(state: State, article: string, at: string): number | null {
   const candy = candies(state).find((c) => c.id === article);
+  if (candy) {
+    const lot = state.bags
+      .filter((b) => b.candyLot?.candyId === article && !b.voidedAt && b.openedAt <= at)
+      .sort((a, b) => b.openedAt.localeCompare(a.openedAt))[0];
+    if (lot?.candyLot) return lot.candyLot.unitCost;
+  }
+
   const candidates = state.shipments.filter((s) => s.at <= at).sort((a, b) => b.at.localeCompare(a.at));
   for (const shipment of candidates) {
     const direct = shipment.items.find((i) => i.article === article);

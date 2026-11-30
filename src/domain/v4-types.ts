@@ -1,6 +1,7 @@
 import type { Bag, Count, ID, Order, Package, Payment, StockMovement } from './types.ts';
 
 export interface Candy {
+  active?: boolean;
   id: string;
   name: string;
   unit: 'unidades' | 'oz' | 'g';
@@ -26,15 +27,18 @@ export interface V4Settings {
   expenseCategories?: ExpenseCategory[];
   expensesMigratedAt?: string;
   telegram?: {
+    enabled?: boolean;
+    mentions?: Record<string, string>;
     groups: { id: string; name: string; chatId: string }[];
     rules: Record<string, { enabled: boolean; groupId: string }>;
     dailyTime: string;
   };
 }
 export interface Merma {
+  posterior?: boolean;
   costMissing?: boolean;
   superseded?: boolean;
-  type: 'Cierre' | 'Transporte' | 'Daños' | 'Dulces';
+  type: 'Cierre' | 'Efectivo' | 'Transporte' | 'Daños' | 'Dulces';
   article: string;
   quantity: number;
   unitCost: number;
@@ -59,6 +63,13 @@ export interface Merma {
   history: { by: ID; at: string; notes: string }[];
 }
 export interface ClosingProposal {
+  appliedEmployeeCount?: boolean;
+  posterior?: boolean;
+  findings?: Record<string, number>;
+  adjustToday?: boolean;
+  evidenceId?: string;
+  evidenceNotes?: string;
+  reconcileTo?: Record<string, string>;
   corrections: Record<string, unknown>[];
   commandId: ID;
   openingIds: ID[];

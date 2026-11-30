@@ -29,6 +29,8 @@ const categories: Partial<Record<Request['type'], keyof typeof requestCategories
   change: 'changes',
   shift_explanation: 'shifts',
   difference: 'shifts',
+  void: 'shifts',
+  unpaid: 'shifts',
   sync: 'sync',
 };
 
@@ -67,7 +69,9 @@ export function adminRequests(state: State) {
         category:
           item.type === 'courtesy_excess' || item.change?.kind === 'save_promotion'
             ? 'promotions'
-            : item.change?.kind === 'correct_inventory' ||
+            : (item.type === 'difference' &&
+                  state.counts.some((c) => c.id === item.referenceId && c.global)) ||
+                item.change?.kind === 'correct_inventory' ||
                 item.change?.kind === 'open_package' ||
                 item.change?.kind === 'open_bag'
               ? 'operations'
@@ -90,6 +94,7 @@ export function adminRequests(state: State) {
     }
     for (const count of reviewCounts(state, item)) {
       if (
+        count.global ||
         count.kind !== 'audit' ||
         item.blindOpening?.auditCountIds?.includes(count.id) ||
         !Object.keys(count.items).length ||

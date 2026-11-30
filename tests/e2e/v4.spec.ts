@@ -1,5 +1,5 @@
 import { expect, test, type Page, type APIRequestContext } from '@playwright/test';
-import { admin, cashier, cmd, ids } from '../support/fixture.ts';
+import { admin, other, cashier, cmd, ids } from '../support/fixture.ts';
 import { physicalArticles } from '../../src/domain/engine.ts';
 import type { CommandType, State } from '../../src/domain/types.ts';
 const gateway = 'http://127.0.0.1:5180/dexter';
@@ -49,6 +49,7 @@ test.beforeEach(async ({ request }) => {
 });
 test('el admin configura dulces, busca todas las existencias y exporta un rango colombiano', async ({
   page,
+  request,
 }) => {
   await login(page);
   await nav(page, 'Configuración');
@@ -60,6 +61,11 @@ test('el admin configura dulces, busca todas las existencias y exporta un rango 
   await form.getByLabel('Cuánto trae una bolsa').fill('50');
   await form.getByRole('button', { name: 'Guardar', exact: true }).click();
   await expect(form).toHaveCount(0);
+  const proposal = (await snapshot(request)).state.requests.find(
+    (r: any) => r.change?.command.payload.action === 'candy',
+  );
+  await execute(request, 'resolve_change', { requestId: proposal.id, approve: true }, other);
+  await page.reload();
   await nav(page, 'Inventario');
   await page.getByRole('textbox', { name: 'Buscar en todo el inventario' }).fill('caramelo');
   await expect(page.getByRole('row').filter({ hasText: 'Caramelo de prueba' })).toBeVisible();
@@ -217,4 +223,84 @@ test('Versus ofrece subir de 12 a 16 y aplica automáticamente la campaña', asy
   expect(s.sizes.find((size) => size.id === sale.lines[0].sizeId)?.ounces).toBe(16);
   expect(sale.total).toBe(s.sizes.find((size) => size.ounces === 12)!.alcoholPrice);
   expect(sale.lines[0].appliedRules?.[0].promotion.versus).toEqual({ a: ids.flavor, b: ids.plain });
+});
+
+test('el arqueo global cuenta máquinas y paquetes, conserva el primer intento y activa la referencia con otro admin', async ({
+  page,
+  request,
+  browser,
+}) => {
+  await execute(request, 'start_audit', { shiftId: ids.shift, mode: 'full', global: true });
+  await login(page, 'caja@test.invalid');
+  await nav(page, 'Mi turno');
+  for (const attempt of [1, 2]) {
+    await page.getByRole('button', { name: 'Contar arqueo global', exact: true }).click();
+    const dialog = page.getByRole('dialog');
+    await expect(
+      dialog.getByRole('heading', {
+        name: attempt === 1 ? 'Arqueo global a ciegas' : 'Segundo arqueo global',
+      }),
+    ).toBeVisible();
+    if (attempt === 1) await expect(dialog.getByText(/Debería haber/)).toHaveCount(0);
+    else await expect(dialog.getByText(/Debería haber.*20.000/)).toBeVisible();
+    await dialog.getByLabel('Efectivo contado', { exact: false }).fill('20.000');
+    for (const input of await dialog.getByRole('spinbutton').all()) await input.fill('4');
+    for (const select of await dialog.getByRole('combobox').all()) await select.selectOption('0.5');
+    await dialog.getByRole('button', { name: 'Enviar arqueo' }).click();
+    await expect(dialog).toHaveCount(0);
+  }
+  const context = await browser.newContext({ viewport: page.viewportSize() ?? undefined });
+  try {
+    const reviewer = await context.newPage();
+    await login(reviewer);
+    await nav(reviewer, 'Revisiones');
+    await reviewer
+      .locator('[aria-label="Categorías de revisión"]')
+      .getByRole('button', { name: /^Inventario/ })
+      .click();
+    await expect(reviewer.getByText('Primer conteo a ciegas', { exact: true })).toBeVisible();
+    await reviewer.getByRole('button', { name: 'Aceptar explicación', exact: true }).click();
+    const dialog = reviewer.getByRole('dialog');
+    await dialog
+      .getByRole('checkbox', { name: 'Elegir este arqueo como nueva referencia de inventario' })
+      .check();
+    await dialog.getByLabel('Motivo de la revisión').fill('Existencias y niveles verificados físicamente.');
+    await dialog.getByRole('button', { name: 'Guardar', exact: true }).click();
+    await expect(dialog).toHaveCount(0);
+    const final = (await snapshot(request)).state;
+    expect(final.settings[0].v5.activatedAt).toBeTruthy();
+    expect(final.counts.filter((c: any) => c.global && !c.revisesId)).toHaveLength(2);
+    await nav(reviewer, 'Inventario');
+    await reviewer.getByRole('button', { name: 'Abrir paquete de dulce', exact: true }).click();
+    await reviewer.getByRole('dialog').getByRole('combobox').selectOption('supply:cintas');
+    await reviewer.getByRole('dialog').getByRole('button', { name: 'Guardar', exact: true }).click();
+    await expect(reviewer.getByRole('dialog')).toHaveCount(0);
+    expect(
+      (await snapshot(request)).state.bags.some((b: any) => b.candyLot?.candyId === 'supply:cintas'),
+    ).toBe(true);
+  } finally {
+    await context.close();
+  }
+});
+
+test('el pedido reservado por otro equipo se muestra en consulta', async ({ page, request }) => {
+  const result = await execute(
+    request,
+    'create_order',
+    { lines: [{ sizeId: (await snapshot(request)).state.sizes[0].id, flavorId: ids.flavor, quantity: 1 }] },
+    cashier,
+  );
+  const reserve = await request.post(gateway + '/order-lease', {
+    headers,
+    data: { orderId: result.referenceId, action: 'acquire' },
+  });
+  expect((await reserve.json()).allowed).toBe(true);
+  await login(page, 'caja@test.invalid');
+  await page.getByRole('button', { name: 'Ver pedidos abiertos', exact: true }).click();
+  await page.locator('.open-order-picker button').filter({ hasText: cashier.name }).click();
+  await expect(
+    page.getByText('Este pedido lo está editando Administrador de prueba. Se muestra en consulta.'),
+  ).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Cobrar y entregar', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Abrir otro pedido', exact: true })).toBeVisible();
 });

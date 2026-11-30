@@ -3,7 +3,7 @@ import { articles, stockBalances } from '../domain/engine.ts';
 import { candies } from '../domain/v4-catalog.ts';
 import { inventoryForecast } from '../domain/candy-forecast.ts';
 import { useApp } from '../lib/store.tsx';
-import { FieldsForm, Modal, Panel } from './components.tsx';
+import { FieldsForm, Modal, Panel, date } from './components.tsx';
 export function V4Stock({ onCorrect }: { onCorrect: () => void }) {
   const app = useApp(),
     { state } = app.data!;
@@ -20,7 +20,7 @@ export function V4Stock({ onCorrect }: { onCorrect: () => void }) {
     (category === 'bags' && id.startsWith('sealed_bag:')) ||
     (category === 'coolers' && ['nevera', 'coronita'].includes(id)) ||
     (category === 'supplies' && id.startsWith('supply:') && !candyIds.has(id)) ||
-    (category === 'candies' && candyIds.has(id));
+    (category === 'candies' && (id.startsWith('candy_pack:') || candyIds.has(id)));
   const normalized = query
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
@@ -29,6 +29,7 @@ export function V4Stock({ onCorrect }: { onCorrect: () => void }) {
   const rows = articles(state).filter(
     (a) =>
       matches(a.id) &&
+      (state.settings[0].v5?.activatedAt ? !candyIds.has(a.id) : !a.id.startsWith('candy_pack:')) &&
       a.name
         .normalize('NFD')
         .replace(/[\u0300-\u036f]/g, '')
@@ -73,7 +74,9 @@ export function V4Stock({ onCorrect }: { onCorrect: () => void }) {
           <thead>
             <tr>
               <th>Artículo</th>
-              <th>Saldo</th>
+              <th>Saldo teórico</th>
+              <th>Último conteo</th>
+              <th>Variación desde el conteo</th>
               <th>Unidad</th>
               <th>Duración estimada</th>
               <th />
@@ -82,14 +85,35 @@ export function V4Stock({ onCorrect }: { onCorrect: () => void }) {
           <tbody>
             {rows.map((a) => {
               const forecast = forecasts.find((f) => f.id === a.id);
+              const lastCount = state.counts
+                .filter((c) => Object.hasOwn(c.items, a.id))
+                .sort((left, right) =>
+                  (right.cutoffAt ?? right.at).localeCompare(left.cutoffAt ?? left.at),
+                )[0];
               return (
                 <tr key={a.id}>
                   <th>{a.name}</th>
-                  <td>{Number((balances[a.id] ?? 0).toFixed(3))}</td>
+                  <td className={(balances[a.id] ?? 0) < 0 ? 'form-error' : undefined}>
+                    {Number((balances[a.id] ?? 0).toFixed(3))}
+                    {a.id.startsWith('liquid:') && <small>Estimado</small>}
+                  </td>
+                  <td>
+                    {lastCount ? (
+                      <>
+                        {lastCount.items[a.id]}
+                        <small>{date(lastCount.cutoffAt ?? lastCount.at)}</small>
+                      </>
+                    ) : (
+                      'Sin conteo'
+                    )}
+                  </td>
+                  <td>
+                    {lastCount ? Number(((balances[a.id] ?? 0) - lastCount.items[a.id]).toFixed(3)) : '—'}
+                  </td>
                   <td>{a.unit}</td>
                   <td>{forecast?.until ?? 'Sin historial suficiente'}</td>
                   <td>
-                    {candyIds.has(a.id) && (
+                    {!state.settings[0].v5?.activatedAt && candyIds.has(a.id) && (
                       <button
                         className="text-button"
                         onClick={() => {

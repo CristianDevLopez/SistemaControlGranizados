@@ -175,7 +175,7 @@ export function V4Mermas() {
           </div>
         ))}
       <div className="tabs">
-        {['Todas', 'Cierre', 'Transporte', 'Daños', 'Dulces'].map((value) => (
+        {['Todas', 'Cierre', 'Efectivo', 'Transporte', 'Daños', 'Dulces'].map((value) => (
           <button key={value} className={type === value ? 'active' : ''} onClick={() => setType(value)}>
             {value}
           </button>

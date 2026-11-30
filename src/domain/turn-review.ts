@@ -41,6 +41,7 @@ export function reviewIsPending(state: State, shift: Shift) {
   if (
     counts.some(
       (count) =>
+        !count.global &&
         count.kind === 'audit' &&
         countHasDifferences(count) &&
         !shift.operationsReview?.countResolutions?.[count.id],

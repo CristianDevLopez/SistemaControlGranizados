@@ -1,5 +1,8 @@
+import { businessDay } from './business-date.ts';
+import { compareRecordedOrder, matchingSyncRequests, markSyncMatched } from './sync-reconciliation.ts';
+import { presentations, packageArticle } from './v5-inventory.ts';
 import { supplies } from './supplies.ts';
-import { applyV4, finishV4 } from './v4-runtime.ts';
+import { applyV4, finishV4, activateScheduledCatalog } from './v4-runtime.ts';
 import { candies, expenseCategories, verificationText } from './v4-catalog.ts';
 import { COOLER_SIZE_ID, initialState } from './initial.ts';
 import { employeeView } from './employee-view.ts';
@@ -165,21 +168,26 @@ export function approvedInventoryUpdatesSince(state: State, count: Count) {
 
 export function stockBalances(state: State, at?: string): Record<string, number> {
   const baseline = state.settings[0]?.rehearsalBaseline;
+  const baselineAt = Date.parse(baseline?.at ?? '');
+  const until = at ? Date.parse(at) : Infinity;
   const baselineCount =
-    baseline && (!at || at >= baseline.at)
-      ? state.counts.find((count) => count.id === baseline.countId)
-      : undefined;
+    baseline && until >= baselineAt ? state.counts.find((count) => count.id === baseline.countId) : undefined;
   const balances: Record<string, number> = Object.fromEntries(
     Object.entries(baselineCount?.items ?? {}).filter(([key]) => !isLegacyCoolerArticle(key)),
   );
   for (const movement of state.stock) {
-    if (isLegacyCoolerArticle(movement.article) || (at && movement.at > at)) continue;
+    const movementAt = Date.parse(movement.at);
+    if (isLegacyCoolerArticle(movement.article) || movementAt > until) continue;
     if (
       baseline &&
       baselineCount &&
       Object.hasOwn(baselineCount.items, movement.article) &&
-      (movement.at <= baseline.at ||
-        (movement.referenceId === baselineCount.id && movement.reason === 'audit_adjustment'))
+      ((baselineCount.global && baselineCount.stockEventIds
+        ? movementAt < baselineAt ||
+          (movementAt === baselineAt && baselineCount.stockEventIds.includes(movement.eventId))
+        : movementAt <= baselineAt) ||
+        ([baselineCount.id, baselineCount.revisesId].includes(movement.referenceId) &&
+          movement.reason === 'audit_adjustment'))
     )
       continue;
     balances[movement.article] = (balances[movement.article] ?? 0) + movement.quantity;
@@ -199,6 +207,11 @@ export function articles(state: State): { id: string; name: string; unit: string
     { id: 'nevera', name: 'Neveras', unit: 'unidades' },
     { id: 'coronita', name: 'Coronitas', unit: 'unidades' },
     ...supplies(state),
+    ...presentations(state).map((p) => ({
+      id: packageArticle(p.id),
+      name: p.name + ' · Paquetes cerrados',
+      unit: 'paquetes',
+    })),
   ];
 }
 
@@ -209,7 +222,12 @@ export function physicalArticles(state: State) {
       .map((item) => item.id),
   );
   return articles(state).filter(
-    (x) => !x.id.startsWith('liquid:') && (!x.id.startsWith('supply:') || initialized.has(x.id)),
+    (x) =>
+      !x.id.startsWith('liquid:') &&
+      (state.settings[0].v5?.activatedAt
+        ? !candies(state).some((c) => c.id === x.id)
+        : !x.id.startsWith('candy_pack:')) &&
+      (!x.id.startsWith('supply:') || initialized.has(x.id)),
   );
 }
 
@@ -441,7 +459,14 @@ export function closingPreview(state: State, shiftId: ID, original?: Count): Clo
 const isAutomaticClosingArticle = (id: string) => id.startsWith('cup:') || id.startsWith('package:');
 
 export function closingSupplyOptions(state: State) {
-  return articles(state).filter(({ id }) => !id.startsWith('liquid:') && !isAutomaticClosingArticle(id));
+  return articles(state).filter(
+    ({ id }) =>
+      !id.startsWith('liquid:') &&
+      !isAutomaticClosingArticle(id) &&
+      (state.settings[0].v5?.activatedAt
+        ? !candies(state).some((c) => c.id === id)
+        : !id.startsWith('candy_pack:')),
+  );
 }
 
 export function visibleClosingArticles(state: State, shift: Shift) {
@@ -680,13 +705,21 @@ export function reviewedClosingCashInDrawer(state: State, shift: Shift): number 
 }
 
 export function openingExpectedCash(state: State): number | null {
+  const returned = state.transfers
+    .filter(
+      (t) =>
+        t.status === 'cancelled' &&
+        t.cancellation?.returnTo === 'next_opening' &&
+        !t.cancellation.appliedToShiftId,
+    )
+    .reduce((n, t) => n + t.amount, 0);
   const prior = state.shifts
     .filter((shift) => shift.status === 'closed' && shift.retained !== undefined)
     .sort((a, b) => (b.closedAt ?? '').localeCompare(a.closedAt ?? ''))[0];
   if (prior?.closingFlow && !rehearsalShift(state, prior))
-    return reviewedClosingCashInDrawer(state, prior) ?? prior.retained!;
+    return (reviewedClosingCashInDrawer(state, prior) ?? prior.retained!) + returned;
   const last = state.counts.find((x) => x.id === state.settings[0].lastCountId);
-  if (last?.cash === undefined) return null;
+  if (last?.cash === undefined) return returned || null;
   const executed = state.transfers.filter(
     (x) =>
       x.shiftId === last.shiftId &&
@@ -694,7 +727,21 @@ export function openingExpectedCash(state: State): number | null {
       x.executedAt &&
       x.executedAt >= (last.cutoffAt ?? last.at),
   );
-  return last.cash - executed.reduce((n, x) => n + x.amount, 0);
+  return last.cash - executed.reduce((n, x) => n + x.amount, 0) + returned;
+}
+export function closingBaseLimit(state: State, shift: Shift) {
+  return (state.settings[0].maxClosingBase ?? state.settings[0].cashLimit) + (shift.cashReturnAllowance ?? 0);
+}
+function assignReturnedCash(state: State, shift: Shift) {
+  for (const transfer of state.transfers.filter(
+    (t) =>
+      t.status === 'cancelled' &&
+      t.cancellation?.returnTo === 'next_opening' &&
+      !t.cancellation.appliedToShiftId,
+  )) {
+    transfer.cancellation!.appliedToShiftId = shift.id;
+    shift.cashReturnAllowance = (shift.cashReturnAllowance ?? 0) + transfer.amount;
+  }
 }
 /** Movimientos de dinero del turno para arqueos y cierres. */
 export function paymentsByMethod(state: State, shiftId: ID) {
@@ -928,7 +975,11 @@ function applyCommandCore(
     const closed = shifts.some((key) =>
       state.shifts.some((s) => s.id === key && ['closed', 'provisional'].includes(s.status)),
     );
-    if (closed && !['submit_closing', 'respond_closing'].includes(command.type)) {
+    if (
+      closed &&
+      !['submit_closing', 'respond_closing'].includes(command.type) &&
+      !(command.type === 'v4' && p.action === 'sync_check')
+    ) {
       assert(
         actor.role === 'admin',
         'Turno cerrado: solo un administrador puede registrar movimientos o correcciones.',
@@ -943,7 +994,52 @@ function applyCommandCore(
         'SHIFT_CLOSED',
       );
   }
+  const recordedOrderId = syncOrderId(command);
+  const recordedOrder = state.orders.find((order) => order.id === recordedOrderId);
+  if (
+    recordedOrder &&
+    (command.type === 'create_order' ||
+      command.type === 'pay' ||
+      command.type === 'deliver' ||
+      (p.expectedVersion !== undefined && p.expectedVersion !== recordedOrder.version) ||
+      p.syncAfterConflict) &&
+    compareRecordedOrder(state, command, recordedOrderId).matches
+  ) {
+    assert(actor.online || actor.primary, 'El apoyo requiere conexión.', 'ONLINE_REQUIRED');
+    if (command.type === 'pay') cashier(actor, state, recordedOrder.shiftId);
+    const message =
+      'El registro ya coincide con este pedido. No se repitieron cobros ni movimientos de inventario.';
+    markSyncMatched(
+      matchingSyncRequests(state, command, recordedOrder.id),
+      recordedOrder.id,
+      actor,
+      receivedAt,
+    );
+    state.audit.push({
+      id: eventId(command, 'audit'),
+      eventId: command.id,
+      action: command.type,
+      by: actor.id,
+      deviceId: actor.deviceId,
+      at: command.at,
+      receivedAt,
+      referenceId: recordedOrder.id,
+      detail: message,
+    });
+    return {
+      state,
+      result: {
+        id: command.id,
+        status: 'accepted',
+        code: 'SYNC_MATCHED',
+        referenceId: recordedOrder.id,
+        message,
+        at: receivedAt,
+      },
+    };
+  }
   const makeId = (tag: string) => eventId(command, tag);
+  activateScheduledCatalog({ state, command, actor, at: receivedAt });
   const startAudit = (shift: Shift, selection: AuditSelection, by: ID, opening = false) => {
     settings.auditId = makeId('audit-cut');
     const balances = stockBalances(state);
@@ -976,6 +1072,12 @@ function applyCommandCore(
       'Artículos de apertura inválidos.',
     );
     const scheduled = settings.nextOpeningAudit;
+    if (scheduled?.onDate && scheduled.onDate > businessDay(command.at)) {
+      shift.blindOpening!.items = (selection ?? []) as string[];
+      return;
+    }
+    if (scheduled?.global) shift.v5GlobalStatus = 'counting';
+
     if (scheduled?.mode === 'full') shift.blindOpening!.depth = 'deep';
     shift.blindOpening!.items = [
       ...new Set([...(scheduled?.items ?? []), ...((selection ?? []) as string[])]),
@@ -986,6 +1088,14 @@ function applyCommandCore(
     if (shift.blindOpening?.depth) return;
     const scheduled = settings.nextOpeningAudit;
     if (!scheduled) return;
+    if (scheduled.onDate && scheduled.onDate > businessDay(command.at)) return;
+    if (scheduled.global) {
+      shift.v5GlobalStatus = 'counting';
+      shift.blindOpening = { ...shift.blindOpening, status: 'pending', depth: 'deep' };
+      delete settings.nextOpeningAudit;
+      return;
+    }
+
     const items = physicalArticles(state)
       .map((x) => x.id)
       .filter((key) => key !== 'copita' && (scheduled.mode === 'full' || scheduled.items.includes(key)));
@@ -1212,7 +1322,7 @@ function applyCommandCore(
     if (p.expectedVersion !== undefined)
       assert(
         order.version === p.expectedVersion,
-        'El pedido cambió en otro dispositivo. Actualiza antes de continuar.',
+        'La copia de este pedido está desactualizada. Puede haberse cobrado, entregado o editado mientras se sincronizaba. Revisa las diferencias antes de continuar.',
         'ORDER_VERSION_CONFLICT',
       );
   };
@@ -1338,7 +1448,9 @@ function applyCommandCore(
   };
   const restoreVoidedInventory = (order: Order) => {
     const stock = state.stock.filter(
-      (item) => item.referenceId === order.id && ['delivery', 'replacement_delivery'].includes(item.reason),
+      (item) =>
+        item.referenceId === order.id &&
+        ['delivery', 'replacement_delivery', 'closing_sale', 'closing_product_change'].includes(item.reason),
     );
     const restored = new Map<string, number>();
     const add = (article: string, amount: number) =>
@@ -1545,7 +1657,14 @@ function applyCommandCore(
       admin(actor);
       const article = text(p.article, 'Artículo', 100);
       assert(!article.startsWith('supply:'), 'Ajusta este insumo mediante un conteo.');
-      const notes = text(p.notes, 'Motivo', 1500);
+      if (p.reasonType !== undefined)
+        assert(
+          ['Error de carga', 'Error de registro', 'Daño no reportado', 'Merma', 'Otro'].includes(
+            p.reasonType,
+          ),
+          'Tipo de corrección inválido.',
+        );
+      const notes = text((p.reasonType ? p.reasonType + ' · ' : '') + String(p.notes ?? ''), 'Motivo', 1500);
       assert(
         articles(state).some((item) => item.id === article),
         'Artículo desconocido.',
@@ -1607,7 +1726,10 @@ function applyCommandCore(
         openingSkipped: false,
       };
       state.shifts.push(shift);
-      if (directOpening) configureOpeningCount(shift, p.openingItems);
+      if (directOpening) {
+        assignReturnedCash(state, shift);
+        configureOpeningCount(shift, p.openingItems);
+      }
       break;
     }
     case 'authorize_shift': {
@@ -1622,6 +1744,7 @@ function applyCommandCore(
       shift.authorizedBy = offline ? actor.offlineAdminId : actor.id;
       shift.openedAt = command.at;
       shift.status = 'open';
+      assignReturnedCash(state, shift);
       if (shift.blindOpening?.depth) {
         assert(!offline, 'La apertura requiere hacer el conteo con conexión.');
         configureOpeningCount(shift, p.openingItems);
@@ -1679,11 +1802,36 @@ function applyCommandCore(
       assert(p.cash === undefined || typeof p.cash === 'boolean', 'Selección de efectivo inválida.');
       const cash = mode !== 'custom' || p.cash === true;
       assert(cash || items.length || payments.length, 'Selecciona al menos un ítem para contar.');
+      if (shift && mode === 'full' && p.global === true) {
+        assert(shift.v5GlobalStatus !== 'review', 'El arqueo global espera aprobación.');
+        if (shift.v5GlobalStatus === 'approved') {
+          shift.v5GlobalCountIds = [];
+          shift.v5GlobalRequestId = undefined;
+        }
+        shift.v5GlobalStatus = 'counting';
+        ref = shift.id;
+        message = 'Arqueo global solicitado.';
+        break;
+      }
       if (shift) {
         startAudit(shift, { cash, items, payments }, actor.id);
         ref = settings.auditId;
       } else {
-        settings.nextOpeningAudit = { mode, cash, items, payments, by: actor.id, at: command.at };
+        if (p.onDate)
+          assert(
+            /^\d{4}-\d{2}-\d{2}$/.test(p.onDate) && Number.isFinite(Date.parse(p.onDate + 'T12:00:00Z')),
+            'Fecha de arqueo inválida.',
+          );
+        settings.nextOpeningAudit = {
+          mode,
+          cash,
+          items,
+          payments,
+          by: actor.id,
+          at: command.at,
+          global: p.global === true,
+          onDate: p.onDate || undefined,
+        };
         ref = settings.id;
       }
       break;
@@ -2216,6 +2364,7 @@ function applyCommandCore(
         state.counts.find((c) => c.id === p.countId),
         'Conteo',
       );
+      assert(!count.global, 'El arqueo global se aprueba desde su solicitud de revisión.');
       const list = adjustableCountArticles(state, count);
       assert(list.length, 'Este conteo no tiene artículos físicos para ajustar.');
       assert(!countInventoryAdjustment(state, count.id), 'Este conteo ya se usó para ajustar el inventario.');
@@ -2258,12 +2407,12 @@ function applyCommandCore(
         state.shifts.find((s) => s.id === p.shiftId),
         'Turno',
       );
-      const canResubmit =
-        shift.closingReview?.status === 'returned' &&
-        shift.cashierId === actor.id &&
-        actor.primary &&
-        actor.role === 'encargado' &&
-        hasPermission(actor, 'shifts');
+      assert(
+        !shift.closingFlow?.returned && shift.closingReview?.status !== 'returned',
+        'El cierre enviado se corrige desde la revisión administrativa.',
+        'FORBIDDEN',
+      );
+      const canResubmit = false;
       assert(
         (isShiftCashier(actor, shift) || canResubmit) &&
           (shift.blindOpening?.depth || shift.visibleClosing) &&
@@ -2290,10 +2439,7 @@ function applyCommandCore(
       const retained = money(p.retained, 'Efectivo que dejas', true);
       const sent = money(p.sent, 'Efectivo que envías', true);
       assert(retained + sent === count.cash, 'La base más lo enviado debe ser igual al efectivo contado.');
-      assert(
-        retained <= (settings.maxClosingBase ?? settings.cashLimit),
-        'La base supera el máximo de Configuración.',
-      );
+      assert(retained <= closingBaseLimit(state, shift), 'La base supera el máximo de Configuración.');
       assert(p.verified === true, 'Confirma los medios de pago con tus comprobantes.');
       const totals = paymentsByMethod(state, shift.id);
       assert(
@@ -3395,6 +3541,7 @@ function applyCommandCore(
     }
     case 'archive_rehearsal': {
       admin(actor);
+      assert(!settings.v5?.activatedAt, 'Elige la referencia global desde Configuración de inventario.');
       const count = required(
         state.counts.find((item) => item.id === p.countId && item.kind === 'audit'),
         'Arqueo de referencia',
@@ -3422,6 +3569,7 @@ function applyCommandCore(
         at: command.at,
         status: 'pending',
         notes: text(p.notes, 'Motivo', 1500),
+        voidReason: p.voidReason === undefined ? undefined : text(p.voidReason, 'Qué pasó', 100),
         evidenceId: evidence(p.evidenceId),
       });
       order.status = 'void_requested';
@@ -3531,6 +3679,10 @@ function applyCommandCore(
         ),
         'Solicitud pendiente',
       );
+      assert(
+        !state.counts.some((c) => c.id === request.referenceId && c.global),
+        'Revisa el arqueo global con su aprobación de inventario.',
+      );
       if (request.type === 'void') {
         const order = required(
           state.orders.find((x) => x.id === request.referenceId),
@@ -3550,7 +3702,26 @@ function applyCommandCore(
             'La anulación ya fue procesada.',
           );
           restoreVoidedInventory(order);
-          message = 'Anulación aprobada. Inventario descontado reintegrado.';
+          if (settings.v4Enabled) {
+            for (const payment of state.payments.filter(
+              (item) =>
+                item.orderId === order.id &&
+                !item.reversesId &&
+                !state.payments.some((other) => other.reversesId === item.id),
+            )) {
+              state.payments.push({
+                ...payment,
+                id: makeId('void-payment:' + payment.id),
+                amount: -payment.amount,
+                type: 'refund',
+                reversesId: payment.id,
+                eventId: command.id,
+                at: payment.at,
+              });
+            }
+            order.resolvedAt = receivedAt;
+          }
+          message = 'Anulación aprobada. Inventario reintegrado y pago revertido en el turno original.';
         }
         order.status = p.approve === true ? 'voided' : 'paid';
         order.version++;
@@ -3560,16 +3731,14 @@ function applyCommandCore(
       if (request.type === 'courtesy_excess')
         assert(request.by !== actor.id, 'Otra persona debe autorizar el exceso de cortesías.');
       if (request.type === 'sync') {
+        request.resolutionAction = p.approve === true ? 'linked' : 'discard';
         request.resolutionNotes = text(p.resolutionNotes, 'Explicación de la conciliación', 1500);
         if (p.approve === true) {
           const target = id(p.resolutionId, 'Registro sustituto');
+          const source = request.originalCommand;
           assert(
-            state.orders.some((x) => x.id === target) ||
-              state.counts.some((x) => x.id === target) ||
-              state.expenses.some((x) => x.id === target) ||
-              state.transfers.some((x) => x.id === target) ||
-              state.receipts.some((x) => x.id === target),
-            'Primero registra la operación correcta y vincúlala.',
+            source && syncOrderId(source) === target && compareRecordedOrder(state, source, target).matches,
+            'Solo puedes vincular el mismo pedido cuando sus productos, cobro y entrega coincidan. Usa la revisión específica para las demás operaciones.',
           );
           request.resolutionId = target;
         }
@@ -3872,6 +4041,7 @@ function applyCommandCore(
     }
     case 'open_supply': {
       const shift = operating();
+      assert(!settings.v5?.activatedAt, 'Los insumos se actualizan mediante conteos.');
       assert(
         !settings.v4Enabled || !candies(state).some((c) => c.id === p.article),
         'Los dulces se descuentan automáticamente con las ventas.',
@@ -3940,7 +4110,9 @@ function applyCommandCore(
         state.flavors.find((x) => x.id === p.flavorId),
         'Sabor',
       );
-      const ounces = quantity(settings.bagOunces, 'Onzas por bolsa', 10000);
+      const ounces =
+        quantity(settings.bagOunces, 'Onzas por bolsa', 10000) -
+        (settings.v5?.activatedAt ? (settings.v5.bagLossOunces ?? 2.9) : 0);
       const bags = state.bags
         .filter((x) => !x.voidedAt && x.flavorId === flavor.id)
         .sort((a, b) => Date.parse(a.openedAt) - Date.parse(b.openedAt));
@@ -4225,7 +4397,12 @@ function applyCommandCore(
       transfer.status = received === transfer.amount ? 'confirmed' : 'disputed';
       if (transfer.shiftId) {
         const shift = state.shifts.find((item) => item.id === transfer.shiftId);
-        if (shift?.closingReview?.status === 'approved') {
+        if (shift) {
+          const recorded = (shift.handoffDifferences ??= {});
+          if (received !== transfer.amount) recorded[transfer.id] = received - transfer.amount;
+          else delete recorded[transfer.id];
+        }
+        if (shift?.closingReview) {
           const differences = (shift.closingReview.handoffDifferences ??= {});
           if (received !== transfer.amount) differences[transfer.id] = received - transfer.amount;
           else delete differences[transfer.id];
@@ -4252,23 +4429,58 @@ function applyCommandCore(
           'FORBIDDEN',
         );
         assert(p.cashRestored === true, 'Confirma que el dinero permanece en el origen o ya se devolvió.');
-        if (transfer.from.startsWith('cash:'))
+        if (
+          transfer.from.startsWith('cash:') &&
+          !state.shifts.some((shift) => shift.status === 'open' && `cash:${shift.id}` === transfer.from)
+        )
           assert(
-            state.shifts.some((shift) => shift.status === 'open' && `cash:${shift.id}` === transfer.from),
-            'La caja de origen debe estar abierta para anular esta entrega.',
+            p.returnTo === 'next_opening' ||
+              state.shifts.some((shift) => shift.status === 'open' && p.returnTo === `cash:${shift.id}`),
+            'Elige si el efectivo vuelve a la próxima base o a una caja abierta.',
           );
       }
+      const sourceClosed =
+        transfer.status !== 'requested' &&
+        !!transfer.executedAt &&
+        transfer.from.startsWith('cash:') &&
+        !state.shifts.some((s) => s.status === 'open' && `cash:${s.id}` === transfer.from);
       transfer.cancellation = {
         at: command.at,
         by: actor.id,
         notes: text(p.notes, 'Motivo', 1500),
         originalExecutedAt: transfer.executedAt,
+        returnTo: sourceClosed ? p.returnTo : undefined,
       };
       transfer.status = 'cancelled';
-      delete transfer.executedAt;
+      if (!sourceClosed) delete transfer.executedAt;
+      if (sourceClosed && p.returnTo !== 'next_opening') {
+        const target = state.shifts.find((s) => s.status === 'open' && p.returnTo === `cash:${s.id}`)!;
+        target.cashReturnAllowance = (target.cashReturnAllowance ?? 0) + transfer.amount;
+        state.transfers.push({
+          id: makeId('returned-cash'),
+          by: actor.id,
+          recipientId: target.cashierId,
+          from: 'returned:' + transfer.id,
+          to: p.returnTo,
+          amount: transfer.amount,
+          receivedAmount: transfer.amount,
+          status: 'confirmed',
+          type: 'transfer',
+          at: command.at,
+          confirmedAt: command.at,
+          confirmedBy: actor.id,
+          executedAt: command.at,
+          executedBy: actor.id,
+          shiftId: target.id,
+          votes: [],
+          notes: 'Devolución del traslado ' + transfer.id + ' · ' + transfer.cancellation.notes,
+        });
+        transfer.cancellation.appliedToShiftId = target.id;
+      }
       const shift = state.shifts.find((item) => item.id === transfer.shiftId);
       if (shift?.closingReview?.handoffDifferences)
         delete shift.closingReview.handoffDifferences[transfer.id];
+      if (shift?.handoffDifferences) delete shift.handoffDifferences[transfer.id];
       ref = transfer.id;
       message = 'Traslado declinado. El saldo volvió al origen.';
       break;
@@ -4634,12 +4846,6 @@ export function redactState(full: State, actor: Actor): State {
     delete shift.remittance;
     for (const version of shift.closingFlow!.versions.filter((item) => item.transferId === transfer.id))
       version.sent = 0;
-    state.counts = state.counts.flatMap((count) => {
-      if (count.shiftId !== shift.id || count.kind !== 'closing') return [count];
-      if (!count.visibleClosing) return [];
-      const { cash, expectedCash, difference, retained, notes, ...rest } = count;
-      return [{ ...rest, blindHandoff: true, notes: '' }];
-    });
   }
   return state;
 }

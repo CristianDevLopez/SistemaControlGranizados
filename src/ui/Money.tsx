@@ -433,9 +433,7 @@ export function Money({ transferId }: { transferId?: string } = {}) {
                               (['in_transit', 'disputed'].includes(transfer.status) &&
                                 transfer.recipientId === actor.id &&
                                 transfer.by !== actor.id &&
-                                transfer.executedBy !== actor.id &&
-                                (!transfer.from.startsWith('cash:') ||
-                                  transfer.from === `cash:${active?.id}`))) && (
+                                transfer.executedBy !== actor.id)) && (
                               <button
                                 className="button small secondary"
                                 disabled={!app.online}
@@ -443,11 +441,37 @@ export function Money({ transferId }: { transferId?: string } = {}) {
                                   setForm({
                                     title:
                                       transfer.status === 'requested'
-                                        ? 'Anular traslado'
+                                        ? 'Declinar envío'
                                         : 'Declinar envío y devolver saldo',
                                     command: 'cancel_transfer',
                                     extra: { transferId: transfer.id },
                                     fields: [
+                                      ...(transfer.from.startsWith('cash:') &&
+                                      transfer.from !== `cash:${active?.id}` &&
+                                      transfer.status !== 'requested'
+                                        ? [
+                                            {
+                                              name: 'returnTo',
+                                              label: 'Dónde vuelve el efectivo',
+                                              type: 'select' as const,
+                                              required: true,
+                                              options: [
+                                                {
+                                                  value: 'next_opening',
+                                                  label: 'Base para la próxima apertura',
+                                                },
+                                                ...(active
+                                                  ? [
+                                                      {
+                                                        value: `cash:${active.id}`,
+                                                        label: 'Caja del turno abierto',
+                                                      },
+                                                    ]
+                                                  : []),
+                                              ],
+                                            },
+                                          ]
+                                        : []),
                                       ...(transfer.status !== 'requested'
                                         ? [
                                             {
@@ -469,7 +493,7 @@ export function Money({ transferId }: { transferId?: string } = {}) {
                                   })
                                 }
                               >
-                                {transfer.status === 'requested' ? 'Anular' : 'Declinar envío'}
+                                {'Declinar envío'}
                               </button>
                             )}
                         </div>

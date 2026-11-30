@@ -116,13 +116,14 @@ test('conserva el nombre editado al agregar, quitar productos y adiciones y sinc
   await page.reload();
   await expect(name).toHaveValue('María López');
   await context.setOffline(true);
-  await name.fill('María sin conexión');
-  await page.getByRole('button', { name: 'Aumentar cantidad', exact: true }).click();
-  await expect(page.getByRole('heading', { name: / · María sin conexión$/ })).toBeVisible();
+  await expect(
+    page.getByText('El pedido compartido queda en consulta hasta recuperar la conexión.'),
+  ).toBeVisible();
+  await expect(name).toHaveCount(0);
   await context.setOffline(false);
   await expect(page.getByRole('button', { name: 'Estado de sincronización' })).toContainText('Sincronizado');
   await page.reload();
-  await expect(name).toHaveValue('María sin conexión');
+  await expect(name).toHaveValue('María López');
 });
 
 test('el administrador consulta exportación y avisos desde Configuración', async ({ page }) => {
@@ -613,6 +614,9 @@ test('sube una evidencia desde la cámara o archivo y la vincula a una anulació
   await page.getByRole('button', { name: 'Cobrados', exact: true }).click();
   await page.getByRole('button', { name: 'Solicitar anulación', exact: true }).click();
   const dialog = page.getByRole('dialog');
+  await dialog
+    .getByRole('combobox', { name: 'Qué pasó *', exact: true })
+    .selectOption('No se cobró / error al digitar');
   await dialog
     .getByRole('textbox', { name: 'Motivo *', exact: true })
     .fill('Corrección de prueba con fotografía de soporte');

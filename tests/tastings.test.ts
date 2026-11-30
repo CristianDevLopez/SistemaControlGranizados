@@ -119,7 +119,7 @@ describe('correcciones de degustaciones', () => {
     (type) => {
       const { state, orderId, tastingId } = tasting();
       expect(() => run(state, type, { orderId, tastingId, flavorId: ids.plain, expectedVersion: 1 })).toThrow(
-        /cambió/,
+        /desactualizada/,
       );
       expect(state.orders[0].tastings).toHaveLength(1);
       expect(state.stock).toHaveLength(1);

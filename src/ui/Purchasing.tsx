@@ -1,3 +1,4 @@
+import { RegisterArticle } from './V5InventorySettings.tsx';
 import { useState } from 'react';
 import { V4Reception } from './V4Reception.tsx';
 import { expenseCategories, logistics } from '../domain/v4-catalog.ts';
@@ -136,6 +137,7 @@ export function Purchasing() {
   if (state.settings[0].v4Enabled && !admin) return <V4Reception />;
   return (
     <div className="page-stack">
+      <RegisterArticle />
       <div className="page-toolbar">
         <div>
           <h2>Compras y gastos</h2>

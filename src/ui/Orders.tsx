@@ -478,6 +478,26 @@ export function Orders() {
                                 type: 'request_void',
                                 extra: { orderId: o.id },
                                 fields: [
+                                  {
+                                    name: 'voidReason',
+                                    label: 'Qué pasó',
+                                    type: 'select',
+                                    required: true,
+                                    options: [
+                                      {
+                                        value: 'No se cobró / error al digitar',
+                                        label: 'No se cobró / error al digitar',
+                                      },
+                                      {
+                                        value: 'Se le devolvió al cliente',
+                                        label: 'Se le devolvió al cliente',
+                                      },
+                                      {
+                                        value: 'Se cambió por otro producto',
+                                        label: 'Se cambió por otro producto',
+                                      },
+                                    ],
+                                  },
                                   { name: 'notes', label: 'Motivo', type: 'textarea', required: true },
                                   {
                                     name: 'evidenceId',

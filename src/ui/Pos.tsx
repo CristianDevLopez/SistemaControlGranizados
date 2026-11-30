@@ -1,3 +1,5 @@
+import { syncOrderId } from '../domain/engine.ts';
+import { useOrderLease } from '../lib/order-lease.ts';
 import { AddPackages } from './AddPackages.tsx';
 import { useEffect, useRef, useState } from 'react';
 import {
@@ -562,6 +564,7 @@ export function Pos() {
     storedOrder && normalQuote
       ? { ...storedOrder, lines: normalQuote.lines, total: normalQuote.total }
       : storedOrder;
+  const lease = useOrderLease(order?.id, app.online && !app.previewing, actor.branchId);
   const customerName =
     nameDraft && nameDraft.orderId === (order?.id ?? null) ? nameDraft.value : (order?.customerName ?? '');
   const nameChange =
@@ -706,6 +709,34 @@ export function Pos() {
         ...nameChange,
       });
     });
+  const offlineShared =
+    !app.online &&
+    order &&
+    !app.pending.some(
+      (p) =>
+        p.status === 'pending' && p.command.type === 'create_order' && syncOrderId(p.command) === order.id,
+    );
+  if ((lease.blocked || offlineShared) && order)
+    return (
+      <div className="page-stack">
+        <p className="notice warning" role="status">
+          {offlineShared
+            ? 'El pedido compartido queda en consulta hasta recuperar la conexión.'
+            : lease.message}
+        </p>
+        <h2>Pedido #{order.number}</h2>
+        {order.lines.map((line) => (
+          <p key={line.id}>
+            {line.quantity} · {state.sizes.find((s) => s.id === line.sizeId)?.name} ·{' '}
+            {state.flavors.find((f) => f.id === line.flavorId)?.name}
+          </p>
+        ))}
+        <p>Total {money(order.total)}</p>
+        <button className="button secondary" onClick={() => select(null)}>
+          Abrir otro pedido
+        </button>
+      </div>
+    );
   return (
     <>
       <div className="shift-strip">

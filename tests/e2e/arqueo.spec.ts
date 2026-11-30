@@ -159,8 +159,9 @@ test('programa una apertura completa y permite proponer un ajuste de inventario 
   await nav(page, 'Turno y caja');
   await page.getByRole('button', { name: 'Programar arqueo de apertura' }).click();
   const dialog = page.getByRole('dialog');
+  await dialog.getByRole('checkbox', { name: 'Arqueo global con máquinas y paquetes de dulces' }).uncheck();
   await dialog.getByRole('button', { name: 'Guardar programación' }).click();
-  await expect(page.getByText('Próxima apertura · Conteo profundo')).toBeVisible();
+  await expect(page.getByText('Arqueo programado para apertura', { exact: true })).toBeVisible();
 
   await page.getByRole('button', { name: 'Iniciar caja', exact: true }).click();
   await dialog.getByLabel('Base inicial', { exact: false }).fill('12.000');

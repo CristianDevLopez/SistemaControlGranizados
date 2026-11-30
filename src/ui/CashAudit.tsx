@@ -16,9 +16,9 @@ import { FieldsForm, Modal, date, money, type Field } from './components.tsx';
 import { transferAccountName } from './payment-labels.ts';
 
 export const auditModeLabels: Record<AuditMode, string> = {
-  full: 'Completo',
+  full: 'Arqueo global',
   cash: 'Solo efectivo',
-  custom: 'Personalizado',
+  custom: 'Arqueo configurado',
 };
 
 export function openingItemsField(state: State): Field {
@@ -59,6 +59,8 @@ export function AuditSetupDialog({ shift, onClose }: { shift?: Shift; onClose: (
             await app.run('start_audit', {
               ...(shift ? { shiftId: shift.id } : { when: 'next_opening', cancel }),
               mode,
+              global: shift ? mode === 'full' : form.has('global'),
+              onDate: String(form.get('onDate') || ''),
               cash: form.has('cash'),
               items: form.getAll('items').map(String),
               payments: form.getAll('payments').map(String),
@@ -78,6 +80,18 @@ export function AuditSetupDialog({ shift, onClose }: { shift?: Shift; onClose: (
           }
         }}
       >
+        {!shift && (
+          <>
+            <label className="check-inline">
+              <input type="checkbox" name="global" defaultChecked={schedule?.global ?? true} />
+              Arqueo global con máquinas y paquetes de dulces
+            </label>
+            <label className="field">
+              Fecha de apertura (vacío para la próxima)
+              <input type="date" name="onDate" defaultValue={schedule?.onDate} />
+            </label>
+          </>
+        )}
         {shift && (
           <label className="field">
             <span>Tipo de arqueo</span>
@@ -294,7 +308,7 @@ export function CountReviewDialog({ count, onClose }: { count: Count; onClose: (
         </p>
       )}
       <div className="form-actions">
-        {adjustable.length > 0 && !adjustment && (
+        {adjustable.length > 0 && !adjustment && !count.global && (
           <button
             className="button primary"
             disabled={!app.online || !!state.settings[0].auditId}

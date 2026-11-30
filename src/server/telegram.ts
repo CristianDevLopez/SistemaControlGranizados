@@ -1,3 +1,4 @@
+import { candies } from '../domain/v4-catalog.ts';
 import { inventoryForecast } from '../domain/candy-forecast.ts';
 import type { Backend } from './backend.ts';
 import { businessDay } from '../domain/business-date.ts';
@@ -68,6 +69,7 @@ export async function dispatchNotifications(
   legacy = true,
 ) {
   const state = { ...initialState(), settings: [await store.security('telegram_settings')] } as State;
+  if (state.settings[0].v4?.telegram?.enabled === false) return;
   const prefix = store.branchId
     ? 'TELEGRAM_BRANCH_' + store.branchId.replaceAll('-', '').toUpperCase()
     : 'TELEGRAM';
@@ -84,9 +86,14 @@ export async function dispatchNotifications(
         await store.security('notification_defer', { id: n.id });
         continue;
       }
+      const recipient = n.recipientId ? state.settings[0].v4?.telegram?.mentions?.[n.recipientId] : undefined;
       const result = await call(token, 'sendMessage', {
         chat_id: chat,
-        text: n.text + '\nRevisar: ' + link(appUrl, n),
+        text:
+          n.text +
+          (recipient ? ' @' + recipient + ' cuenta y confirma lo recibido en Dexter.' : '') +
+          '\nRevisar: ' +
+          link(appUrl, n),
       });
       await store.security('notification_finish', {
         id: n.id,
@@ -163,6 +170,7 @@ export async function telegramTick(
       at = new Date().toISOString(),
       day = businessDay(at);
     const context = await store.security('telegram_context', { at });
+    if (context.disabled) continue;
     const state = { ...initialState(), ...context.state } as State;
     const localTime = new Intl.DateTimeFormat('sv-SE', {
       timeZone: 'America/Bogota',
@@ -220,7 +228,13 @@ export async function telegramTick(
           pending,
       });
     }
-    for (const item of context.forecast ? inventoryForecast(state, at, context.forecast) : [])
+    for (const item of context.forecast ? inventoryForecast(state, at, context.forecast) : []) {
+      if (
+        state.settings[0].v5?.activatedAt &&
+        (candies(state).some((c) => c.id === item.id) ||
+          (item.id.startsWith('candy_pack:') && !state.settings[0].v5.candyAlertsEnabled))
+      )
+        continue;
       if (item.days !== null && item.days < (state.settings[0].v4?.lowStockDays ?? 3))
         notices.push({
           id: crypto.randomUUID(),
@@ -229,6 +243,7 @@ export async function telegramTick(
           at,
           text: item.name + ': quedan ' + item.remaining + '; alcanzan hasta ' + item.until + '.',
         });
+    }
     await store.security('telegram_prepare', { notices, forecastKey: context.forecastKey });
     for (const photo of (await store.security('telegram_expired_photos')) as { id: string; path: string }[]) {
       await store.deletePhoto(photo.path);
