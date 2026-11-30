@@ -313,8 +313,9 @@ it('agrega paquetes, confirma con traslado en camino y atribuye el arqueo al cie
     blindReceipt: true,
   });
   const receiverCount = receiver.counts.find((item: { id: string }) => item.id === count.referenceId);
-  expect(receiverCount.blindHandoff).toBe(true);
-  expect(receiverCount.cash).toBeUndefined();
+  expect(receiverCount.blindHandoff).toBeUndefined();
+  expect(receiverCount.cash).toBe(preview.expectedCash);
+  expect((await request('export', {}, admin)).status).toBe(200);
 
   expect((await send('approve_closing', { shiftId, cash: sent - 1 }, other)).message).toMatch(
     /cubrir el traslado/,

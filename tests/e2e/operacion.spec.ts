@@ -138,6 +138,7 @@ test('la corrección de inventario pide el saldo definitivo y el cuadre aplica e
   const dialog = page.getByRole('dialog');
   await dialog.getByLabel('Artículo', { exact: false }).selectOption('coronita');
   await dialog.getByLabel('Cantidad final en inventario').fill('15');
+  await dialog.getByLabel('Tipo de corrección').selectOption('Error de carga');
   await dialog.getByLabel('Motivo').fill('Total físico contado');
   await dialog.getByRole('button', { name: 'Proponer corrección', exact: true }).click();
   await expect(dialog).toHaveCount(0);
@@ -664,6 +665,126 @@ test('un conflicto de cobro conserva la cola hasta que un administrador lo conci
   expect(after.audit.filter((a: { eventId: string }) => a.eventId === next.id)).toHaveLength(1);
 });
 
+test('caja vuelve a registrar un cobro en conflicto con motivo y sin duplicarlo', async ({
+  page,
+  request,
+}) => {
+  await request.post('http://127.0.0.1:5180/reset', { data: { v4: true } });
+  const before = await snapshot(request);
+  const created = await execute(
+    request,
+    'create_order',
+    { lines: [{ sizeId: before.state.sizes[0].id, flavorId: ids.flavor, quantity: 1 }] },
+    cashier,
+  );
+  await login(page, 'caja@test.invalid');
+  const original = cmd(
+    'pay',
+    { orderId: created.referenceId, expectedVersion: 0, expectedTotal: 14000, deliver: true },
+    cashier,
+    {
+      at: new Date().toISOString(),
+      branchId: before.branch.id,
+      configVersion: before.state.settings[0].version,
+      sequence: 30,
+    },
+  );
+  await seedOutbox(page, [pending(original)]);
+  await page.getByRole('button', { name: 'Estado de sincronización' }).click();
+  await page.getByRole('button', { name: 'Sincronizar ahora' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Estado de sincronización' });
+  await expect(dialog.getByText('En revisión', { exact: true })).toBeVisible();
+  await dialog.locator('summary').filter({ hasText: 'Volver a registrar operación 30' }).click();
+  await dialog.getByLabel('Verifiqué los productos, el cobro y la entrega').check();
+  await dialog
+    .getByLabel('Motivo para volver a registrar')
+    .fill('Recibí el efectivo y verifiqué que no existe otro cobro.');
+  await dialog.getByRole('button', { name: 'Volver a registrar', exact: true }).click();
+  await expect.poll(async () => (await snapshot(request)).state.payments.length).toBe(1);
+  await dialog.getByRole('button', { name: 'Sincronizar ahora' }).click();
+  await expect(dialog.getByText('Todas tus operaciones están sincronizadas.')).toBeVisible();
+  const final = (await snapshot(request)).state;
+  expect(final.payments).toHaveLength(1);
+  expect(final.requests.find((r: any) => r.id === original.id)).toMatchObject({
+    status: 'approved',
+    resolutionAction: 'reregister',
+    reviewedBy: cashier.id,
+  });
+});
+
+test('concilia la edición final de un pedido cobrado sin repetir la venta ni su entrega', async ({
+  page,
+  request,
+}) => {
+  await request.post('http://127.0.0.1:5180/reset', { data: { v4: true } });
+  const before = await snapshot(request);
+  const created = await execute(
+    request,
+    'create_order',
+    {
+      lines: [{ sizeId: before.state.sizes[0].id, flavorId: ids.flavor, quantity: 1 }],
+    },
+    cashier,
+  );
+  await execute(
+    request,
+    'pay',
+    { orderId: created.referenceId, expectedVersion: 1, expectedTotal: 14000, deliver: true },
+    cashier,
+  );
+  const paid = (await snapshot(request)).state;
+  const sale = paid.orders.find((o: any) => o.id === created.referenceId);
+  const opts = {
+    at: new Date().toISOString(),
+    branchId: before.branch.id,
+    configVersion: before.state.settings[0].version,
+  };
+  const root = cmd(
+    'update_order',
+    {
+      orderId: sale.id,
+      expectedVersion: 1,
+      offline: true,
+      lines: sale.lines.map((line: any) => ({ ...line, quantity: 2 })),
+    },
+    cashier,
+    { ...opts, sequence: 2425 },
+  );
+  const response = await request.post('http://127.0.0.1:5180/dexter/commands', {
+    headers: { ...headers, authorization: `Bearer ${cashier.id}`, 'x-device-id': cashier.deviceId },
+    data: { commands: [root] },
+  });
+  const failed = (await response.json()).results[0];
+  expect(failed.code).toBe('ORDER_VERSION_CONFLICT');
+  await login(page, 'admin@test.invalid');
+  await nav(page, 'Revisiones');
+  await page.getByRole('button', { name: /^Sincronización/ }).click();
+  await expect(page.getByText(/Los productos, sabores o cantidades/)).toBeVisible();
+  await expect(page.getByRole('heading', { name: `Pedido #${sale.number} · 1 intento` })).toBeVisible();
+  await page.getByRole('button', { name: 'Comprobar registros del pedido' }).click();
+  expect((await snapshot(request)).state.requests.find((r: any) => r.id === root.id).status).toBe('pending');
+  const final = cmd(
+    'update_order',
+    { orderId: sale.id, expectedVersion: 2, syncAfterConflict: root.id, offline: true, lines: sale.lines },
+    cashier,
+    { ...opts, sequence: 2426 },
+  );
+  // The final absolute edit returns to the products already paid, as in the reported incident.
+  const finalResponse = await request.post('http://127.0.0.1:5180/dexter/commands', {
+    headers: { ...headers, authorization: `Bearer ${cashier.id}`, 'x-device-id': cashier.deviceId },
+    data: { commands: [final] },
+  });
+  expect((await finalResponse.json()).results[0].code).toBe('SYNC_MATCHED');
+  await page.reload();
+  await nav(page, 'Revisiones');
+  await page.getByRole('button', { name: /^Sincronización/ }).click();
+  await expect(page.getByText('Sin solicitudes pendientes')).toBeVisible();
+  const after = (await snapshot(request)).state;
+  for (const collection of ['orders', 'payments', 'deliveries', 'stock'])
+    expect(after[collection]).toEqual(paid[collection]);
+  expect(after.requests.find((r: any) => r.id === root.id).resolutionAction).toBe('matched');
+});
+
 test('envía el conflicto y sus operaciones dependientes a revisión sin bloquear otro pedido', async ({
   page,
   request,
@@ -714,7 +835,7 @@ test('envía el conflicto y sus operaciones dependientes a revisión sin bloquea
   const synchronize = page.getByRole('button', { name: 'Sincronizar ahora' });
   await synchronize.click();
   await expect(page.getByText('En revisión', { exact: true })).toHaveCount(2);
-  await expect(page.getByRole('dialog').getByText(/después de un cambio que no se aplicó/)).toBeVisible();
+  await expect(page.getByRole('dialog').getByText(/depende de una edición que no se guardó/)).toBeVisible();
   await expect(page.getByText('Operación 1121', { exact: true })).toHaveCount(0);
   await synchronize.click();
   const { state } = await snapshot(request);

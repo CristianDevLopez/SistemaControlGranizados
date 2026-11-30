@@ -79,6 +79,7 @@ export function commandPermission(type: CommandType): Permission | undefined {
 }
 
 export function shiftBlocksSales(shift: Shift | undefined): boolean {
+  if (shift?.v5GlobalStatus === 'counting' || shift?.v5GlobalStatus === 'review') return true;
   const opening = shift?.blindOpening?.status;
   return (
     shift?.v4ClosingStarted === true ||

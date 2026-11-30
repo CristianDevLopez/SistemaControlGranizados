@@ -6,6 +6,17 @@ import { useApp } from '../lib/store.tsx';
 import { Badge, Empty, Panel, money, stateNames } from './components.tsx';
 
 const labels: Record<string, string> = {
+  contents: 'Contenido por paquete',
+  cost: 'Costo del paquete',
+  candyId: 'Dulce',
+  perBag: 'Contenido de la bolsa',
+  unit: 'Unidad base',
+  machines: 'Tanques',
+  liters: 'Capacidad en litros',
+  flavorId: 'Sabor',
+  bagLossOunces: 'Merma por bolsa en onzas',
+  deliveryDays: 'Días de entrega',
+  safetyDays: 'Días de reserva',
   active: 'Activo',
   bagOunces: 'Onzas por bolsa',
   cashLimit: 'Alerta de efectivo',
@@ -78,7 +89,7 @@ function Difference({ change }: { change: Pick<ChangeRecord, 'before' | 'after'>
   );
   const inventory = new Map(articles(state).map((article) => [article.id, article.name]));
   const catalog = new Map([...state.sizes, ...state.flavors].map((entry) => [entry.id, entry.name]));
-  const formatValue = (key: string, value: unknown) => {
+  const formatValue = (key: string, value: unknown): string => {
     if (value === undefined) return '—';
     if (value === null)
       return key === 'maxRedemptions' ? 'Sin límite' : key === 'primaryDevice' ? 'Ninguno' : 'Por definir';
@@ -96,7 +107,11 @@ function Difference({ change }: { change: Pick<ChangeRecord, 'before' | 'after'>
         return (
           value.map((day) => ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'][day]).join(', ') || 'Todos'
         );
-      return value.map((id) => catalog.get(id) ?? String(id)).join(', ') || 'Todos';
+      return (
+        value
+          .map((id) => (typeof id === 'object' ? formatValue(key, id) : (catalog.get(id) ?? String(id))))
+          .join(', ') || 'Todos'
+      );
     }
     if (key === 'permissions' && typeof value === 'object') {
       const overrides = Object.entries(value);
@@ -112,8 +127,13 @@ function Difference({ change }: { change: Pick<ChangeRecord, 'before' | 'after'>
     if (key === 'primaryDevice' && typeof value === 'object' && 'name' in value) return String(value.name);
     if (typeof value === 'string') {
       if (key === 'startsAt' || key === 'endsAt') return date(value);
-      return options[value] ?? value;
+      return inventory.get(value) ?? catalog.get(value) ?? options[value] ?? value;
     }
+    if (typeof value === 'object')
+      return Object.entries(value)
+        .filter(([name]) => name !== 'id')
+        .map(([name, n]) => (labels[name] ?? inventory.get(name) ?? name) + ' ' + formatValue(name, n))
+        .join(' · ');
     return String(value);
   };
   if (!keys.length) return null;

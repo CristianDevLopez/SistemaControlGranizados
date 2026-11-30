@@ -1,3 +1,4 @@
+import { CandyPackages } from './V5Inventory.tsx';
 import { V4Stock } from './V4Stock.tsx';
 import { candies } from '../domain/v4-catalog.ts';
 import { orderedFlavors } from '../domain/flavors.ts';
@@ -320,11 +321,97 @@ export function Inventory() {
           required: true,
           hint: 'Escribe el total que debe quedar. Por ejemplo, 15 deja el inventario en 15. Puedes escribir 0.',
         },
+        {
+          name: 'reasonType',
+          label: 'Tipo de corrección',
+          type: 'select',
+          required: true,
+          options: ['Error de carga', 'Error de registro', 'Daño no reportado', 'Merma', 'Otro'].map(
+            (label) => ({ value: label, label }),
+          ),
+        },
         { name: 'notes', label: 'Motivo', type: 'textarea', required: true },
       ],
     });
   return (
     <div className="page-stack">
+      <CandyPackages />
+      {admin && state.settings[0].v4Enabled && (
+        <InventoryTable
+          title="Inventario en revisiones de cierre"
+          description="Historial de consulta. La propuesta completa se aprueba en Revisiones → Caja."
+        >
+          {state.shifts
+            .flatMap((shift) => (shift.v4Reviews ?? []).map((review) => ({ shift, review })))
+            .sort((a, b) => b.review.at.localeCompare(a.review.at))
+            .map(({ shift, review }) => {
+              const original = state.counts.find((c) => c.id === review.employeeCountId);
+              const changes = Object.entries(review.expected.items).filter(
+                ([id, n]) => n !== (original?.expectedItems?.[id] ?? n),
+              );
+              return (
+                <details key={review.id}>
+                  <summary>
+                    Inventario · {date(review.at)} · versión {review.version} ·{' '}
+                    {review.status === 'approved'
+                      ? 'Aprobada'
+                      : review.status === 'rejected'
+                        ? 'Rechazada: se deshizo'
+                        : 'Pendiente'}
+                  </summary>
+                  <p>
+                    {snapshot.profiles.find((p) => p.id === review.by)?.name} · {review.notes}
+                  </p>
+                  {review.reviewedAt && (
+                    <p>
+                      {snapshot.profiles.find((p) => p.id === review.reviewedBy)?.name} ·{' '}
+                      {date(review.reviewedAt)} · {review.reviewNotes}
+                    </p>
+                  )}
+                  <div className="table-wrap">
+                    <table>
+                      <thead>
+                        <tr>
+                          <th>Artículo</th>
+                          <th>Antes</th>
+                          <th>Después</th>
+                          <th>Diferencia</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {changes.map(([id, n]) => (
+                          <tr key={id}>
+                            <th>
+                              {articles(state).find((a) => a.id === id)?.name ??
+                                original?.itemLabels?.[id] ??
+                                id}
+                            </th>
+                            <td>{original?.expectedItems?.[id]}</td>
+                            <td>{n}</td>
+                            <td>{n - (original?.expectedItems?.[id] ?? n)}</td>
+                          </tr>
+                        ))}
+                        {Object.entries(review.findings ?? {})
+                          .filter(([id]) => id !== 'cash')
+                          .map(([id, n]) => (
+                            <tr key={id}>
+                              <th>{articles(state).find((a) => a.id === id)?.name ?? id}</th>
+                              <td colSpan={2}>Hallazgo de revisión posterior</td>
+                              <td>{n}</td>
+                            </tr>
+                          ))}
+                      </tbody>
+                    </table>
+                  </div>
+                  {!changes.length && !review.findings && (
+                    <p>Sin cambios del saldo esperado; consulta el conteo del administrador en el turno.</p>
+                  )}
+                  <a href={'#review?registro=' + shift.id}>Consultar revisión completa del turno</a>
+                </details>
+              );
+            })}
+        </InventoryTable>
+      )}
       <div className="page-toolbar">
         <h2>Inventario</h2>
         {addingPackages && <AddPackages onClose={() => setAddingPackages(false)} />}
@@ -332,13 +419,15 @@ export function Inventory() {
           <button className="button secondary" disabled={!canRecord} onClick={() => setAddingPackages(true)}>
             <PackageOpen size={17} /> Agregar paquetes
           </button>
-          <button
-            className="button secondary"
-            disabled={!canRecord || !availableSupplies.length}
-            onClick={openSupply}
-          >
-            Abrir insumo
-          </button>
+          {!state.settings[0].v5?.activatedAt && (
+            <button
+              className="button secondary"
+              disabled={!canRecord || !availableSupplies.length}
+              onClick={openSupply}
+            >
+              Abrir insumo
+            </button>
+          )}
           <button className="button primary" disabled={!canRecord} onClick={openBag}>
             <Droplets size={17} /> Abrir bolsa de líquido
           </button>

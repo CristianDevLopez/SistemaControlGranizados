@@ -31,7 +31,8 @@ export function syncReviewDependency(entry: OutboxEntry, previous: OutboxEntry[]
 
 export function syncBlocker(entry: OutboxEntry, unresolved: OutboxEntry[]): OutboxEntry | undefined {
   if (
-    entry.command.type === 'resolve_request' &&
+    (entry.command.type === 'resolve_request' ||
+      (entry.command.type === 'v4' && entry.command.payload.action === 'sync_reregister')) &&
     unresolved.some(
       (previous) => previous.status === 'conflict' && previous.id === entry.command.payload.requestId,
     )

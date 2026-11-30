@@ -1,3 +1,6 @@
+import { stockBalances } from './engine.ts';
+import { presentations } from './v5-inventory.ts';
+import { candies, candyRecipe, additionRecipe } from './v4-catalog.ts';
 import { permissionLabels } from './access.ts';
 import {
   DomainError,
@@ -38,6 +41,13 @@ function check(condition: unknown, message: string, code = 'VALIDATION'): assert
 
 function requiresChangeApproval(state: State, { type, payload }: Command): boolean {
   if (state.settings[0].v4Enabled && type === 'save_promotion') return false;
+  if (
+    type === 'v4' &&
+    ['candy', 'recipe', 'presentation', 'inventory_configure', 'supply_catalog'].includes(
+      String(payload.action),
+    )
+  )
+    return true;
   if (payload.reviewClosing === true) {
     const shift = state.shifts.find(
       (item) =>
@@ -189,6 +199,56 @@ function changeValues(
   access?: ApprovalAccess,
 ): Values {
   const { referenceId } = candidate.result;
+  if (command.type === 'v4') {
+    const p = command.payload;
+    if (p.effectiveOn) {
+      const before =
+        p.action === 'candy'
+          ? (candies(state).find((c) => c.id === p.id) ?? null)
+          : p.sizeId
+            ? candyRecipe(state, String(p.sizeId))
+            : additionRecipe(state, String(p.additionId));
+      return {
+        label: 'Cambio programado de catálogo o receta',
+        before: before ? { ...before } : null,
+        after: { ...p },
+      };
+    }
+    if (p.action === 'candy') {
+      const after =
+        candies(candidate.state).find((c) => c.id === p.id) ??
+        candies(candidate.state).find((c) => !candies(state).some((old) => old.id === c.id));
+      const before = candies(state).find((c) => c.id === after?.id);
+      return {
+        label: 'Catálogo de dulces · ' + (after?.name ?? ''),
+        before: before ? { ...before } : null,
+        after: after ? { ...after } : null,
+      };
+    }
+    if (p.action === 'presentation') {
+      const before = presentations(state).find((c) => c.id === referenceId),
+        after = presentations(candidate.state).find((c) => c.id === referenceId);
+      return {
+        label: 'Presentación de dulce',
+        before: before ? { ...before } : null,
+        after: after ? { ...after } : null,
+      };
+    }
+    if (p.action === 'recipe') {
+      const sizeId = String(p.sizeId ?? ''),
+        additionId = String(p.additionId ?? '');
+      return {
+        label: 'Receta · ' + (state.sizes.find((s) => s.id === sizeId)?.name ?? additionId),
+        before: sizeId ? candyRecipe(state, sizeId) : additionRecipe(state, additionId),
+        after: sizeId ? candyRecipe(candidate.state, sizeId) : additionRecipe(candidate.state, additionId),
+      };
+    }
+    return {
+      label: 'Configuración de inventario',
+      before: { ...state.settings[0].v5 },
+      after: { ...candidate.state.settings[0].v5 },
+    };
+  }
   if (command.type === 'change_access') return accessValues(state, command, actor, access);
   if (command.type === 'configure') {
     const before = state.settings[0];
@@ -225,8 +285,8 @@ function changeValues(
   }
   const delta = stockDelta(state, candidate, command);
   const before = Object.fromEntries(Object.keys(delta).map((article) => [article, 0]));
-  for (const movement of state.stock)
-    if (Object.hasOwn(before, movement.article)) before[movement.article] += movement.quantity;
+  const balances = stockBalances(state);
+  for (const article of Object.keys(before)) before[article] = balances[article] ?? 0;
   const after = Object.fromEntries(Object.entries(delta).map(([key, value]) => [key, before[key] + value]));
   const request = state.requests.find((entry) => entry.id === command.payload.requestId);
   const notes = command.payload.notes ?? request?.notes;
@@ -365,6 +425,16 @@ export function applyChangeApproval(
     command.type === 'save_promotion'
       ? { ...command, payload: { ...command.payload, id: candidate.result.referenceId } }
       : command;
+  if (storedCommand.type === 'v4' && storedCommand.payload.action === 'candy' && !storedCommand.payload.id) {
+    const added = candies(candidate.state).find((c) => !candies(state).some((old) => old.id === c.id));
+    if (added) storedCommand.payload = { ...storedCommand.payload, id: added.id };
+  }
+  if (
+    storedCommand.type === 'v4' &&
+    storedCommand.payload.action === 'presentation' &&
+    !storedCommand.payload.id
+  )
+    storedCommand.payload = { ...storedCommand.payload, id: candidate.result.referenceId };
   const inventoryDelta = inventoryChange ? stockDelta(state, candidate, command) : undefined;
   proposal.requests.push({
     id: command.id,

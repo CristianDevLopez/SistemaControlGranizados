@@ -2,6 +2,7 @@ import type { State } from './types.ts';
 import { candies } from './v4-catalog.ts';
 
 const catalog = [
+  ['copitas', 'Copitas', 'paquetes'],
   ['bolsa-cierre', 'Bolsa cierre', 'paquete'],
   ['bolsa-t25', 'Bolsa T25', 'paquete'],
   ['papel-chicle', 'Papel chicle', 'paquete'],
@@ -31,5 +32,8 @@ export function supplies(state: State) {
     for (const candy of candies(state))
       if (!result.some((s) => s.id === candy.id))
         result.push({ id: candy.id, name: candy.name, unit: candy.unit, initialized: true });
+  for (const supply of state.settings[0].v5?.supplyCatalog ?? [])
+    if (!result.some((s) => s.id === supply.id))
+      result.push({ id: supply.id, name: supply.name, unit: 'paquetes', initialized: true });
   return result;
 }

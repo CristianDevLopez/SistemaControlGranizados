@@ -12,6 +12,13 @@ export function inventoryForecast(
     const recent = (aggregate?.consumption ?? state.stock).filter(
       (m) =>
         m.article === c.id &&
+        !(
+          m.reason === 'audit_adjustment' &&
+          (!m.article.startsWith('supply:') ||
+            [state.settings[0].v5?.referenceCountId, state.settings[0].rehearsalBaseline?.countId].includes(
+              m.referenceId,
+            ))
+        ) &&
         [
           'delivery',
           'candy_sale',
@@ -20,9 +27,11 @@ export function inventoryForecast(
           'open_supply',
           'open_package',
           'open_bag',
+          ...(state.settings[0].v5?.activatedAt ? ['open_candy', 'audit_adjustment'] : []),
         ].includes(m.reason) &&
         m.quantity < 0 &&
-        Date.parse(m.at) >= today - 28 * 86400000,
+        Date.parse(m.at) >=
+          Math.max(today - 28 * 86400000, Date.parse(state.settings[0].v5?.activatedAt ?? '1970-01-01')),
     );
     const total = -recent.reduce((n, m) => n + m.quantity, 0);
     const observed = recent.length

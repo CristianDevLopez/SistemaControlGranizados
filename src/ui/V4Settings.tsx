@@ -1,3 +1,4 @@
+import { V5InventorySettings } from './V5InventorySettings.tsx';
 import { useState } from 'react';
 import { candies, candyRecipe, additionRecipe, expenseCategories } from '../domain/v4-catalog.ts';
 import { candyAdditions } from '../domain/additions.ts';
@@ -5,6 +6,8 @@ import type { V4Settings as Config } from '../domain/v4-types.ts';
 import { useApp } from '../lib/store.tsx';
 import { FieldsForm, Modal, Panel, date, money, type Field } from './components.tsx';
 export const telegramTypes = [
+  ['sincronizacion', 'Conflictos de sincronización'],
+  ['rendimiento_dulces', 'Rendimiento anormal de dulces'],
   ['cierre', 'Cierre enviado'],
   ['apertura_diferencias', 'Apertura con diferencias'],
   ['traslado', 'Traslado en camino'],
@@ -30,7 +33,7 @@ export const defaultTelegram: NonNullable<Config['telegram']> = {
 };
 export function V4Settings({ mode = 'catalog' }: { mode?: 'catalog' | 'telegram' }) {
   const app = useApp(),
-    { state } = app.data!,
+    { state, profiles } = app.data!,
     settings = state.settings[0];
   const [form, setForm] = useState<{
     title: string;
@@ -43,8 +46,8 @@ export function V4Settings({ mode = 'catalog' }: { mode?: 'catalog' | 'telegram'
   const save = async (payload: Record<string, unknown>) => {
     setError('');
     try {
-      await app.run('v4', payload);
-      app.toast('Cambio guardado.');
+      const result = await app.run('v4', payload);
+      app.toast(result.message);
     } catch (e) {
       setError((e as Error).message);
     }
@@ -56,16 +59,20 @@ export function V4Settings({ mode = 'catalog' }: { mode?: 'catalog' | 'telegram'
         'Receta · ' +
         (state.sizes.find((s) => s.id === sizeId)?.name ??
           candyAdditions.find((a) => a.id === additionId)?.name),
-      fields: candies(state).map((c) => ({
-        name: c.id,
-        label: c.name + ' (' + c.unit + ')',
-        type: 'number',
-        min: 0,
-        step: '0.001',
-        value: recipe[c.id] ?? 0,
-        required: true,
-      })),
-      save: (v) => app.run('v4', { action: 'recipe', sizeId, additionId, recipe: v }),
+      fields: [
+        ...candies(state).map((c) => ({
+          name: c.id,
+          label: c.name + ' (' + c.unit + ')',
+          type: 'number' as const,
+          min: 0,
+          step: '0.001',
+          value: recipe[c.id] ?? 0,
+          required: true,
+        })),
+        { name: 'effectiveOn', label: 'Vigente desde (Colombia, vacío al aprobar)', type: 'date' },
+      ],
+      save: ({ effectiveOn, ...recipe }) =>
+        app.run('v4', { action: 'recipe', sizeId, additionId, recipe, effectiveOn }),
     });
   };
   return (
@@ -77,6 +84,50 @@ export function V4Settings({ mode = 'catalog' }: { mode?: 'catalog' | 'telegram'
       )}
       {mode === 'telegram' ? (
         <>
+          <label className="check-inline">
+            <input
+              type="checkbox"
+              checked={telegram.enabled !== false}
+              onChange={(e) =>
+                void app
+                  .run('v4', {
+                    action: 'configure',
+                    telegram: { ...telegram, enabled: e.target.checked },
+                  })
+                  .catch((error: Error) => setError(error.message))
+              }
+            />
+            Telegram encendido
+          </label>
+          <p>Al apagarlo se detienen los envíos, los reintentos y la consulta programada de este local.</p>
+          <Panel title="Usuarios de Telegram para recepciones">
+            <p>
+              Escribe el usuario de Telegram de cada receptor. Los avisos de envío lo mencionarán para
+              recordar el conteo y la confirmación.
+            </p>
+            <FieldsForm
+              fields={profiles
+                .filter((p) => p.active && p.role === 'admin')
+                .map((p) => ({
+                  name: p.id,
+                  label: p.name + ' · usuario de Telegram',
+                  value: telegram.mentions?.[p.id] ?? '',
+                }))}
+              onSubmit={(values) =>
+                app.run('v4', {
+                  action: 'configure',
+                  telegram: {
+                    ...telegram,
+                    mentions: Object.fromEntries(
+                      Object.entries(values)
+                        .filter(([, v]) => String(v).trim())
+                        .map(([key, v]) => [key, String(v).trim()]),
+                    ),
+                  },
+                })
+              }
+            />
+          </Panel>
           <Panel
             title="Grupos de Telegram"
             action={
@@ -201,6 +252,7 @@ export function V4Settings({ mode = 'catalog' }: { mode?: 'catalog' | 'telegram'
         </>
       ) : (
         <>
+          <V5InventorySettings />
           <Panel
             title="Dulces"
             action={
@@ -258,6 +310,17 @@ export function V4Settings({ mode = 'catalog' }: { mode?: 'catalog' | 'telegram'
                     setForm({
                       title: 'Editar ' + c.name,
                       fields: [
+                        {
+                          name: 'active',
+                          label: 'Dulce activo para recetas nuevas',
+                          type: 'checkbox',
+                          value: c.active !== false,
+                        },
+                        {
+                          name: 'effectiveOn',
+                          label: 'Vigente desde (Colombia, vacío al aprobar)',
+                          type: 'date',
+                        },
                         { name: 'name', label: 'Nombre', value: c.name, required: true },
                         {
                           name: 'unit',
@@ -463,7 +526,8 @@ export function V4Settings({ mode = 'catalog' }: { mode?: 'catalog' | 'telegram'
           <FieldsForm
             fields={form.fields}
             onSubmit={async (v) => {
-              await form.save(v);
+              const result = (await form.save(v)) as { message?: string } | undefined;
+              if (result?.message) app.toast(result.message);
               setForm(undefined);
             }}
           />

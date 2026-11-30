@@ -1,3 +1,8 @@
+import { GlobalCountComparison } from './V5Inventory.tsx';
+import { compareRecordedOrder } from '../domain/sync-reconciliation.ts';
+import { syncOrderId } from '../domain/engine.ts';
+import { businessDay } from '../domain/business-date.ts';
+import { countHasDifferences } from '../domain/engine.ts';
 import { V4Mermas } from './V4Mermas.tsx';
 import { useState } from 'react';
 import { articles, currentPayments, paymentMethod } from '../domain/engine.ts';
@@ -24,9 +29,43 @@ import { openingItemsField } from './CashAudit.tsx';
 export function Control(props: { onHistory: () => void; initialCategory?: keyof typeof requestCategories }) {
   const app = useApp();
   const [tab, setTab] = useState('reviews');
+  const [from, setFrom] = useState(businessDay().slice(0, 7) + '-01');
+  const [to, setTo] = useState(businessDay());
+  const firstCounts = app.data!.state.counts.filter(
+    (count) =>
+      count.blindAttempt === 1 &&
+      businessDay(count.cutoffAt ?? count.at) >= from &&
+      businessDay(count.cutoffAt ?? count.at) <= to,
+  );
+
   if (!app.data!.state.settings[0].v4Enabled) return <LegacyControl {...props} />;
   return (
     <div className="page-stack">
+      <Panel title="Coincidencia en el primer conteo">
+        <div className="form-grid">
+          <label className="field">
+            Desde
+            <input type="date" value={from} onChange={(e) => setFrom(e.target.value)} />
+          </label>
+          <label className="field">
+            Hasta
+            <input type="date" value={to} onChange={(e) => setTo(e.target.value)} />
+          </label>
+        </div>
+        {(['opening', 'closing'] as const).map((kind) => {
+          const counts = firstCounts.filter((count) => count.kind === kind);
+          const matched = counts.filter((count) => !countHasDifferences(count)).length;
+          return (
+            <p key={kind}>
+              {kind === 'opening' ? 'Aperturas' : 'Cierres'} ·{' '}
+              {counts.length
+                ? Math.round((matched * 100) / counts.length) + '% · ' + matched + ' de ' + counts.length
+                : 'Sin primeros conteos registrados en el período'}
+            </p>
+          );
+        })}
+      </Panel>
+
       <div className="tabs">
         <button className={tab === 'reviews' ? 'active' : ''} onClick={() => setTab('reviews')}>
           Revisiones
@@ -63,6 +102,22 @@ function LegacyControl({
   }>();
   const entries = adminRequests(state);
   const visible = entries.filter((item) => (filter === 'all' || item.pending) && item.category === category);
+  const entryOrderId = (entry: (typeof entries)[number]) =>
+    entry.source === 'request' && entry.item.originalCommand
+      ? syncOrderId(entry.item.originalCommand)
+      : undefined;
+  const groups =
+    category === 'sync'
+      ? [
+          ...visible
+            .reduce((map, entry) => {
+              const key = entryOrderId(entry) ?? entry.item.id;
+              map.set(key, [...(map.get(key) ?? []), entry]);
+              return map;
+            }, new Map<string, typeof visible>())
+            .values(),
+        ]
+      : [visible];
   const perform = async (command: CommandType, payload: Record<string, unknown>) => {
     setError('');
     try {
@@ -74,6 +129,27 @@ function LegacyControl({
   };
   const resolve = async (requestId: string, approve: boolean) => {
     const request = state.requests.find((item) => item.id === requestId);
+    const globalCount = state.counts.find((c) => c.id === request?.referenceId && c.global);
+    if (globalCount) {
+      setAction({
+        title: approve ? 'Aprobar arqueo global' : 'Rechazar arqueo global',
+        command: 'v4',
+        payload: { action: 'global_review', requestId, approve },
+        fields: [
+          ...(approve
+            ? [
+                {
+                  name: 'reference',
+                  label: 'Elegir este arqueo como nueva referencia de inventario',
+                  type: 'checkbox' as const,
+                },
+              ]
+            : []),
+          { name: 'notes', label: 'Motivo de la revisión', type: 'textarea', required: true },
+        ],
+      });
+      return;
+    }
     if (request?.type === 'sync') {
       setReconcile({ requestId, approve });
       return;
@@ -151,315 +227,410 @@ function LegacyControl({
       >
         {visible.length ? (
           <div className="requests-list">
-            {visible.map((entry) => {
-              if (entry.source === 'request') {
-                const request = entry.item;
-                if (request.change) return <ChangeRequestCard key={request.id} request={request} />;
-                const original = request.type === 'sync' ? request.originalCommand : undefined;
-                const sale = original
-                  ? state.orders.find((order) => order.id === original.payload.orderId)
-                  : ['payment_change', 'void', 'unpaid'].includes(request.type)
-                    ? state.orders.find((order) => order.id === request.referenceId)
-                    : undefined;
-                const turn = state.shifts.find((shift) => shift.id === sale?.shiftId);
-                const payment =
-                  sale &&
-                  currentPayments(state.payments).find((item) => item.orderId === sale.id && item.amount > 0);
-                const own =
-                  (request.type === 'void' &&
-                    (request.by === actor.id ||
-                      sale?.sellerId === actor.id ||
-                      sale?.cashierId === actor.id ||
-                      state.payments.some(
-                        (item) => item.orderId === sale?.id && item.cashierId === actor.id,
-                      ))) ||
-                  (request.type === 'courtesy_excess' && request.by === actor.id);
-                const paymentAction = (approve: boolean) => {
-                  if (!turn) return;
-                  setAction({
-                    title: approve ? 'Aplicar cambio de medio de pago' : 'Rechazar cambio de medio de pago',
-                    command: 'review_shift',
-                    payload: {
-                      shiftId: turn.id,
-                      requestId: request.id,
-                      action: approve ? 'correct_payment' : 'reject_payment_change',
-                    },
-                    fields: [
-                      ...(approve
-                        ? [
-                            {
-                              name: 'method',
-                              label: 'Medio de pago correcto',
-                              type: 'select' as const,
-                              required: true,
-                              options: [
-                                { value: 'cash', label: 'Efectivo' },
-                                ...state.locations
-                                  .filter((item) => item.active && item.type === 'bank' && item.receivesSales)
-                                  .map((item) => ({ value: `transfer:${item.id}`, label: item.name })),
-                              ],
-                            },
-                          ]
-                        : []),
-                      { name: 'notes', label: 'Motivo', type: 'textarea', required: true },
-                    ],
-                  });
-                };
-                const ordinary = !['payment_change', 'shift_explanation', 'change'].includes(request.type);
-                return (
-                  <RequestCard
-                    key={request.id}
-                    title={requestLabels[request.type]}
-                    status={request.status}
-                    at={request.at}
-                  >
-                    <p>{request.notes}</p>
-                    {original && (
-                      <p>
-                        Operación {original.sequence}
-                        {typeof original.payload.expectedTotal === 'number' &&
-                          ` · Total al intentar cobrar: ${money(original.payload.expectedTotal)}`}
-                      </p>
-                    )}
-                    {sale && (
-                      <p>
-                        Pedido #{sale.number} · {money(sale.total)}
-                        {original && payment ? ` · Cobro registrado: ${money(payment.amount)}` : ''}
-                      </p>
-                    )}
-                    {payment && request.type === 'payment_change' && (
-                      <p>
-                        Pago actual ·{' '}
-                        {paymentMethod(payment) === 'cash'
-                          ? 'Efectivo'
-                          : (state.locations.find((item) => item.id === payment.accountId)?.name ??
-                            'Transferencia')}
-                      </p>
-                    )}
-                    {request.article && (
-                      <p>
-                        {articles(state).find((x) => x.id === request.article)?.name} · {request.quantity}
-                      </p>
-                    )}
-                    {request.diagnosis && <p>{request.diagnosis}</p>}
-                    {request.response && (
-                      <p>
-                        {request.response.notes} · {date(request.response.at)}
-                      </p>
-                    )}
-                    {request.resolutionNotes && <p>{request.resolutionNotes}</p>}
-                    <div className="request-footer">
-                      <small>{profiles.find((person) => person.id === request.by)?.name}</small>
-                      <div className="button-row">
-                        {request.evidenceId && <EvidenceButton id={request.evidenceId} />}
-                        {request.type === 'payment_change' && entry.pending && turn && (
+            {groups.map((group, groupIndex) => (
+              <section className="page-stack" key={groupIndex}>
+                {category === 'sync' && (
+                  <h3>
+                    Pedido #
+                    {state.orders.find((o) => o.id === entryOrderId(group[0]))?.number ?? 'sin referencia'} ·{' '}
+                    {group.length} {group.length === 1 ? 'intento' : 'intentos'}
+                  </h3>
+                )}
+                {group.map((entry) => {
+                  if (entry.source === 'request') {
+                    const request = entry.item;
+                    if (request.change) return <ChangeRequestCard key={request.id} request={request} />;
+                    const original = request.type === 'sync' ? request.originalCommand : undefined;
+                    const sale = original
+                      ? state.orders.find((order) => order.id === syncOrderId(original))
+                      : ['payment_change', 'void', 'unpaid'].includes(request.type)
+                        ? state.orders.find((order) => order.id === request.referenceId)
+                        : undefined;
+                    const turn = state.shifts.find((shift) => shift.id === sale?.shiftId);
+                    const payment =
+                      sale &&
+                      currentPayments(state.payments).find(
+                        (item) => item.orderId === sale.id && item.amount > 0,
+                      );
+                    const own =
+                      (request.type === 'void' &&
+                        (request.by === actor.id ||
+                          sale?.sellerId === actor.id ||
+                          sale?.cashierId === actor.id ||
+                          state.payments.some(
+                            (item) => item.orderId === sale?.id && item.cashierId === actor.id,
+                          ))) ||
+                      (request.type === 'courtesy_excess' && request.by === actor.id);
+                    const paymentAction = (approve: boolean) => {
+                      if (!turn) return;
+                      setAction({
+                        title: approve
+                          ? 'Aplicar cambio de medio de pago'
+                          : 'Rechazar cambio de medio de pago',
+                        command: 'review_shift',
+                        payload: {
+                          shiftId: turn.id,
+                          requestId: request.id,
+                          action: approve ? 'correct_payment' : 'reject_payment_change',
+                        },
+                        fields: [
+                          ...(approve
+                            ? [
+                                {
+                                  name: 'method',
+                                  label: 'Medio de pago correcto',
+                                  type: 'select' as const,
+                                  required: true,
+                                  options: [
+                                    { value: 'cash', label: 'Efectivo' },
+                                    ...state.locations
+                                      .filter(
+                                        (item) => item.active && item.type === 'bank' && item.receivesSales,
+                                      )
+                                      .map((item) => ({ value: `transfer:${item.id}`, label: item.name })),
+                                  ],
+                                },
+                              ]
+                            : []),
+                          { name: 'notes', label: 'Motivo', type: 'textarea', required: true },
+                        ],
+                      });
+                    };
+                    const ordinary = !['payment_change', 'shift_explanation', 'change'].includes(
+                      request.type,
+                    );
+                    return (
+                      <RequestCard
+                        key={request.id}
+                        title={requestLabels[request.type]}
+                        status={request.status}
+                        at={request.at}
+                      >
+                        <p>{request.notes}</p>
+                        {state.counts
+                          .filter((c) => c.global && c.id === request.referenceId)
+                          .map((c) => (
+                            <GlobalCountComparison key={c.id} countId={c.id} />
+                          ))}
+                        {original && (
                           <>
-                            <button
-                              className="button small secondary"
-                              disabled={!app.online}
-                              onClick={() => paymentAction(false)}
-                            >
-                              Rechazar
-                            </button>
-                            <button
-                              className="button small primary"
-                              disabled={
-                                !app.online ||
-                                !payment ||
-                                (!!turn.closingFlow && turn.closingReview?.status === 'approved')
-                              }
-                              onClick={() => paymentAction(true)}
-                            >
-                              Aplicar cambio
-                            </button>
+                            <p>
+                              Operación {original.sequence}
+                              {typeof original.payload.expectedTotal === 'number' &&
+                                ` · Total al intentar cobrar: ${money(original.payload.expectedTotal)}`}
+                            </p>
+                            <div className="notice info">
+                              <p>{compareRecordedOrder(state, original, syncOrderId(original)).reason}</p>
+                              <p>
+                                {
+                                  state.requests.filter(
+                                    (r) =>
+                                      r.type === 'sync' &&
+                                      r.status === 'pending' &&
+                                      r.originalCommand &&
+                                      syncOrderId(r.originalCommand) === syncOrderId(original),
+                                  ).length
+                                }{' '}
+                                intentos pendientes de este pedido.
+                              </p>
+                              <button
+                                className="button small secondary"
+                                disabled={!app.online}
+                                onClick={async () => {
+                                  try {
+                                    const requestIds = state.requests
+                                      .filter(
+                                        (r) =>
+                                          r.type === 'sync' &&
+                                          r.status === 'pending' &&
+                                          r.originalCommand &&
+                                          syncOrderId(r.originalCommand) === syncOrderId(original),
+                                      )
+                                      .map((r) => r.id);
+                                    const result = await app.run('v4', { action: 'sync_check', requestIds });
+                                    app.toast(result.message);
+                                  } catch (e) {
+                                    setError((e as Error).message);
+                                  }
+                                }}
+                              >
+                                Comprobar registros del pedido
+                              </button>
+                            </div>
                           </>
                         )}
-                        {request.type === 'shift_explanation' && request.referenceId && (
-                          <button
-                            className="button small secondary"
-                            onClick={() => setShiftId(request.referenceId)}
-                          >
-                            Ver turno
-                          </button>
+                        {sale && (
+                          <p>
+                            Pedido #{sale.number} · {money(sale.total)}
+                            {original && payment ? ` · Cobro registrado: ${money(payment.amount)}` : ''}
+                          </p>
                         )}
-                        {ordinary &&
-                          entry.pending &&
-                          (own ? (
-                            <small>Debe revisarla otro admin</small>
-                          ) : (
-                            <>
-                              {request.type !== 'difference' && (
+                        {request.type === 'void' && sale && (
+                          <div className="notice info">
+                            <p>{request.voidReason ?? request.notes}</p>
+                            <p>
+                              Venta {date(sale.paidAt ?? sale.createdAt)} · Solicitud {date(request.at)}
+                            </p>
+                            <p>Ventas de los mismos productos en ese intervalo</p>
+                            {state.orders
+                              .filter(
+                                (o) =>
+                                  o.id !== sale.id &&
+                                  o.status !== 'cancelled' &&
+                                  o.status !== 'voided' &&
+                                  (o.paidAt ?? o.createdAt) >= (sale.paidAt ?? sale.createdAt) &&
+                                  (o.paidAt ?? o.createdAt) <= request.at &&
+                                  o.lines.some((line) =>
+                                    sale.lines.some(
+                                      (original) =>
+                                        original.sizeId === line.sizeId &&
+                                        JSON.stringify(original.flavorIds ?? [original.flavorId]) ===
+                                          JSON.stringify(line.flavorIds ?? [line.flavorId]),
+                                    ),
+                                  ),
+                              )
+                              .map((o) => (
+                                <p key={o.id}>
+                                  #{o.number} · {date(o.paidAt ?? o.createdAt)} · {money(o.total)}
+                                </p>
+                              ))}
+                          </div>
+                        )}
+                        {payment && request.type === 'payment_change' && (
+                          <p>
+                            Pago actual ·{' '}
+                            {paymentMethod(payment) === 'cash'
+                              ? 'Efectivo'
+                              : (state.locations.find((item) => item.id === payment.accountId)?.name ??
+                                'Transferencia')}
+                          </p>
+                        )}
+                        {request.article && (
+                          <p>
+                            {articles(state).find((x) => x.id === request.article)?.name} · {request.quantity}
+                          </p>
+                        )}
+                        {request.diagnosis && <p>{request.diagnosis}</p>}
+                        {request.response && (
+                          <p>
+                            {request.response.notes} · {date(request.response.at)}
+                          </p>
+                        )}
+                        {request.resolutionNotes && <p>{request.resolutionNotes}</p>}
+                        <div className="request-footer">
+                          <small>{profiles.find((person) => person.id === request.by)?.name}</small>
+                          <div className="button-row">
+                            {request.evidenceId && <EvidenceButton id={request.evidenceId} />}
+                            {request.type === 'payment_change' && entry.pending && turn && (
+                              <>
                                 <button
                                   className="button small secondary"
                                   disabled={!app.online}
-                                  onClick={() => void resolve(request.id, false)}
+                                  onClick={() => paymentAction(false)}
                                 >
-                                  {original ? 'Descartar' : 'Rechazar'}
+                                  Rechazar
                                 </button>
-                              )}
+                                <button
+                                  className="button small primary"
+                                  disabled={
+                                    !app.online ||
+                                    !payment ||
+                                    (!!turn.closingFlow && turn.closingReview?.status === 'approved')
+                                  }
+                                  onClick={() => paymentAction(true)}
+                                >
+                                  Aplicar cambio
+                                </button>
+                              </>
+                            )}
+                            {request.type === 'shift_explanation' && request.referenceId && (
                               <button
-                                className="button small primary"
-                                disabled={!app.online}
-                                onClick={() => void resolve(request.id, true)}
+                                className="button small secondary"
+                                onClick={() => setShiftId(request.referenceId)}
                               >
-                                {original
-                                  ? 'Vincular registro'
-                                  : request.type === 'difference'
-                                    ? 'Aceptar explicación'
-                                    : 'Aprobar'}
+                                Ver turno
                               </button>
-                            </>
-                          ))}
-                      </div>
-                    </div>
-                  </RequestCard>
-                );
-              }
-              if (entry.source === 'sale_transfer') {
-                const payment = entry.item;
-                const decision = entry.shift.operationsReview?.verifiedTransfers?.[payment.id];
-                const account = state.locations.find((item) => item.id === payment.accountId);
-                return (
-                  <RequestCard
-                    key={payment.id}
-                    title={account?.name ?? 'Transferencia'}
-                    at={payment.at}
-                    status={decision?.missing ? 'disputed' : decision ? 'confirmed' : 'pending'}
-                  >
-                    <p>
-                      {money(payment.amount)} · Pedido #
-                      {state.orders.find((order) => order.id === payment.orderId)?.number ?? '—'}
-                      {payment.reference && ` · Ref. ${payment.reference}`}
-                    </p>
-                    {!decision && entry.pending && (
-                      <button
-                        className="button small primary"
-                        disabled={!app.online}
-                        onClick={() =>
-                          void perform('review_shift', {
-                            shiftId: entry.shift.id,
-                            action: 'verify_transfer',
-                            paymentId: payment.id,
-                          })
-                        }
-                      >
-                        Confirmar transferencia
-                      </button>
-                    )}
-                  </RequestCard>
-                );
-              }
-              if (entry.source === 'inventory_count') {
-                return (
-                  <RequestCard
-                    key={entry.item.id}
-                    title="Conteo de inventario"
-                    at={entry.at}
-                    status={entry.pending ? 'pending' : 'reviewed'}
-                  >
-                    <p>{profiles.find((person) => person.id === entry.item.by)?.name}</p>
-                    <button className="button small primary" onClick={() => setShiftId(entry.shift.id)}>
-                      Revisar conteo
-                    </button>
-                  </RequestCard>
-                );
-              }
-              if (entry.source === 'shift') {
-                const shift = entry.item;
-                const requested = shift.status === 'requested';
-                return (
-                  <RequestCard
-                    key={shift.id}
-                    title={shiftRequestLabel(shift)}
-                    status={entry.pending ? 'pending' : 'reviewed'}
-                    at={entry.at}
-                  >
-                    <p>{profiles.find((person) => person.id === shift.cashierId)?.name}</p>
-                    {requested ? (
-                      <button
-                        className="button small primary"
-                        disabled={!app.online}
-                        onClick={() =>
-                          setAction({
-                            title: 'Autorizar turno',
-                            command: 'authorize_shift',
-                            payload: { shiftId: shift.id },
-                            fields: [
-                              {
-                                name: 'base',
-                                label: 'Base inicial si no hay saldo anterior',
-                                type: 'money',
-                                min: 0,
-                                value: 0,
-                                required: true,
-                              },
-                              openingItemsField(state),
-                            ],
-                          })
-                        }
-                      >
-                        Autorizar apertura
-                      </button>
-                    ) : (
-                      <button className="button small primary" onClick={() => setShiftId(shift.id)}>
-                        Revisar turno
-                      </button>
-                    )}
-                  </RequestCard>
-                );
-              }
-              if (entry.source === 'expense') {
-                const expense = entry.item;
-                return (
-                  <RequestCard
-                    key={expense.id}
-                    title={`Gasto · ${expense.category}`}
-                    status={expense.status}
-                    at={expense.at}
-                  >
-                    <p>
-                      {expense.supplier} · {money(expense.amount)}
-                    </p>
-                    {expense.source === 'treasury' && (
-                      <p>{state.locations.find((account) => account.id === expense.locationId)?.name}</p>
-                    )}
-                    {expense.notes && <p>{expense.notes}</p>}
-                    <div className="button-row">
-                      {expense.evidenceId && <EvidenceButton id={expense.evidenceId} />}
-                      <ExpenseApproval
-                        expense={expense}
-                        onDecision={(approve) =>
-                          void perform('approve_expense', { expenseId: expense.id, approve })
-                        }
-                      />
-                    </div>
-                  </RequestCard>
-                );
-              }
-              const transfer = entry.item;
-              return (
-                <RequestCard
-                  key={transfer.id}
-                  title={
-                    transfer.type === 'profit'
-                      ? 'Retiro de utilidades'
-                      : transfer.type === 'reimbursement'
-                        ? 'Reembolso'
-                        : 'Traslado de efectivo'
+                            )}
+                            {ordinary &&
+                              entry.pending &&
+                              (own ? (
+                                <small>Debe revisarla otro admin</small>
+                              ) : (
+                                <>
+                                  {request.type !== 'difference' && (
+                                    <button
+                                      className="button small secondary"
+                                      disabled={!app.online}
+                                      onClick={() => void resolve(request.id, false)}
+                                    >
+                                      {original ? 'Descartar' : 'Rechazar'}
+                                    </button>
+                                  )}
+                                  <button
+                                    className="button small primary"
+                                    disabled={!app.online}
+                                    onClick={() => void resolve(request.id, true)}
+                                  >
+                                    {original
+                                      ? 'Volver a registrar'
+                                      : request.type === 'difference'
+                                        ? 'Aceptar explicación'
+                                        : 'Aprobar'}
+                                  </button>
+                                </>
+                              ))}
+                          </div>
+                        </div>
+                      </RequestCard>
+                    );
                   }
-                  status={transfer.status}
-                  at={transfer.at}
-                >
-                  <p>
-                    {transfer.notes}
-                    {!transfer.blindReceipt && ` · ${money(transfer.amount)}`}
-                  </p>
-                  <button className="button small primary" onClick={() => setTransferId(transfer.id)}>
-                    Ver movimiento
-                  </button>
-                </RequestCard>
-              );
-            })}
+                  if (entry.source === 'sale_transfer') {
+                    const payment = entry.item;
+                    const decision = entry.shift.operationsReview?.verifiedTransfers?.[payment.id];
+                    const account = state.locations.find((item) => item.id === payment.accountId);
+                    return (
+                      <RequestCard
+                        key={payment.id}
+                        title={account?.name ?? 'Transferencia'}
+                        at={payment.at}
+                        status={decision?.missing ? 'disputed' : decision ? 'confirmed' : 'pending'}
+                      >
+                        <p>
+                          {money(payment.amount)} · Pedido #
+                          {state.orders.find((order) => order.id === payment.orderId)?.number ?? '—'}
+                          {payment.reference && ` · Ref. ${payment.reference}`}
+                        </p>
+                        {!decision && entry.pending && (
+                          <button
+                            className="button small primary"
+                            disabled={!app.online}
+                            onClick={() =>
+                              void perform('review_shift', {
+                                shiftId: entry.shift.id,
+                                action: 'verify_transfer',
+                                paymentId: payment.id,
+                              })
+                            }
+                          >
+                            Confirmar transferencia
+                          </button>
+                        )}
+                      </RequestCard>
+                    );
+                  }
+                  if (entry.source === 'inventory_count') {
+                    return (
+                      <RequestCard
+                        key={entry.item.id}
+                        title="Conteo de inventario"
+                        at={entry.at}
+                        status={entry.pending ? 'pending' : 'reviewed'}
+                      >
+                        <p>{profiles.find((person) => person.id === entry.item.by)?.name}</p>
+                        <button className="button small primary" onClick={() => setShiftId(entry.shift.id)}>
+                          Revisar conteo
+                        </button>
+                      </RequestCard>
+                    );
+                  }
+                  if (entry.source === 'shift') {
+                    const shift = entry.item;
+                    const requested = shift.status === 'requested';
+                    return (
+                      <RequestCard
+                        key={shift.id}
+                        title={shiftRequestLabel(shift)}
+                        status={entry.pending ? 'pending' : 'reviewed'}
+                        at={entry.at}
+                      >
+                        <p>{profiles.find((person) => person.id === shift.cashierId)?.name}</p>
+                        {requested ? (
+                          <button
+                            className="button small primary"
+                            disabled={!app.online}
+                            onClick={() =>
+                              setAction({
+                                title: 'Autorizar turno',
+                                command: 'authorize_shift',
+                                payload: { shiftId: shift.id },
+                                fields: [
+                                  {
+                                    name: 'base',
+                                    label: 'Base inicial si no hay saldo anterior',
+                                    type: 'money',
+                                    min: 0,
+                                    value: 0,
+                                    required: true,
+                                  },
+                                  openingItemsField(state),
+                                ],
+                              })
+                            }
+                          >
+                            Autorizar apertura
+                          </button>
+                        ) : (
+                          <button className="button small primary" onClick={() => setShiftId(shift.id)}>
+                            Revisar turno
+                          </button>
+                        )}
+                      </RequestCard>
+                    );
+                  }
+                  if (entry.source === 'expense') {
+                    const expense = entry.item;
+                    return (
+                      <RequestCard
+                        key={expense.id}
+                        title={`Gasto · ${expense.category}`}
+                        status={expense.status}
+                        at={expense.at}
+                      >
+                        <p>
+                          {expense.supplier} · {money(expense.amount)}
+                        </p>
+                        {expense.source === 'treasury' && (
+                          <p>{state.locations.find((account) => account.id === expense.locationId)?.name}</p>
+                        )}
+                        {expense.notes && <p>{expense.notes}</p>}
+                        <div className="button-row">
+                          {expense.evidenceId && <EvidenceButton id={expense.evidenceId} />}
+                          <ExpenseApproval
+                            expense={expense}
+                            onDecision={(approve) =>
+                              void perform('approve_expense', { expenseId: expense.id, approve })
+                            }
+                          />
+                        </div>
+                      </RequestCard>
+                    );
+                  }
+                  const transfer = entry.item;
+                  return (
+                    <RequestCard
+                      key={transfer.id}
+                      title={
+                        transfer.type === 'profit'
+                          ? 'Retiro de utilidades'
+                          : transfer.type === 'reimbursement'
+                            ? 'Reembolso'
+                            : 'Traslado de efectivo'
+                      }
+                      status={transfer.status}
+                      at={transfer.at}
+                    >
+                      <p>
+                        {transfer.notes}
+                        {!transfer.blindReceipt && ` · ${money(transfer.amount)}`}
+                      </p>
+                      <button className="button small primary" onClick={() => setTransferId(transfer.id)}>
+                        Ver movimiento
+                      </button>
+                    </RequestCard>
+                  );
+                })}
+              </section>
+            ))}
           </div>
         ) : (
           <Empty
@@ -499,8 +670,9 @@ function LegacyControl({
       {reconcile && (
         <Modal title="Conciliar operación pendiente" onClose={() => setReconcile(null)}>
           <p className="modal-intro">
-            Conserva el registro original. Si ocurrió una venta real, ingresa primero el pedido desde la
-            planilla y vincúlalo aquí. Si el registro es incorrecto o repetido, explica por qué se descarta.
+            Primero comprueba los registros del pedido. Si coinciden, se concilian sin repetir cobros ni
+            descontar inventario. Volver a registrar aplica únicamente una operación faltante en su turno
+            original aún abierto. No reemplaza otra venta. Descartar conserva el intento y exige el motivo.
           </p>
           <FieldsForm
             fields={[
@@ -513,34 +685,25 @@ function LegacyControl({
               ...(reconcile.approve
                 ? [
                     {
-                      name: 'resolutionId',
-                      label: 'Registro correcto que sustituye esta operación',
-                      type: 'select' as const,
+                      name: 'verified',
+                      label: 'Verifiqué el pedido, el dinero y la entrega y confirmo que debe registrarse',
+                      type: 'checkbox' as const,
                       required: true,
-                      options: [
-                        ...state.orders.map((o) => ({
-                          value: o.id,
-                          label: `Pedido #${o.number} · ${money(o.total)}`,
-                        })),
-                        ...state.counts.map((c) => ({ value: c.id, label: `Conteo · ${date(c.at)}` })),
-                        ...state.expenses.map((e) => ({
-                          value: e.id,
-                          label: `Gasto · ${e.category} · ${money(e.amount)}`,
-                        })),
-                        ...state.transfers.map((t) => ({
-                          value: t.id,
-                          label: `Movimiento · ${money(t.amount)} · ${date(t.at)}`,
-                        })),
-                        ...state.receipts.map((r) => ({ value: r.id, label: `Recepción · ${date(r.at)}` })),
-                      ],
                     },
                   ]
                 : []),
             ]}
             onCancel={() => setReconcile(null)}
-            submit={reconcile.approve ? 'Vincular y conciliar' : 'Descartar con explicación'}
+            submit={reconcile.approve ? 'Volver a registrar' : 'Descartar con explicación'}
             onSubmit={async (v) => {
-              await app.run('resolve_request', { ...reconcile, ...v });
+              if (reconcile.approve)
+                await app.run('v4', {
+                  action: 'sync_reregister',
+                  requestId: reconcile.requestId,
+                  notes: v.resolutionNotes,
+                  verified: v.verified,
+                });
+              else await app.run('resolve_request', { ...reconcile, ...v });
               setReconcile(null);
               app.toast('Conciliación registrada. La caja podrá continuar la sincronización.');
             }}

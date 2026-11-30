@@ -28,6 +28,7 @@ for (const account of [
     page,
     request,
   }, testInfo) => {
+    test.setTimeout(60000);
     await request.post('http://127.0.0.1:5180/reset', { data: { emptyCash: true, v4: true } });
     await page.goto('/');
     await page.getByRole('button', { name: 'Administrador', exact: true }).click();

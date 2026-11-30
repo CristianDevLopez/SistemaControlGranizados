@@ -38,6 +38,7 @@ export interface Size {
   rank: number;
 }
 export interface Settings {
+  v5?: import('./v5-inventory.ts').V5InventorySettings;
   v4Enabled?: boolean;
   v4?: import('./v4-types.ts').V4Settings;
   supplies?: Record<string, { unit: string; initialized: boolean }>;
@@ -76,6 +77,8 @@ export interface AuditSelection {
   payments: string[];
 }
 export interface ScheduledOpeningAudit extends AuditSelection {
+  global?: boolean;
+  onDate?: string;
   mode: AuditMode;
   by: ID;
   at: string;
@@ -212,6 +215,12 @@ export interface BlindClosing {
 export type ClosingCountMode = 'cash' | 'simple' | 'full';
 
 export interface Shift {
+  cashReturnAllowance?: number;
+  v5GlobalCountIds?: ID[];
+  v5GlobalStatus?: 'counting' | 'review' | 'approved';
+  v5GlobalRequestId?: ID;
+  handoffDifferences?: Record<ID, number>;
+  cashCorrections?: { eventId: ID; at: string; by: ID; orderId: ID; expected: number; difference: number }[];
   v4ClosingStarted?: boolean;
   v4EmployeeAdjusted?: boolean;
   v4Reviews?: import('./v4-types.ts').ClosingProposal[];
@@ -285,6 +294,13 @@ export interface Shift {
   };
 }
 export interface Count {
+  globalBatchId?: ID;
+  additionRecipes?: Record<string, Record<string, number>>;
+  additionPrices?: import('./additions.ts').CandyPrices;
+  global?: boolean;
+  machineLevels?: Record<string, number>;
+  approvedBy?: ID;
+  approvedAt?: string;
   candyRecipes?: Record<string, Record<string, number>>;
   id: ID;
   kind: 'opening' | 'closing' | 'audit' | 'receipt';
@@ -422,7 +438,14 @@ export interface Transfer {
   at: string;
   executedAt?: string;
   executedBy?: ID;
-  cancellation?: { at: string; by?: ID; notes: string; originalExecutedAt?: string };
+  cancellation?: {
+    at: string;
+    by?: ID;
+    notes: string;
+    originalExecutedAt?: string;
+    returnTo?: string;
+    appliedToShiftId?: ID;
+  };
   confirmedAt?: string;
   confirmedBy?: ID;
   receivedAmount?: number;
@@ -486,6 +509,8 @@ export interface Coupon {
   benefit?: Promotion;
 }
 export interface Request {
+  resolutionAction?: 'reregister' | 'discard' | 'linked' | 'matched';
+  voidReason?: string;
   merma?: import('./v4-types.ts').Merma;
   id: ID;
   type:
@@ -577,6 +602,7 @@ export interface Audit {
   };
 }
 export interface Notification {
+  recipientId?: ID;
   type?: string;
   referenceId?: ID;
   messageId?: number;
@@ -602,6 +628,7 @@ export interface Package {
   priorDifference?: number;
 }
 export interface Bag {
+  candyLot?: { candyId: string; presentationId: string; unitCost: number; sold?: number; loss?: number };
   id: ID;
   voidedAt?: string;
   flavorId: ID;

@@ -247,6 +247,10 @@ it('resuelve dos canjes concurrentes con un solo ganador', async () => {
         ),
       ),
     );
+    expect(
+      results.every((r) => r.body.results),
+      JSON.stringify(results),
+    ).toBe(true);
     expect(results.map((r) => r.body.results[0].status).sort()).toEqual(['accepted', 'conflict']);
     expect((await db.load()).state.coupons.find((c) => c.id === coupon.id)?.status).toBe('redeemed');
   } finally {

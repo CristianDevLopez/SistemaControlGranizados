@@ -10,6 +10,8 @@ import {
   closingNeedsRecount,
   promotionSelection,
   syncOrderId,
+  stockBalances,
+  shiftCountArticles,
 } from '../domain/engine.ts';
 import {
   DomainError,
@@ -19,11 +21,12 @@ import {
   type Profile,
   type State,
 } from '../domain/types.ts';
-import { hasPermission, isShiftCashier, shiftBlocksSales } from '../domain/access.ts';
+import { commandPermission, hasPermission, isShiftCashier, shiftBlocksSales } from '../domain/access.ts';
 import type { ApprovalAccess } from '../domain/change-approval.ts';
 import type { Access } from '../domain/platform.ts';
 import type { Backend, DeviceSecret } from './backend.ts';
 import { isRetryableDatabaseCode } from '../domain/sync-errors.ts';
+import { compareRecordedOrder } from '../domain/sync-reconciliation.ts';
 import { counterChanges, counterNeedsFullState, counterScope, counterState } from './counter-state.ts';
 import { constantEqual, couponCode, encryptPermit, pinHash, randomToken, sha256 } from './crypto.ts';
 
@@ -504,10 +507,11 @@ export function createGateway(options: GatewayOptions) {
               Date.parse(command.at) <= Date.parse(priorReview.syncDiscardedThrough)
             )
               throw new DomainError(discardedMessage, 'SYNC_DISCARDED');
-            throw new DomainError(
-              'Esta operación se preparó después de un cambio que no se aplicó. Verifica el pedido y cualquier cobro o entrega antes de conciliar.',
-              'ORDER_DEPENDENCY_CONFLICT',
-            );
+            if (!compareRecordedOrder(loaded.state, command, orderId).matches)
+              throw new DomainError(
+                'Esta operación depende de una edición que no se guardó. Se conserva para comparar sus productos, cobro y entrega con el pedido actual.',
+                'ORDER_DEPENDENCY_CONFLICT',
+              );
           }
           if (
             (command.type === 'submit_closing' && Number(command.payload.sent) > 0) ||
@@ -529,6 +533,26 @@ export function createGateway(options: GatewayOptions) {
             approvalAccess = { profiles, devices, privateOwnerId: ownerId };
           }
           const applied = applyCommand(loaded.state, command, context, now().toISOString(), approvalAccess);
+          const replaySource =
+            command.type === 'v4' && command.payload.action === 'sync_reregister'
+              ? loaded.state.requests.find((r) => r.id === command.payload.requestId && r.type === 'sync')
+                  ?.originalCommand
+              : undefined;
+          const editOrderId = syncOrderId(command) ?? (replaySource ? syncOrderId(replaySource) : undefined);
+          if (editOrderId) {
+            const lease = await store.security('order_lease', {
+              orderId: editOrderId,
+              action: 'check',
+              actorId: context.id,
+              deviceId: context.deviceId,
+            });
+            assert(
+              lease.allowed,
+              'El pedido está siendo editado en otro equipo. Se reintentará cuando quede libre.',
+              'RETRY_SYNC',
+            );
+          }
+
           // Finaliza un cierre de contingencia cuando ya llegaron sus eventos anteriores.
           if (
             command.payload.offline === true &&
@@ -571,6 +595,42 @@ export function createGateway(options: GatewayOptions) {
           .filter((x) => x.userId !== ownerId)
           .filter((x) => profile.role === 'admin' || x.userId === profile.id)
           .map(({ tokenHash: _, ...d }) => d);
+      if (route === 'sync-check') {
+        await rate('sync-check:' + actor.id, 30, 60);
+        assert(
+          Array.isArray(body.requestIds) && body.requestIds.length <= 100,
+          'Selecciona hasta 100 operaciones.',
+        );
+        const loaded = await store.load();
+        const requests = loaded.state.requests.filter(
+          (request) =>
+            body.requestIds.includes(request.id) &&
+            request.type === 'sync' &&
+            request.status === 'pending' &&
+            (actor.role === 'admin' || request.by === actor.id) &&
+            request.originalCommand &&
+            (!commandPermission(request.originalCommand.type) ||
+              hasPermission(actor, commandPermission(request.originalCommand.type)!)) &&
+            compareRecordedOrder(loaded.state, request.originalCommand, syncOrderId(request.originalCommand))
+              .matches,
+        );
+        if (requests.length)
+          await commitBusinessCommand(
+            {
+              id: crypto.randomUUID(),
+              branchId: branch.id,
+              type: 'v4',
+              actorId: actor.id,
+              deviceId: actor.deviceId,
+              at: now().toISOString(),
+              configVersion: loaded.state.settings[0].version,
+              sequence: 1,
+              payload: { action: 'sync_check', requestIds: requests.map((request) => request.id) },
+            },
+            actor,
+          );
+        return json({ checked: body.requestIds.length });
+      }
       if (route === 'snapshot') {
         databasePhase = 'snapshot';
         const since = url.searchParams.get('since');
@@ -636,6 +696,44 @@ export function createGateway(options: GatewayOptions) {
           'Este local no está activo. Puedes consultar su información y gestionar la solicitud en Locales y mensualidades.',
           'BRANCH_INACTIVE',
         );
+      }
+      if (route === 'order-lease') {
+        await rate('order-lease:' + actor.id, 120, 60);
+        assert(
+          hasPermission(actor, 'orders') || hasPermission(actor, 'payments'),
+          'Sin permiso para editar pedidos.',
+          'FORBIDDEN',
+        );
+        assert(body.action === 'acquire' || body.action === 'release', 'Acción de edición inválida.');
+        return json(
+          await store.security('order_lease', {
+            orderId: id(body.orderId),
+            action: body.action,
+            actorId: actor.id,
+            deviceId: device.id,
+          }),
+        );
+      }
+      if (route === 'opening-preview') {
+        const { state } = await store.load();
+        const shift = state.shifts.find((s) => s.id === body.shiftId);
+        assert(
+          shift &&
+            shift.status === 'open' &&
+            shift.cashierId === actor.id &&
+            hasPermission(actor, 'shifts') &&
+            shift.blindOpening?.status === 'recount' &&
+            shift.blindOpening.countIds?.length === 1,
+          'Primero presenta el conteo de apertura a ciegas.',
+          'FORBIDDEN',
+        );
+        const balances = stockBalances(state);
+        return json({
+          cash: shift.base,
+          items: Object.fromEntries(
+            shiftCountArticles(state, shift, 'opening').map((a) => [a.id, balances[a.id] ?? 0]),
+          ),
+        });
       }
       if (route === 'closing-preview') {
         const loaded = await store.load();
@@ -886,7 +984,15 @@ export function createGateway(options: GatewayOptions) {
               assert(
                 staffCommands.has(command.type) ||
                   (command.type === 'v4' &&
-                    ['receive', 'start_closing'].includes(String(command.payload.action))),
+                    [
+                      'receive',
+                      'start_closing',
+                      'open_candy',
+                      'global_count',
+                      'register_article',
+                      'sync_reregister',
+                      'sync_check',
+                    ].includes(String(command.payload.action))),
                 'Esta operación requiere un administrador.',
                 'FORBIDDEN',
               );
@@ -931,6 +1037,15 @@ export function createGateway(options: GatewayOptions) {
               await rate(`coupon:${profile.id}`, 20, 60);
             }
             results.push(await commitBusinessCommand(command, context));
+
+            const editOrderId = syncOrderId(command);
+            if (editOrderId && ['send_order', 'pay', 'cancel_order', 'close_tastings'].includes(command.type))
+              await store.security('order_lease', {
+                orderId: editOrderId,
+                action: 'release',
+                actorId: actor.id,
+                deviceId: device.id,
+              });
             if (context.offlineAdminId)
               await store.security('permit_use', {
                 hash: await sha256(String(command.payload.offlinePermit)),
@@ -971,7 +1086,10 @@ export function createGateway(options: GatewayOptions) {
                   'execute_transfer',
                   'confirm_transfer',
                 ].includes(command.type));
-            if (needsReview) await store.security('sync_conflict', { command, message: e.message });
+            if (needsReview) {
+              await store.security('sync_conflict', { command, message: e.message });
+              await store.security('sync_conflict_notice', { id: command.id, actorId: actor.id });
+            }
             const rejectedRecovery =
               command.type === 'record_employee_recovery' &&
               (error instanceof DomainError || e.code === '42501');
@@ -1075,15 +1193,9 @@ export function createGateway(options: GatewayOptions) {
       if (route === 'export') {
         admin();
         const { state } = await store.load();
-        assert(
-          !state.transfers.some(
-            (transfer) => transfer.status === 'in_transit' && transfer.recipientId === actor.id,
-          ),
-          'Confirma tus recepciones pendientes antes de exportar los importes.',
-        );
         return json({
           branch,
-          state,
+          state: redactState(state, actor),
           profiles: (await store.profiles()).filter((p) => isSuperAdmin || p.id !== ownerId),
           devices: publicDevices(await store.devices()),
           exportedAt: now().toISOString(),

@@ -1,3 +1,6 @@
+import { closingHints } from '../domain/closing-hints.ts';
+import { EvidenceButton } from './EvidenceButton.tsx';
+import { candyAdditions } from '../domain/additions.ts';
 import { candies } from '../domain/v4-catalog.ts';
 import { useState } from 'react';
 import { articles } from '../domain/engine.ts';
@@ -56,7 +59,34 @@ export function V4Closing({ count }: { count: Count }) {
       previewError = (e as Error).message;
     }
   }
-  const display = proposed ?? employee;
+  const cashCorrection = shift.cashCorrections?.at(-1);
+  const baseDisplay = proposed ?? employee;
+  const display =
+    cashCorrection && cashCorrection.at > (latest?.at ?? employee.at)
+      ? { ...baseDisplay, expectedCash: cashCorrection.expected, difference: cashCorrection.difference }
+      : baseDisplay;
+  const attempts = (shift.blindClosing?.countIds ?? []).flatMap((id) => {
+    const count = state.counts.find((item) => item.id === id && !item.revisesId);
+    return count ? [count] : [];
+  });
+  const first =
+    attempts[0] ??
+    state.counts.find(
+      (c) => c.shiftId === shift.id && c.kind === 'closing' && c.blindAttempt === 1 && !c.revisesId,
+    ) ??
+    employee;
+  const second = attempts[1];
+  const matched = (c: Count) => !c.difference && Object.values(c.differences ?? {}).every((n) => n === 0);
+  const correctionLabels: Record<string, string> = {
+    opening_add: 'Apertura agregada en el cierre',
+    opening_remove: 'Apertura retirada',
+    opening_move: 'Apertura trasladada',
+    sale_add: 'Venta agregada en el cierre',
+    sale_void: 'Venta anulada',
+    sale_change: 'Tamaño o sabor corregido',
+    payment: 'Medio de pago corregido',
+    note: 'Nota del administrador',
+  };
   const fieldNote: Field = { name: 'notes', label: 'Motivo', type: 'textarea', required: true };
   const action = (kind: string, title: string, fields: Field[]) =>
     setForm({ kind, title, fields: [...fields, fieldNote] });
@@ -116,12 +146,24 @@ export function V4Closing({ count }: { count: Count }) {
       {shift.cashierId === actor.id && (
         <p className="notice warning">Otro administrador debe confirmar tu cierre.</p>
       )}
+      <p className="notice info">
+        {matched(first)
+          ? 'Cuadró en el primer conteo'
+          : second && matched(second)
+            ? 'Cuadró en el segundo conteo'
+            : 'No cuadró'}
+      </p>
       <div className="table-wrap">
         <table>
           <thead>
             <tr>
               <th>Artículo</th>
-              <th>Contaste</th>
+              <th>
+                Primer conteo (a ciegas)<small>{date(first.at)}</small>
+              </th>
+              <th>
+                Segundo conteo<small>{second && date(second.at)}</small>
+              </th>
               <th>Debería haber</th>
               <th>Conteo del admin</th>
               <th>Diferencia</th>
@@ -130,7 +172,13 @@ export function V4Closing({ count }: { count: Count }) {
           <tbody>
             <tr>
               <th>Efectivo</th>
-              <td>{money(employee.cash ?? 0)}</td>
+              <td>{first.cash === undefined ? 'Sin dato' : money(first.cash)}</td>
+              <td>
+                {second?.cash === undefined ? '—' : money(second.cash)}
+                {second && second.cash !== first.cash && (
+                  <small>Cambio {money((second.cash ?? 0) - (first.cash ?? 0))}</small>
+                )}
+              </td>
               <td>{money(display.expectedCash ?? 0)}</td>
               <td>
                 {editable ? (
@@ -149,7 +197,13 @@ export function V4Closing({ count }: { count: Count }) {
             {Object.entries(employee.items).map(([id, n]) => (
               <tr key={id}>
                 <th>{names.get(id) ?? id}</th>
-                <td>{n}</td>
+                <td>{first.items[id] ?? 'Sin dato'}</td>
+                <td>
+                  {second?.items[id] ?? '—'}
+                  {second && second.items[id] !== first.items[id] && (
+                    <small>Cambio {second.items[id] - (first.items[id] ?? 0)}</small>
+                  )}
+                </td>
                 <td>{display.expectedItems?.[id] ?? 0}</td>
                 <td>
                   {editable ? (
@@ -190,6 +244,7 @@ export function V4Closing({ count }: { count: Count }) {
                         (a) =>
                           a.id.startsWith('package:') ||
                           a.id.startsWith('sealed_bag:') ||
+                          a.id.startsWith('candy_pack:') ||
                           (a.id.startsWith('supply:') && !candies(state).some((c) => c.id === a.id)),
                       )
                       .map((a) => ({ value: a.id, label: a.name })),
@@ -287,6 +342,13 @@ export function V4Closing({ count }: { count: Count }) {
                       ...state.flavors.filter((f) => f.active).map((f) => ({ value: f.id, label: f.name })),
                     ],
                   },
+                  ...candyAdditions.map((a) => ({
+                    name: 'addition:' + a.id,
+                    label: 'Adiciones · ' + a.name,
+                    type: 'number' as const,
+                    min: 0,
+                    value: 0,
+                  })),
                   ...paymentFields,
                 ])
               }
@@ -303,6 +365,59 @@ export function V4Closing({ count }: { count: Count }) {
               }
             >
               Anular venta
+            </button>
+            <button
+              type="button"
+              className="button secondary"
+              onClick={() =>
+                action('sale_change', 'Cambiar tamaño o sabor', [
+                  {
+                    name: 'lineId',
+                    label: 'Producto registrado',
+                    type: 'select',
+                    required: true,
+                    options: state.orders
+                      .filter((o) => o.shiftId === shift.id && o.status === 'paid')
+                      .flatMap((o) =>
+                        o.lines.map((l) => ({
+                          value: l.id,
+                          label:
+                            '#' +
+                            o.number +
+                            ' · ' +
+                            state.sizes.find((s) => s.id === l.sizeId)?.name +
+                            ' · ' +
+                            l.quantity +
+                            ' unidades',
+                        })),
+                      ),
+                  },
+                  {
+                    name: 'sizeId',
+                    label: 'Tamaño correcto',
+                    type: 'select',
+                    required: true,
+                    options: state.sizes.filter((s) => s.active).map((s) => ({ value: s.id, label: s.name })),
+                  },
+                  {
+                    name: 'flavorIds',
+                    label: 'Sabores correctos (vacío conserva la mezcla)',
+                    type: 'multiselect',
+                    options: state.flavors
+                      .filter((f) => f.active)
+                      .map((f) => ({ value: f.id, label: f.name })),
+                  },
+                  {
+                    name: 'unitPrice',
+                    label: 'Valor unitario correcto (opcional, obligatorio con promoción)',
+                    type: 'money',
+                    min: 0,
+                  },
+                  ...paymentFields,
+                ])
+              }
+            >
+              Cambiar tamaño o sabor
             </button>
             <button
               type="button"
@@ -373,10 +488,42 @@ export function V4Closing({ count }: { count: Count }) {
                   </button>
                 </p>
               ))}
+          {closingHints(state, shift.id, employee).map((hint, index) => (
+            <p className="notice info" key={index}>
+              {hint.label}{' '}
+              <button
+                className="text-button"
+                onClick={() => {
+                  if (hint.correction.kind === 'payment')
+                    action('payment', 'Verificar el medio de pago', [
+                      {
+                        name: 'orderId',
+                        label: 'Venta',
+                        type: 'select',
+                        required: true,
+                        value: hint.correction.orderId as string,
+                        options: orderOptions,
+                      },
+                      ...paymentFields.map((field) => ({
+                        ...field,
+                        value: hint.correction[field.name] as string | boolean | undefined,
+                        required:
+                          field.name === 'verified' && hint.correction.method === 'transfer'
+                            ? true
+                            : field.required,
+                      })),
+                    ]);
+                  else setCorrections((list) => [...list, hint.correction]);
+                }}
+              >
+                Preparar corrección
+              </button>
+            </p>
+          ))}
           {corrections.map((c, i) => (
             <div className="list-row" key={i}>
               <span>
-                {String(c.kind)} · {String(c.notes)}
+                {correctionLabels[String(c.kind)] ?? 'Corrección'} · {String(c.notes)}
               </span>
               <button
                 className="text-button"
@@ -407,8 +554,100 @@ export function V4Closing({ count }: { count: Count }) {
               Confirmar sin ajustar inventario
             </button>
           </div>
-          <p>Sin ajustar inventario, la próxima apertura será un arqueo completo.</p>
+          <p>
+            Sin ajustar inventario, las diferencias quedan por verificar en el próximo arqueo de apertura.
+          </p>
+          {[
+            [
+              'Agregar apertura',
+              'Descuenta el paquete cerrado y registra su contenido abierto. Requiere otro administrador.',
+            ],
+            ['Quitar apertura', 'Revierte el paquete y su contenido. Requiere otro administrador.'],
+            ['Mover apertura', 'Atribuye el registro al turno y hora elegidos. Requiere otro administrador.'],
+            [
+              'Agregar venta',
+              'Registra el cobro y consume vaso, líquido, receta y adiciones. Requiere otro administrador.',
+            ],
+            ['Anular venta', 'Devuelve los componentes y revierte el pago. Requiere otro administrador.'],
+            [
+              'Cambiar tamaño o sabor',
+              'Corrige los componentes servidos y la diferencia de precio. Requiere otro administrador.',
+            ],
+            [
+              'Cambiar medio de pago',
+              'Corrige la cuenta que recibió el cobro y el efectivo esperado. Verifica primero el ingreso.',
+            ],
+          ].map(([label, text]) => (
+            <p key={label}>
+              <strong>{label}</strong> · {text}
+            </p>
+          ))}
         </>
+      )}
+      {!pending && shift.closingReview?.status === 'approved' && actor.id !== shift.cashierId && (
+        <button
+          className="button secondary"
+          onClick={() =>
+            action('posterior', 'Revisión posterior del turno', [
+              {
+                name: 'article',
+                label: 'Artículo o efectivo',
+                type: 'select',
+                required: true,
+                options: [
+                  { value: 'cash', label: 'Efectivo' },
+                  ...articles(state).map((a) => ({ value: a.id, label: a.name })),
+                ],
+              },
+              {
+                name: 'delta',
+                label: 'Diferencia encontrada (negativo si falta, positivo si sobra)',
+                type: 'number',
+                step: '.01',
+                required: true,
+              },
+              { name: 'evidenceNotes', label: 'Prueba o nota de las cámaras', type: 'textarea' },
+              { name: 'evidenceId', label: 'Foto de prueba', type: 'photo' },
+              {
+                name: 'adjustToday',
+                label:
+                  'Ajustar el inventario de hoy porque el hallazgo aún no se ha reflejado en otro conteo',
+                type: 'checkbox',
+              },
+              {
+                name: 'mermaId',
+                label: 'Merma que concilia este sobrante (opcional)',
+                type: 'select',
+                options: state.requests
+                  .filter(
+                    (r) => r.merma && !r.merma.superseded && ['open', 'partial'].includes(r.merma.state),
+                  )
+                  .map((r) => ({
+                    value: r.id,
+                    label: r.notes + ' · ' + (names.get(r.merma!.article) ?? r.merma!.article),
+                  })),
+              },
+            ])
+          }
+        >
+          Registrar revisión posterior
+        </button>
+      )}
+      {latest?.posterior && (
+        <div className="notice info">
+          <p>Revisión posterior · {latest.evidenceNotes}</p>
+          {latest.evidenceId && <EvidenceButton id={latest.evidenceId} />}
+          {Object.entries(latest.findings ?? {}).map(([id, n]) => (
+            <p key={id}>
+              {names.get(id) ?? 'Efectivo'} · {n}
+            </p>
+          ))}
+          <p>
+            {latest.adjustToday
+              ? 'El ajuste de inventario se aplicará con fecha de aprobación.'
+              : 'Los hallazgos se concilian en Mermas.'}
+          </p>
+        </div>
       )}
       {pending && (
         <div className="notice warning">
@@ -455,16 +694,31 @@ export function V4Closing({ count }: { count: Count }) {
           </p>
           {v.corrections.map((c, i) => (
             <p key={i}>
-              {String(c.kind)} · {String(c.notes)}
+              {correctionLabels[String(c.kind)] ?? 'Corrección'} · {String(c.notes)}
             </p>
           ))}
-          <pre>
-            {JSON.stringify(
-              { antes: employee.expectedItems, despues: v.expected.items, diferencia: v.count.differences },
-              null,
-              2,
-            )}
-          </pre>
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Inventario</th>
+                  <th>Antes</th>
+                  <th>Después</th>
+                  <th>Diferencia</th>
+                </tr>
+              </thead>
+              <tbody>
+                {Object.entries(v.expected.items).map(([id, value]) => (
+                  <tr key={id}>
+                    <th>{names.get(id) ?? employee.itemLabels?.[id] ?? id}</th>
+                    <td>{employee.expectedItems?.[id] ?? 'Sin dato'}</td>
+                    <td>{value}</td>
+                    <td>{value - (employee.expectedItems?.[id] ?? value)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </details>
       ))}
       {form && (
@@ -472,7 +726,15 @@ export function V4Closing({ count }: { count: Count }) {
           <FieldsForm
             fields={form.fields}
             onSubmit={async (values) => {
-              if (form.kind === 'reject')
+              if (form.kind === 'posterior')
+                await app.run('v4', {
+                  action: 'closing_postreview',
+                  shiftId: shift.id,
+                  ...values,
+                  findings: { [String(values.article)]: Number(values.delta) },
+                  reconcileTo: values.mermaId ? { [String(values.article)]: values.mermaId } : {},
+                });
+              else if (form.kind === 'reject')
                 await app.run('v4', {
                   action: 'closing_resolve',
                   shiftId: shift.id,
@@ -482,7 +744,18 @@ export function V4Closing({ count }: { count: Count }) {
               else
                 setCorrections((list) => [
                   ...list,
-                  { ...values, kind: form.kind, ...(values.at ? { at: utc(values.at) } : {}) },
+                  {
+                    ...values,
+                    kind: form.kind,
+                    ...(form.kind === 'sale_add'
+                      ? {
+                          additions: candyAdditions
+                            .filter((a) => Number(values['addition:' + a.id]) > 0)
+                            .map((a) => ({ id: a.id, quantity: Number(values['addition:' + a.id]) })),
+                        }
+                      : {}),
+                    ...(values.at ? { at: utc(values.at) } : {}),
+                  },
                 ]);
               setForm(undefined);
             }}

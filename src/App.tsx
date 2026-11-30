@@ -43,7 +43,7 @@ import { Money } from './ui/Money.tsx';
 import { Platform } from './ui/Platform.tsx';
 import { branchStatusLabels } from './domain/platform.ts';
 import { adminRequests } from './domain/requests.ts';
-import { Badge, Modal, date } from './ui/components.tsx';
+import { Badge, Modal, FieldsForm, date, money } from './ui/components.tsx';
 import { downloadFile } from './lib/export.ts';
 import { outboxBlockers, type OutboxEntry } from './lib/db.ts';
 import { roleLabels } from './domain/views.ts';
@@ -356,6 +356,31 @@ export function App() {
           )}
         </header>
         <div className="page-content">
+          {conflicts > 0 && (
+            <div className="form-error" role="alert">
+              <strong>Hay {conflicts} operaciones que no se guardaron</strong>
+              {app.pending
+                .filter((entry) => entry.status === 'conflict')
+                .map((entry) => {
+                  const order = state.orders.find((o) => o.id === entry.command.payload.orderId);
+                  return (
+                    <p key={entry.id}>
+                      Pedido #{order?.number ?? 'sin confirmar'}
+                      {typeof entry.command.payload.expectedTotal === 'number'
+                        ? ' · ' + money(entry.command.payload.expectedTotal)
+                        : order
+                          ? ' · ' + money(order.total)
+                          : ''}
+                      {' · '}
+                      {entry.message}
+                    </p>
+                  );
+                })}
+              <button className="button secondary" onClick={() => setSyncOpen(true)}>
+                Volver a registrar
+              </button>
+            </div>
+          )}
           {sessionActor.superAdmin && (
             <section className="superadmin-bar" aria-label="Vistas de superadministrador">
               <div className="superadmin-title">
@@ -557,8 +582,9 @@ export function App() {
             {app.pending.some((entry) => entry.status === 'conflict' && entry.reviewRecorded) && (
               <div className="notice warning">
                 <span>
-                  El servidor recibió las operaciones marcadas para revisión. Un administrador debe verificar
-                  el pedido, el cobro o la entrega antes de repetirlos.
+                  El servidor recibió las operaciones marcadas para revisión. Verifica el pedido, el cobro y
+                  la entrega antes de volver a registrarlos. Los casos de turnos cerrados los revisa un
+                  administrador.
                 </span>
                 {actor.role === 'admin' && (
                   <button
@@ -582,7 +608,54 @@ export function App() {
             {app.pending.length ? (
               <div className="sync-list">
                 {app.pending.map((p) => (
-                  <SyncRow key={p.id} entry={p} blockedBy={blockers.get(p.id)} />
+                  <div key={p.id}>
+                    <SyncRow entry={p} blockedBy={blockers.get(p.id)} />
+                    {state.settings[0].v4Enabled &&
+                      p.status === 'conflict' &&
+                      p.reviewRecorded &&
+                      [
+                        'create_order',
+                        'update_order',
+                        'pay',
+                        'deliver',
+                        'cancel_order',
+                        'send_order',
+                      ].includes(p.command.type) &&
+                      (actor.role === 'admin' || actor.primary) && (
+                        <details>
+                          <summary>Volver a registrar operación {p.sequence}</summary>
+                          <p>
+                            Se verifica si ya existe para evitar duplicarla. Debe pertenecer a un turno que
+                            siga abierto.
+                          </p>
+                          <FieldsForm
+                            fields={[
+                              {
+                                name: 'verified',
+                                label: 'Verifiqué los productos, el cobro y la entrega',
+                                type: 'checkbox',
+                                required: true,
+                              },
+                              {
+                                name: 'notes',
+                                label: 'Motivo para volver a registrar',
+                                type: 'textarea',
+                                required: true,
+                              },
+                            ]}
+                            submit="Volver a registrar"
+                            onSubmit={async (values) => {
+                              const result = await app.run('v4', {
+                                action: 'sync_reregister',
+                                requestId: p.id,
+                                ...values,
+                              });
+                              app.toast(result.message);
+                            }}
+                          />
+                        </details>
+                      )}
+                  </div>
                 ))}
               </div>
             ) : app.photosPending === 0 ? (

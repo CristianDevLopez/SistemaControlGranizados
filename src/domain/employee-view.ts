@@ -4,7 +4,7 @@ import { rehearsalShift } from './closing-archive.ts';
 import { initialState } from './initial.ts';
 import { rehearsalRequest } from './closing-archive.ts';
 import { isSale, orderPaymentLabels, paymentMethod, paymentTotals, salePayments } from './payment-methods.ts';
-import { hasPermission, isOrderAssistant } from './access.ts';
+import { hasPermission, isOrderAssistant, shiftBlocksSales } from './access.ts';
 import type { Actor, Order, Promotion, Shift, State } from './types.ts';
 
 export function operatingShift(state: State): Shift | undefined {
@@ -146,6 +146,15 @@ export function employeeView(full: State, actor: Actor): State {
     {
       id: settings.id,
       v4Enabled: settings.v4Enabled,
+      v5: settings.v5 && {
+        ...settings.v5,
+        scheduledCatalog: settings.v5.scheduledCatalog?.map((item) => ({
+          ...item,
+          payload: item.payload.action === 'candy' ? { ...item.payload, cost: 0 } : item.payload,
+        })),
+        supplyCatalog: settings.v5.supplyCatalog?.map((c) => ({ ...c, cost: 0 })),
+        presentations: settings.v5.presentations?.map((p) => ({ ...p, cost: 0 })),
+      },
       v4: settings.v4Enabled
         ? {
             candies: settings.v4?.candies?.map((c) => ({ ...c, cost: 0 })),
@@ -200,6 +209,13 @@ export function employeeView(full: State, actor: Actor): State {
       (shift) =>
         ({
           id: shift.id,
+          cashReturnAllowance:
+            shift.closingCountId || shift.blindClosing?.countIds?.length
+              ? shift.cashReturnAllowance
+              : undefined,
+          v5GlobalCountIds: shift.v5GlobalCountIds,
+          v5GlobalStatus: shift.v5GlobalStatus,
+          v5GlobalRequestId: shift.v5GlobalRequestId,
           cashierId: actor.id,
           deviceId: shift.deviceId,
           requestedAt: shift.requestedAt,
@@ -250,6 +266,7 @@ export function employeeView(full: State, actor: Actor): State {
       id: active.id,
       blocked:
         full.sharedShift?.blocked ||
+        shiftBlocksSales(active) ||
         ['recount', 'ready'].includes(active.blindClosing?.status ?? '') ||
         (!!active.blindOpening &&
           !['authorized', 'matched', 'reviewed'].includes(active.blindOpening.status)),
@@ -404,7 +421,13 @@ export function employeeView(full: State, actor: Actor): State {
         ...(shift.closingFlow?.versions.map((version) => version.countId) ?? []),
       ]),
   );
-  safe.counts = full.counts.filter((count) => closingCounts.has(count.id));
+  safe.counts = full.counts.filter(
+    (count) =>
+      closingCounts.has(count.id) ||
+      (count.global &&
+        count.by === actor.id &&
+        full.shifts.some((s) => s.v5GlobalCountIds?.includes(count.id))),
+  );
   safe.ownTurnSummary =
     full.ownTurnSummary ??
     visibleShifts
@@ -447,6 +470,20 @@ export function employeeView(full: State, actor: Actor): State {
             })),
         };
       });
+  if (settings.v4Enabled)
+    safe.ownTurnSummary = safe.ownTurnSummary?.map((summary) => {
+      const shift = full.shifts.find((s) => s.id === summary.shiftId);
+      const firstSent = !!shift?.closingCountId || !!shift?.blindClosing?.countIds?.length;
+      if (firstSent) return summary;
+      return {
+        ...summary,
+        cards: summary.cards?.filter((card) => card.id.startsWith('transfer:')),
+        payments: summary.payments.filter((payment) => payment.name !== 'Efectivo'),
+        expectedCash: undefined,
+        expenses: 0,
+        handoffs: [],
+      };
+    });
   safe.ownPaymentChanges =
     full.ownPaymentChanges ??
     full.requests

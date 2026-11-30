@@ -1,7 +1,11 @@
 import { assert, articles, cashExpected, eventId, money, quantity } from './engine.ts';
-import { v4Move, v4Note, v4Notify, countMermas, type V4Context } from './v4-runtime.ts';
+import { v4Move, v4Note, v4Notify, countMermas, addMerma, type V4Context } from './v4-runtime.ts';
 import type { ClosingProposal } from './v4-types.ts';
 import type { Order, State } from './types.ts';
+import { priceAdditions, additionsTotal } from './additions.ts';
+import { hasAlcohol, liquidPortions } from './flavors.ts';
+import { candyRecipe, additionRecipe, componentCost } from './v4-catalog.ts';
+import { presentations, packageArticle } from './v5-inventory.ts';
 import { candies } from './v4-catalog.ts';
 
 export function closingProposal(ctx: V4Context) {
@@ -57,7 +61,13 @@ export function closingProposal(ctx: V4Context) {
   const corrections = Array.isArray(p.corrections) ? p.corrections : [];
   assert(corrections.length <= 100, 'Demasiadas correcciones.');
   const references = corrections.flatMap((c: Record<string, any>) =>
-    c.orderId ? ['order:' + c.orderId] : c.openingId ? ['opening:' + c.openingId] : [],
+    c.lineId
+      ? ['order:' + state.orders.find((o) => o.lines.some((l) => l.id === c.lineId))?.id]
+      : c.orderId
+        ? ['order:' + c.orderId]
+        : c.openingId
+          ? ['opening:' + c.openingId]
+          : [],
   );
   assert(
     new Set(references).size === references.length,
@@ -73,7 +83,32 @@ export function closingProposal(ctx: V4Context) {
       );
       assert(c.at >= shift.openedAt! && c.at <= (shift.closedAt ?? at), 'La hora debe pertenecer al turno.');
       const openingId = eventId(command, 'closing-opening:' + index);
-      if (c.article.startsWith('package:')) {
+      if (c.article.startsWith('candy_pack:')) {
+        const presentation = presentations(state).find((p) => packageArticle(p.id) === c.article);
+        assert(
+          presentation && state.settings[0].v5?.activatedAt && c.at >= state.settings[0].v5.activatedAt,
+          'La apertura corresponde al seguimiento por paquetes.',
+        );
+        v4Move(ctx, c.article, -1, 'closing_opening', id, String(index));
+        v4Move(ctx, presentation.candyId, presentation.contents, 'closing_opening', id, String(index));
+        const later = state.bags
+          .filter((b) => b.candyLot?.candyId === presentation.candyId && b.openedAt > c.at)
+          .sort((a, b) => a.openedAt.localeCompare(b.openedAt))[0];
+        state.bags.push({
+          id: openingId,
+          flavorId: 'candy:' + presentation.candyId,
+          ounces: presentation.contents,
+          by: actor.id,
+          openedAt: c.at,
+          shiftId: shift.id,
+          exhaustedAt: later?.openedAt,
+          candyLot: {
+            candyId: presentation.candyId,
+            presentationId: presentation.id,
+            unitCost: (componentCost(state, c.article, c.at) ?? presentation.cost) / presentation.contents,
+          },
+        });
+      } else if (c.article.startsWith('package:')) {
         const size = state.sizes.find((s) => c.article === 'package:' + s.id);
         assert(size, 'Tamaño desconocido.');
         v4Move(ctx, c.article, -1, 'closing_opening', id, String(index));
@@ -97,11 +132,14 @@ export function closingProposal(ctx: V4Context) {
         const flavor = state.flavors.find((f) => c.article === 'sealed_bag:' + f.id);
         assert(flavor, 'Sabor desconocido.');
         v4Move(ctx, c.article, -1, 'closing_opening', id, String(index));
-        v4Move(ctx, 'liquid:' + flavor.id, state.settings[0].bagOunces, 'closing_opening', id, String(index));
+        const ounces =
+          state.settings[0].bagOunces -
+          (state.settings[0].v5?.activatedAt ? (state.settings[0].v5.bagLossOunces ?? 2.9) : 0);
+        v4Move(ctx, 'liquid:' + flavor.id, ounces, 'closing_opening', id, String(index));
         state.bags.push({
           id: openingId,
           flavorId: flavor.id,
-          ounces: state.settings[0].bagOunces,
+          ounces,
           by: actor.id,
           openedAt: c.at,
           shiftId: shift.id,
@@ -116,8 +154,16 @@ export function closingProposal(ctx: V4Context) {
       assert(opening && !opening.voidedAt && opening.shiftId === shift.id, 'Apertura no disponible.');
       if (pack) proposal.before.packages.push(structuredClone(pack));
       if (bag) proposal.before.bags.push(structuredClone(bag));
-      const closed = pack ? 'package:' + pack.sizeId : 'sealed_bag:' + bag!.flavorId;
-      const opened = pack ? 'cup:' + pack.sizeId : 'liquid:' + bag!.flavorId;
+      const closed = pack
+        ? 'package:' + pack.sizeId
+        : bag?.candyLot
+          ? packageArticle(bag.candyLot.presentationId)
+          : 'sealed_bag:' + bag!.flavorId;
+      const opened = pack
+        ? 'cup:' + pack.sizeId
+        : bag?.candyLot
+          ? bag.candyLot.candyId
+          : 'liquid:' + bag!.flavorId;
       const amount = pack ? pack.units : bag!.ounces;
       v4Move(ctx, closed, 1, 'closing_opening_removed', id, String(index));
       v4Move(ctx, opened, -amount, 'closing_opening_removed', id, String(index));
@@ -183,11 +229,26 @@ export function closingProposal(ctx: V4Context) {
         status: 'paid',
         createdAt: employee.at,
         paidAt: employee.at,
-        total: price,
+        total:
+          price +
+          additionsTotal(
+            priceAdditions(c.additions ?? [], employee.additionPrices ?? state.settings[0].candyPrices, true),
+          ),
+        additions: priceAdditions(
+          c.additions ?? [],
+          employee.additionPrices ?? state.settings[0].candyPrices,
+          true,
+        ),
         version: 1,
         origin: 'app',
         addedAtClosing: true,
       };
+      order.additionConsumption = {};
+      for (const addition of order.additions ?? [])
+        for (const [id, q] of Object.entries(
+          employee.additionRecipes?.[addition.id] ?? additionRecipe(state, addition.id),
+        ))
+          order.additionConsumption[id] = (order.additionConsumption[id] ?? 0) + q * addition.quantity;
       state.orders.push(order);
       v4Move(ctx, size.cups ? 'cup:' + size.id : 'nevera', -1, 'closing_sale', oid);
       for (const flavor of flavors)
@@ -204,14 +265,101 @@ export function closingProposal(ctx: V4Context) {
         orderId: oid,
         shiftId: shift.id,
         cashierId: actor.id,
-        amount: price,
+        amount: order.total,
         type: 'cash',
         method: transfer ? 'transfer' : 'cash',
         accountId: transfer ? c.accountId : undefined,
         at: employee.at,
         eventId: command.id,
       });
-      if (!transfer) proposal.expected.cash += price;
+      if (!transfer) proposal.expected.cash += order.total;
+      proposal.status = 'pending';
+    } else if (c.kind === 'sale_change') {
+      const order = state.orders.find(
+        (o) => o.shiftId === shift.id && o.status === 'paid' && o.lines.some((l) => l.id === c.lineId),
+      );
+      const line = order?.lines.find((l) => l.id === c.lineId);
+      assert(order && line, 'Línea de venta no disponible.');
+      const size = state.sizes.find((s) => s.id === (c.sizeId || line.sizeId) && s.active);
+      const ids =
+        Array.isArray(c.flavorIds) && c.flavorIds.length
+          ? c.flavorIds
+          : c.flavorId
+            ? [c.flavorId]
+            : (line.flavorIds ?? [line.flavorId]);
+      assert(
+        ids.length <= 4 && new Set(ids).size === ids.length,
+        'Selecciona hasta cuatro sabores distintos.',
+      );
+      const flavors = state.flavors.filter((f) => ids.includes(f.id) && f.active);
+      assert(size && flavors.length, 'Selecciona tamaño y sabor válidos.');
+      assert(flavors.length === ids.length, 'Hay sabores que ya no están activos.');
+      const alcohol = flavors.some((f) => f.alcohol);
+      const price = alcohol ? size.alcoholPrice : size.plainPrice;
+      assert(price !== null, 'Precio no configurado.');
+      assert(
+        !line.discount || c.unitPrice !== undefined,
+        'Confirma el valor unitario correcto de la venta con promoción.',
+      );
+      const unitPrice =
+        c.unitPrice === undefined || c.unitPrice === ''
+          ? price
+          : money(c.unitPrice, 'Precio unitario corregido', true);
+      proposal.before.orders.push(structuredClone(order));
+      const old = structuredClone(line);
+      const oldSize = state.sizes.find((s) => s.id === old.sizeId)!;
+      const oldRecipe = old.recipe ?? { ounces: oldSize.ounces, cups: oldSize.cups, beers: oldSize.beers };
+      const reverse = (article: string, n: number, tag: string) =>
+        v4Move(ctx, article, n, 'closing_product_change', order.id, tag + ':' + line.id);
+      reverse(
+        oldRecipe.cups ? 'cup:' + old.sizeId : 'nevera',
+        old.delivered * (oldRecipe.cups || 1),
+        'old-cup',
+      );
+      for (const portion of liquidPortions(old, old.delivered * oldRecipe.ounces))
+        reverse('liquid:' + portion.flavorId, portion.ounces, 'old-liquid');
+      if (hasAlcohol(old, state.flavors)) reverse('coronita', old.delivered * oldRecipe.beers, 'old-beer');
+      line.sizeId = size.id;
+      line.flavorId = flavors[0].id;
+      line.flavorIds = flavors.map((f) => f.id);
+      line.recipe = { ounces: size.ounces, cups: size.cups, beers: size.beers };
+      line.candyRecipe = structuredClone(employee.candyRecipes?.[size.id] ?? candyRecipe(state, size.id));
+      line.unitPrice = unitPrice;
+      line.listPrice = price;
+      line.discount = Math.max(0, price - unitPrice);
+      reverse(size.cups ? 'cup:' + size.id : 'nevera', -line.delivered * (size.cups || 1), 'new-cup');
+      for (const portion of liquidPortions(line, line.delivered * size.ounces))
+        reverse('liquid:' + portion.flavorId, -portion.ounces, 'new-liquid');
+      if (alcohol) reverse('coronita', -line.delivered * size.beers, 'new-beer');
+      const delta = (unitPrice - old.unitPrice) * line.quantity;
+      order.total += delta;
+      order.version++;
+      const original = state.payments.find((p) => p.orderId === order.id && p.amount > 0);
+      const method = c.method ?? original?.method ?? 'cash',
+        accountId = c.accountId ?? original?.accountId;
+      assert(
+        method === 'cash' ||
+          (method === 'transfer' && state.locations.some((l) => l.id === accountId && l.active)),
+        'Cuenta inválida.',
+      );
+      assert(
+        method !== 'transfer' || delta <= 0 || c.verified === true,
+        'Verifica el ingreso de la transferencia.',
+      );
+      if (delta)
+        state.payments.push({
+          id: eventId(command, 'product-price:' + index),
+          orderId: order.id,
+          shiftId: shift.id,
+          cashierId: actor.id,
+          amount: delta,
+          type: delta < 0 ? 'refund' : 'cash',
+          method,
+          accountId: method === 'transfer' ? accountId : undefined,
+          at: employee.at,
+          eventId: command.id,
+        });
+      if (method === 'cash') proposal.expected.cash += delta;
       proposal.status = 'pending';
     } else if (c.kind === 'sale_void' || c.kind === 'payment') {
       const order = state.orders.find(
@@ -223,6 +371,7 @@ export function closingProposal(ctx: V4Context) {
       if (c.kind === 'sale_void') {
         order.status = 'voided';
         order.voidInventoryRestoredAt = at;
+        order.resolvedAt = at;
         for (const item of state.stock.filter(
           (m) => m.referenceId === order.id && m.quantity < 0 && m.reason !== 'candy_sale',
         ))
@@ -286,7 +435,7 @@ export function closingProposal(ctx: V4Context) {
     const n = quantity(value, 'Conteo del administrador', 1000000, true);
     if (n !== employee.items[article]) proposal.status = 'pending';
     proposal.count.items[article] = n;
-    v4Move(ctx, article, n - employee.items[article], 'admin_count', id);
+    if (proposal.adjust) v4Move(ctx, article, n - employee.items[article], 'admin_count', id);
   }
   if (p.expectedPreview)
     assert(
@@ -302,13 +451,20 @@ export function closingProposal(ctx: V4Context) {
     ]),
   );
   proposal.count.difference = (proposal.count.cash ?? 0) - proposal.expected.cash;
+  if (proposal.adjust && state.settings[0].v5?.activatedAt && !shift.v4EmployeeAdjusted) {
+    for (const [article, delta] of Object.entries(employee.differences ?? {}))
+      v4Move(ctx, article, delta, 'approved_employee_count', proposal.id);
+    shift.v4EmployeeAdjusted = true;
+    proposal.appliedEmployeeCount = true;
+  }
   state.counts.push(proposal.count);
-  countMermas(ctx, proposal.count, id);
+  if (proposal.adjust) countMermas(ctx, proposal.count, id);
   proposal.stockIds = state.stock.filter((m) => !oldStock.has(m.id)).map((m) => m.id);
   proposal.orderIds = state.orders.filter((o) => !oldOrders.has(o.id)).map((o) => o.id);
   proposal.paymentIds = state.payments.filter((x) => !oldPayments.has(x.id)).map((x) => x.id);
   (shift.v4Reviews ??= []).push(proposal);
   shift.closingReview = {
+    handoffDifferences: { ...shift.handoffDifferences, ...shift.closingReview?.handoffDifferences },
     status: 'approved',
     countId: proposal.count.id,
     by: actor.id,
@@ -344,10 +500,63 @@ export function resolveClosing(ctx: V4Context) {
   proposal.reviewedBy = actor.id;
   proposal.reviewedAt = at;
   proposal.reviewNotes = v4Note(p.notes);
+  if (proposal.posterior) {
+    assert(typeof p.approve === 'boolean', 'Selecciona aprobar o rechazar.');
+    proposal.status = p.approve ? 'approved' : 'rejected';
+    if (p.approve)
+      for (const [article, delta] of Object.entries(proposal.findings ?? {})) {
+        if (delta < 0)
+          addMerma(ctx, {
+            type: article === 'cash' ? 'Efectivo' : 'Cierre',
+            article,
+            quantity: -delta,
+            unitCost: article === 'cash' ? 1 : (componentCost(state, article, shift.closedAt ?? at) ?? 0),
+            costMissing: article !== 'cash' && componentCost(state, article, shift.closedAt ?? at) === null,
+            saleValue: article === 'cash' ? 1 : 0,
+            shiftId: shift.id,
+            sourceId: proposal.id,
+            posterior: true,
+          });
+        const target = state.requests.find(
+          (r) =>
+            r.id === proposal.reconcileTo?.[article] && r.merma?.article === article && !r.merma.superseded,
+        );
+        assert(
+          !proposal.reconcileTo?.[article] ||
+            (delta > 0 && target?.merma && ['open', 'partial'].includes(target.merma.state)),
+          'La merma seleccionada debe estar pendiente y corresponder al sobrante.',
+        );
+        if (delta > 0 && target?.merma) {
+          const loss = target.merma,
+            remaining = Math.max(0, loss.quantity - loss.recoveries.reduce((n, r) => n + r.quantity, 0));
+          loss.recoveries.push({
+            id: eventId(command, 'posterior-surplus:' + article),
+            by: actor.id,
+            at,
+            kind: 'surplus',
+            quantity: Math.min(delta, remaining),
+            amount: 0,
+            notes: proposal.notes,
+            from: proposal.id,
+          });
+          loss.state = delta >= remaining ? 'reconciled' : 'partial';
+        }
+        if (proposal.adjustToday && article !== 'cash')
+          v4Move(ctx, article, delta, 'posterior_review', proposal.id);
+      }
+    v4Notify(
+      ctx,
+      'cierre_resuelto',
+      p.approve ? 'Revisión posterior aprobada' : 'Revisión posterior rechazada',
+      shift.id,
+    );
+    return;
+  }
   if (p.approve === true) proposal.status = 'approved';
   else {
     assert(p.approve === false, 'Selecciona aprobar o rechazar.');
     proposal.status = 'rejected';
+    if (proposal.appliedEmployeeCount) shift.v4EmployeeAdjusted = false;
     for (const item of state.stock.filter((m) => m.eventId === proposal.commandId))
       v4Move(ctx, item.article, -item.quantity, 'closing_rejected', proposal.id, item.id);
     for (const opening of [...state.bags, ...state.packages].filter((o) =>
@@ -386,4 +595,61 @@ export function resolveClosing(ctx: V4Context) {
     p.approve ? 'Propuesta de cierre aprobada' : 'Propuesta rechazada · por corregir',
     shift.id,
   );
+}
+
+export function postClosingReview(ctx: V4Context) {
+  const { state, actor, command, at } = ctx,
+    p = command.payload as Record<string, any>;
+  const shift = state.shifts.find(
+    (s) => s.id === p.shiftId && s.status === 'closed' && s.closingReview?.status === 'approved',
+  );
+  assert(shift && shift.cashierId !== actor.id, 'Otro administrador debe revisar el turno.', 'FORBIDDEN');
+  assert(shift.v4Reviews?.at(-1)?.status !== 'pending', 'Resuelve primero la propuesta pendiente.');
+  const original = state.counts.find((c) => c.id === shift.closingCountId);
+  assert(original, 'Conteo original no disponible.');
+  const notes = v4Note(p.notes),
+    evidenceNotes = p.evidenceNotes ? v4Note(p.evidenceNotes) : undefined;
+  assert(
+    evidenceNotes || state.attachments.some((a) => a.id === p.evidenceId),
+    'Adjunta la prueba o describe lo observado en cámaras.',
+  );
+  const findings = Object.fromEntries(
+    Object.entries(p.findings ?? {}).map(([id, value]) => {
+      assert(id === 'cash' || articles(state).some((a) => a.id === id), 'Artículo desconocido.');
+      assert(
+        typeof value === 'number' && Number.isFinite(value) && value !== 0 && Math.abs(value) <= 1000000000,
+        'Diferencia inválida.',
+      );
+      return [id, value as number];
+    }),
+  );
+  assert(Object.keys(findings).length > 0, 'Registra al menos un hallazgo.');
+  const id = eventId(command, 'posterior-review');
+  (shift.v4Reviews ??= []).push({
+    id,
+    commandId: command.id,
+    version: shift.v4Reviews.length + 1,
+    by: actor.id,
+    at,
+    notes,
+    status: 'pending',
+    posterior: true,
+    findings,
+    adjustToday: p.adjustToday === true,
+    evidenceId: p.evidenceId,
+    evidenceNotes,
+    reconcileTo: p.reconcileTo ?? {},
+    corrections: [],
+    openingIds: [],
+    stockIds: [],
+    orderIds: [],
+    paymentIds: [],
+    before: { orders: [], payments: [], stock: [], packages: [], bags: [] },
+    count: structuredClone(original),
+    employeeCountId: original.id,
+    expected: { cash: original.expectedCash ?? 0, items: original.expectedItems ?? {} },
+    adjust: false,
+  });
+  v4Notify(ctx, 'cierre', 'Revisión posterior del turno pendiente de otro administrador', shift.id);
+  return { referenceId: id, message: 'Revisión posterior enviada a otro administrador.' };
 }

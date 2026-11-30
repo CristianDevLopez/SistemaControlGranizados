@@ -1,7 +1,12 @@
 import { useState } from 'react';
 import { businessDay } from '../domain/business-date.ts';
 import { inRehearsalPeriod } from '../domain/closing-archive.ts';
-import { closingNeedsRecount, countHasDifferences, paymentsByMethod } from '../domain/engine.ts';
+import {
+  closingBaseLimit,
+  closingNeedsRecount,
+  countHasDifferences,
+  paymentsByMethod,
+} from '../domain/engine.ts';
 import type { Count } from '../domain/types.ts';
 import { useApp } from '../lib/store.tsx';
 import { FieldsForm, Modal, Panel, date, money, stateNames } from './components.tsx';
@@ -128,16 +133,13 @@ export function OwnClosing({ requestsOnly = false, day }: { requestsOnly?: boole
               ))}
               <p>
                 Efectivo contado · {money(count.cash ?? 0)} · Base máxima ·{' '}
-                {money(state.settings[0].maxClosingBase ?? state.settings[0].cashLimit)}
+                {money(closingBaseLimit(state, shift))}
               </p>
               <p>
                 La base para el siguiente turno es{' '}
-                {money(
-                  Math.min(count.cash ?? 0, state.settings[0].maxClosingBase ?? state.settings[0].cashLimit),
-                )}
-                .
-                {(count.cash ?? 0) > (state.settings[0].maxClosingBase ?? state.settings[0].cashLimit) &&
-                  ` Debes enviar al menos ${money((count.cash ?? 0) - (state.settings[0].maxClosingBase ?? state.settings[0].cashLimit))}.`}
+                {money(Math.min(count.cash ?? 0, closingBaseLimit(state, shift)))}.
+                {(count.cash ?? 0) > closingBaseLimit(state, shift) &&
+                  ` Debes enviar al menos ${money((count.cash ?? 0) - closingBaseLimit(state, shift))}.`}
               </p>
               <FieldsForm
                 fields={[
