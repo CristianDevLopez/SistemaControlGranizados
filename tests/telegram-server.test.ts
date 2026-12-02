@@ -137,7 +137,7 @@ it('el resumen se calcula una vez por día y la preparación vacía conserva la 
   expect((await store.security('telegram_context', { at })).summary).toBe(true);
   const id = crypto.randomUUID();
   await store.security('telegram_prepare', {
-    notices: [{ id, key: 'resumen:2026-10-23', type: 'resumen', at, text: 'Resumen' }],
+    notices: [{ id, key: 'resumen-operativo:2026-10-22', type: 'resumen', at, text: 'Resumen' }],
   });
   expect((await store.security('telegram_context', { at })).summary).toBe(false);
   const revision = await store.revision();
@@ -199,8 +199,20 @@ it('apagar Telegram excluye el local del programador y evita reclamar avisos o c
   const id = await seed();
   const original = await store.security('telegram_settings');
   await root.db.exec(
-    "create schema if not exists cron; create table if not exists cron.job(jobname text primary key,active boolean); insert into cron.job values('dexter-v4-minute',true) on conflict(jobname) do update set active=true;",
+    `create schema if not exists cron;
+     create table if not exists cron.job(jobid bigint primary key,jobname text unique,active boolean);
+     insert into cron.job values(1,'dexter-v4-minute',true) on conflict(jobid) do update set active=true;
+     create function cron.alter_job(job_id bigint, active boolean) returns void language sql security definer set search_path='' as
+       'update cron.job set active=$2 where jobid=$1';
+     create role telegram_scheduler_owner bypassrls;
+     grant usage on schema cron,public,private to telegram_scheduler_owner;
+     grant select on cron.job,public.settings to telegram_scheduler_owner;
+     grant execute on function cron.alter_job(bigint,boolean) to telegram_scheduler_owner;
+     alter function private.dexter_telegram_scheduler_switch() owner to telegram_scheduler_owner;`,
   );
+  await root.db.exec('set role telegram_scheduler_owner');
+  await expect(root.db.exec('update cron.job set active=false')).rejects.toThrow(/permission denied/);
+  await root.db.exec('reset role');
   await root.db.query('update public.settings set data=data||$1 where branch_id=$2', [
     { v4Enabled: true, v4: { ...original.v4, telegram: { ...original.v4?.telegram, enabled: false } } },
     branch,
@@ -219,7 +231,14 @@ it('apagar Telegram excluye el local del programador y evita reclamar avisos o c
   expect(
     (await root.db.query<any>('select count(*)::int as n from private.notification_dispatch')).rows[0].n,
   ).toBe(0);
-  await root.db.query('update public.settings set data=$1 where branch_id=$2', [original, branch]);
+  await root.db.query('update public.settings set data=$1 where branch_id=$2', [
+    {
+      ...original,
+      v4Enabled: true,
+      v4: { ...original.v4, telegram: { ...original.v4?.telegram, enabled: true } },
+    },
+    branch,
+  ]);
   expect(
     (await root.db.query<any>("select active from cron.job where jobname='dexter-v4-minute'")).rows[0].active,
   ).toBe(true);

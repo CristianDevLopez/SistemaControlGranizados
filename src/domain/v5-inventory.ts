@@ -1,7 +1,17 @@
+import {
+  voidOpening,
+  pendingOpeningVoid,
+  priorOpeningCount,
+  openingVoidDeltasSince,
+  countExpectedAfterVoids,
+  effectiveOpeningMovements,
+} from './opening-void.ts';
+import { businessDay } from './business-date.ts';
+import { tankReading, legacyTankReading } from './tank-levels.ts';
 import { assert, articles, eventId, quantity, stockBalances, cashExpected } from './engine.ts';
 import { candies, componentCost } from './v4-catalog.ts';
 import { hasPermission } from './access.ts';
-import { v4Move, v4Note, v4Notify, addMerma, type V4Context } from './v4-runtime.ts';
+import { v4Move, v4Note, addMerma, type V4Context } from './v4-runtime.ts';
 import type { State, Count } from './types.ts';
 
 export interface CandyPresentation {
@@ -12,16 +22,31 @@ export interface CandyPresentation {
   cost: number;
   active: boolean;
 }
+export interface MachineConfig {
+  id: string;
+  name: string;
+  flavorId: string;
+  liters: number;
+  marks?: number[];
+  marksVersion?: string;
+  minLiters?: number;
+  maxLiters?: number;
+}
 export interface V5InventorySettings {
+  morningReadingsEnabled?: boolean;
+  lossPhotoThreshold?: number;
+  unexplainedThresholds?: Record<string, number>;
   activatedAt?: string;
   referenceCountId?: string;
   presentations?: CandyPresentation[];
-  machines?: { id: string; name: string; flavorId: string; liters: number }[];
+  machines?: MachineConfig[];
   bagLossOunces?: number;
   supplyCatalog?: { id: string; name: string; contents: number; cost: number; active: boolean }[];
   deliveryDays?: number;
   safetyDays?: number;
   candyAlertsEnabled?: boolean;
+  liquidAlertToleranceOunces?: number;
+  liquidAlertHalfBagOunces?: number;
   scheduledCatalog?: { id: string; effectiveAt: string; by: string; payload: Record<string, unknown> }[];
 }
 export const packageArticle = (id: string) => 'candy_pack:' + id;
@@ -47,10 +72,38 @@ export function presentations(state: State): CandyPresentation[] {
       })),
   ];
 }
-export const machines = (state: State) =>
-  state.settings[0].v5?.machines ??
-  state.flavors.filter((f) => f.active).map((f) => ({ id: f.id, name: f.name, flavorId: f.id, liters: 12 }));
-export const machineFractions = [0, 0.25, 1 / 3, 0.5, 2 / 3, 0.75, 1];
+const DEFAULT_MACHINE_LITERS = 12;
+const OUNCES_PER_LITER = 33.8140227;
+export const machineFractions = [0, 1 / 8, 0.25, 1 / 3, 0.5, 2 / 3];
+/** Fracciones que siguen siendo legibles para reproducir comandos de versiones anteriores. */
+export const legacyMachineFractions = [0, 0.25, 1 / 3, 0.5, 2 / 3, 0.75, 1];
+export const openBagFractions = [0, 1 / 8, 1 / 3, 0.5, 0.75, 7 / 8];
+export const machines = (state: State): MachineConfig[] => {
+  const configured = state.settings[0].v5?.machines;
+  if (configured?.length)
+    return configured.map((m) => ({
+      ...m,
+      liters: m.liters || DEFAULT_MACHINE_LITERS,
+      minLiters: m.minLiters ?? (m.liters || DEFAULT_MACHINE_LITERS) / 8,
+      maxLiters: m.maxLiters ?? (m.liters || DEFAULT_MACHINE_LITERS) / 2,
+    }));
+  return state.flavors
+    .filter((f) => f.active)
+    .map((f) => ({
+      id: f.id,
+      name: f.name,
+      flavorId: f.id,
+      liters: DEFAULT_MACHINE_LITERS,
+      minLiters: DEFAULT_MACHINE_LITERS / 8,
+      maxLiters: DEFAULT_MACHINE_LITERS / 2,
+    }));
+};
+export const machineVolumeOunces = (machine: MachineConfig, fraction: number) =>
+  Math.round(machine.liters * fraction * OUNCES_PER_LITER * 100) / 100;
+export const openBagVolumeOunces = (state: State, flavorId: string, fraction: number) =>
+  Math.round(state.settings[0].bagOunces * fraction * 100) / 100;
+export const netBagOunces = (state: State) =>
+  state.settings[0].bagOunces - (state.settings[0].v5?.bagLossOunces ?? 2.9);
 export function globalArticles(state: State) {
   const candyIds = new Set(candies(state).map((c) => c.id));
   return articles(state).filter(
@@ -82,18 +135,37 @@ export function applyInventoryV5(ctx: V4Context) {
     const previous = (shift.v5GlobalCountIds ??= []);
     assert(previous.length < 2, 'Los dos conteos ya fueron presentados.');
     const items: Record<string, number> = {},
-      levels: Record<string, number> = {};
+      levels: Record<string, number> = {},
+      openBagLevels: Record<string, number> = {},
+      machineCapacities: Record<string, number> = {};
+    const tankReadings: import('./tank-levels.ts').TankReading[] = [];
     for (const a of globalArticles(state).filter((a) => !a.id.startsWith('liquid:'))) {
       const n = quantity(p.items?.[a.id], a.name, 1000000, true);
       assert(Number.isInteger(n), 'Cuenta paquetes o unidades enteras.');
       items[a.id] = n;
     }
     for (const m of machines(state)) {
-      const fraction = Number(p.machineLevels?.[m.id]);
-      assert(machineFractions.includes(fraction), 'Selecciona el nivel de ' + m.name);
+      const reading = tankReading(m, p.machineZones?.[m.id]);
+      const fraction = reading ? reading.liters / m.liters : Number(p.machineLevels?.[m.id]);
+      assert(
+        !!reading || machineFractions.includes(fraction) || legacyMachineFractions.includes(fraction),
+        'Selecciona el nivel de ' + m.name,
+      );
+      tankReadings.push(reading ?? legacyTankReading(m, fraction));
       levels[m.id] = fraction;
+      machineCapacities[m.id] = m.liters;
       const article = 'liquid:' + m.flavorId;
-      items[article] = (items[article] ?? 0) + Math.round(m.liters * fraction * 33.8140227 * 100) / 100;
+      items[article] = (items[article] ?? 0) + (reading?.ounces ?? machineVolumeOunces(m, fraction));
+    }
+    const activeFlavors = state.flavors.filter((flavor) => flavor.active);
+    if (p.openBagLevels !== undefined) {
+      for (const flavor of activeFlavors) {
+        const fraction = Number(p.openBagLevels?.[flavor.id]);
+        assert(openBagFractions.includes(fraction), 'Selecciona el resto de bolsa de ' + flavor.name);
+        openBagLevels[flavor.id] = fraction;
+        items['liquid:' + flavor.id] =
+          (items['liquid:' + flavor.id] ?? 0) + openBagVolumeOunces(state, flavor.id, fraction);
+      }
     }
     const balances = stockBalances(state),
       cash = quantity(p.cash, 'Efectivo', 1000000000, true);
@@ -106,6 +178,7 @@ export function applyInventoryV5(ctx: V4Context) {
       id,
       kind: shift.openingCountId ? 'audit' : 'opening',
       global: true,
+      openingVoidEventIds: [...new Set(state.stock.filter((m) => m.openingId).map((m) => m.eventId))],
       globalBatchId: previous[0] ?? id,
       shiftId: shift.id,
       by: actor.id,
@@ -118,6 +191,9 @@ export function applyInventoryV5(ctx: V4Context) {
       expectedItems: balances,
       differences,
       machineLevels: levels,
+      openBagLevels,
+      machineCapacities,
+      tankReadings,
       stockEventIds: [
         ...new Set(state.stock.filter((m) => Date.parse(m.at) === Date.parse(at)).map((m) => m.eventId)),
       ],
@@ -192,8 +268,11 @@ export function applyInventoryV5(ctx: V4Context) {
       shift.blindOpening = { ...shift.blindOpening, status: 'pending' };
       return { message: 'Arqueo rechazado. El responsable debe contar de nuevo.' };
     }
-    for (const [article, n] of Object.entries(count.items))
-      v4Move(ctx, article, n - (count.expectedItems?.[article] ?? 0), 'audit_adjustment', count.id);
+    const sealedBagDeltas = reconcileSealedBags(ctx, count);
+    for (const [article, n] of Object.entries(count.items)) {
+      const difference = n - (count.expectedItems?.[article] ?? 0);
+      v4Move(ctx, article, difference - (sealedBagDeltas[article] ?? 0), 'audit_adjustment', count.id);
+    }
     shift.v5GlobalStatus = 'approved';
     if (!shift.openingCountId) {
       shift.openingCountId = count.id;
@@ -221,6 +300,40 @@ export function applyInventoryV5(ctx: V4Context) {
     setInventoryReference(ctx, count);
     return { message: 'Nueva referencia de inventario seleccionada.' };
   }
+  if (p.action === 'tank_capacity_correction') {
+    const count = state.counts.find((c) => c.id === p.countId && isGlobalCountApproved(state, c));
+    assert(
+      count && businessDay(count.cutoffAt ?? count.at) === '2026-12-01',
+      'Selecciona el arqueo aprobado del 1 de diciembre.',
+    );
+    assert(
+      !state.stock.some((m) => m.referenceId === count.id && m.reason === 'tank_capacity_correction'),
+      'La corrección de capacidad ya fue aplicada.',
+    );
+    let corrected = false;
+    for (const [id, fraction] of Object.entries(count.machineLevels ?? {})) {
+      const used = count.machineCapacities?.[id];
+      if (used === undefined || used === 12) continue;
+      const flavorId =
+        count.tankReadings?.find((r) => r.machineId === id)?.flavorId ??
+        machines(state).find((m) => m.id === id)?.flavorId;
+      assert(flavorId, 'No se puede identificar el sabor del tanque original.');
+      const delta = -fraction * (used - 12) * 33.8140227;
+      if (delta) {
+        v4Move(
+          { ...ctx, at: count.cutoffAt ?? count.at },
+          'liquid:' + flavorId,
+          delta,
+          'tank_capacity_correction',
+          count.id,
+          id,
+        );
+        corrected = true;
+      }
+    }
+    assert(corrected, 'El arqueo no requiere corrección de capacidad.');
+    return { referenceId: count.id, message: 'Corrección de capacidad de tanque (13 → 12 L)' };
+  }
   if (p.action === 'inventory_configure') {
     if (p.machines !== undefined) {
       assert(
@@ -236,22 +349,73 @@ export function applyInventoryV5(ctx: V4Context) {
           state.flavors.some((f) => f.id === m.flavorId),
           'Sabor de máquina desconocido.',
         );
+        const liters = quantity(m.liters ?? DEFAULT_MACHINE_LITERS, 'Capacidad', 100);
+        const marks = m.marks === undefined ? [] : m.marks;
+        assert(
+          Array.isArray(marks) &&
+            marks.every(
+              (n: unknown, i: number) =>
+                typeof n === 'number' &&
+                Number.isFinite(n) &&
+                n > 0 &&
+                n <= liters &&
+                (!i || n > marks[i - 1]),
+            ),
+          'Las rayas deben ser litros positivos, ascendentes y dentro de la capacidad.',
+        );
+        const minLiters = quantity(marks[0] ?? m.minLiters ?? liters / 8, 'Marca de mínimo', liters, true);
+        const maxLiters = quantity(marks.at(-1) ?? m.maxLiters ?? liters / 2, 'Llenado máximo', liters, true);
+        assert(minLiters <= maxLiters, 'La marca de mínimo no puede superar el llenado máximo.');
         return {
           id: v4Note(m.id),
           name: v4Note(m.name),
           flavorId: m.flavorId,
-          liters: quantity(m.liters, 'Capacidad', 100),
+          liters,
+          minLiters,
+          maxLiters,
+          marks,
+          marksVersion:
+            config.machines?.find(
+              (old) => old.id === m.id && JSON.stringify(old.marks ?? []) === JSON.stringify(marks),
+            )?.marksVersion ?? command.id,
         };
       });
     }
-    for (const key of ['bagLossOunces', 'deliveryDays', 'safetyDays'] as const)
+    for (const key of [
+      'bagLossOunces',
+      'deliveryDays',
+      'safetyDays',
+      'lossPhotoThreshold',
+      'liquidAlertToleranceOunces',
+      'liquidAlertHalfBagOunces',
+    ] as const)
       if (p[key] !== undefined)
         config[key] = quantity(
           p[key],
           key,
-          key === 'bagLossOunces' ? state.settings[0].bagOunces : 365,
+          key === 'lossPhotoThreshold'
+            ? 1_000_000_000
+            : key === 'bagLossOunces'
+              ? state.settings[0].bagOunces
+              : key === 'liquidAlertHalfBagOunces'
+                ? state.settings[0].bagOunces
+                : 365,
           true,
         );
+    if (p.morningReadingsEnabled !== undefined)
+      config.morningReadingsEnabled = p.morningReadingsEnabled === true;
+    if (p.unexplainedThresholds !== undefined) {
+      assert(p.unexplainedThresholds && typeof p.unexplainedThresholds === 'object', 'Umbrales inválidos.');
+      config.unexplainedThresholds = Object.fromEntries(
+        Object.entries(p.unexplainedThresholds).map(([id, n]) => {
+          assert(
+            state.flavors.some((f) => f.id === id),
+            'Sabor desconocido.',
+          );
+          return [id, quantity(n, 'Umbral', 100000, true)];
+        }),
+      );
+    }
     if (p.candyAlertsEnabled !== undefined) config.candyAlertsEnabled = p.candyAlertsEnabled === true;
     return { message: 'Configuración de inventario guardada.' };
   }
@@ -285,6 +449,139 @@ export function applyInventoryV5(ctx: V4Context) {
   }
   throw new Error('Operación de inventario desconocida.');
 }
+
+type V6Count = Count & {
+  openBagLevels?: Record<string, number>;
+  machineCapacities?: Record<string, number>;
+};
+type V6Bag = State['bags'][number] & {
+  source?: 'manual' | 'count';
+  levelBefore?: 'below_minimum' | 'above_minimum' | 'near_half' | 'unknown';
+};
+
+/**
+ * Convierte una diferencia de bolsas selladas en aperturas registradas en el
+ * conteo. Devuelve los movimientos ya aplicados para que quien revisa el
+ * conteo no los vuelva a aplicar como un ajuste líquido directo.
+ */
+export function reconcileSealedBags(ctx: V4Context, count: Count): Record<string, number> {
+  const { state, actor, command, at } = ctx;
+  const movementContext = { ...ctx, at: count.cutoffAt ?? count.at };
+  const config = state.settings[0].v5;
+  if (!config?.activatedAt) return {};
+  const countAt = Date.parse(count.cutoffAt ?? count.at);
+  const applied: Record<string, number> = openingVoidDeltasSince(state, count);
+  const expectedItems = countExpectedAfterVoids(state, count);
+  const add = (article: string, amount: number) => {
+    applied[article] = (applied[article] ?? 0) + amount;
+  };
+
+  for (const flavor of state.flavors) {
+    const sealed = `sealed_bag:${flavor.id}`;
+    const liquid = `liquid:${flavor.id}`;
+    if (!Object.hasOwn(count.items, sealed)) continue;
+    const priorCount = priorOpeningCount(state, count, sealed);
+    const priorAt = priorCount ? Date.parse(priorCount.cutoffAt ?? priorCount.at) : -Infinity;
+    const expected = expectedItems[sealed] ?? 0;
+    const difference = (count.items[sealed] ?? 0) - expected;
+    if (!difference) continue;
+    if (difference < 0) {
+      const amount = -difference;
+      for (let index = 0; index < amount; index++) {
+        const id = eventId(command, `count-bag:${flavor.id}:${index}`);
+        const bag = {
+          id,
+          flavorId: flavor.id,
+          ounces: netBagOunces(state),
+          openedAt: count.cutoffAt ?? count.at,
+          by: actor.id,
+          shiftId: count.shiftId,
+          source: 'count' as const,
+          levelBefore: 'unknown' as const,
+        } as V6Bag;
+        state.bags.push(bag as State['bags'][number]);
+      }
+      const ounces = netBagOunces(state) * amount;
+      v4Move(movementContext, sealed, -amount, 'open_bag', count.id, 'count');
+      v4Move(movementContext, liquid, ounces, 'open_bag', count.id, 'count-liquid');
+      add(sealed, -amount);
+      add(liquid, ounces);
+      continue;
+    }
+    const openings = (state.bags as V6Bag[])
+      .filter(
+        (bag) =>
+          bag.flavorId === flavor.id &&
+          !bag.voidedAt &&
+          (!Number.isFinite(priorAt) || Date.parse(bag.openedAt) > priorAt) &&
+          Date.parse(bag.openedAt) <= countAt,
+      )
+      .sort(
+        (a, b) =>
+          Number(!!pendingOpeningVoid(state, b.id)) - Number(!!pendingOpeningVoid(state, a.id)) ||
+          Date.parse(b.openedAt) - Date.parse(a.openedAt),
+      );
+    const toVoid = openings.slice(0, difference);
+    for (const bag of toVoid) {
+      for (const [article, delta] of Object.entries(voidOpening(ctx, bag, count))) add(article, delta);
+    }
+  }
+  for (const presentation of presentations(state)) {
+    const sealed = packageArticle(presentation.id),
+      loose = presentation.candyId;
+    if (!Object.hasOwn(count.items, sealed)) continue;
+    const priorCount = priorOpeningCount(state, count, sealed);
+    const priorAt = priorCount ? Date.parse(priorCount.cutoffAt ?? priorCount.at) : -Infinity;
+    const difference = count.items[sealed] - (expectedItems[sealed] ?? 0);
+    if (difference < 0) {
+      for (let index = 0; index < -difference; index++)
+        state.bags.push({
+          id: eventId(command, `count-candy:${presentation.id}:${index}`),
+          flavorId: 'candy:' + loose,
+          ounces: presentation.contents,
+          openedAt: count.cutoffAt ?? count.at,
+          by: actor.id,
+          shiftId: count.shiftId,
+          source: 'count',
+          candyLot: {
+            candyId: loose,
+            presentationId: presentation.id,
+            unitCost: (componentCost(state, sealed, count.at) ?? presentation.cost) / presentation.contents,
+          },
+        });
+      v4Move(movementContext, sealed, difference, 'open_candy', count.id, 'count-pack:' + presentation.id);
+      v4Move(
+        movementContext,
+        loose,
+        -difference * presentation.contents,
+        'open_candy',
+        count.id,
+        'count-loose:' + presentation.id,
+      );
+      add(sealed, difference);
+      add(loose, -difference * presentation.contents);
+    } else if (difference > 0) {
+      const eligible = state.bags
+        .filter(
+          (b) =>
+            b.candyLot?.presentationId === presentation.id &&
+            !b.voidedAt &&
+            (!Number.isFinite(priorAt) || Date.parse(b.openedAt) > priorAt) &&
+            Date.parse(b.openedAt) <= countAt,
+        )
+        .sort(
+          (a, b) =>
+            Number(!!pendingOpeningVoid(state, b.id)) - Number(!!pendingOpeningVoid(state, a.id)) ||
+            b.openedAt.localeCompare(a.openedAt),
+        )
+        .slice(0, difference);
+      for (const bag of eligible) {
+        for (const [article, delta] of Object.entries(voidOpening(ctx, bag, count))) add(article, delta);
+      }
+    }
+  }
+  return applied;
+}
 export function openCandyPackage(ctx: V4Context) {
   const { state, actor, command, at } = ctx,
     p = command.payload as Record<string, any>;
@@ -297,71 +594,45 @@ export function openCandyPackage(ctx: V4Context) {
   );
   const presentation = presentations(state).find((c) => c.id === p.presentationId && c.active);
   assert(presentation, 'Presentación no disponible.');
+  const requested = quantity(p.count ?? p.quantity ?? 1, 'Cantidad de paquetes', 1000, true);
+  assert(Number.isInteger(requested) && requested >= 1, 'La cantidad de paquetes debe ser entera.');
   const balances = stockBalances(state),
     sealed = packageArticle(presentation.id);
-  assert((balances[sealed] ?? 0) >= 1, 'No quedan paquetes cerrados. Registra la recepción o un conteo.');
-  const previous = state.bags
-    .filter((b) => b.candyLot?.candyId === presentation.candyId && !b.voidedAt && !b.exhaustedAt)
-    .at(-1);
-  const remaining = balances[presentation.candyId] ?? 0;
-  if (previous?.candyLot) {
-    previous.exhaustedAt = at;
-    const history = state.bags.filter(
-      (b) =>
-        b.id !== previous.id && b.candyLot?.candyId === presentation.candyId && b.candyLot.loss !== undefined,
-    );
-    const total = history.reduce((n, b) => n + b.ounces, 0),
-      normal = total ? history.reduce((n, b) => n + (b.candyLot?.loss ?? 0), 0) / total : 0;
-    if (
-      state.settings[0].v5?.candyAlertsEnabled &&
-      history.length >= 3 &&
-      remaining / previous.ounces > normal + (state.settings[0].v4?.candyTolerance ?? 0.1)
-    )
-      v4Notify(
-        ctx,
-        'rendimiento_dulces',
-        presentation.name +
-          ' terminó antes de lo normal. Merma ' +
-          Math.round((100 * remaining) / previous.ounces) +
-          '% · promedio histórico ' +
-          Math.round(100 * normal) +
-          '%.',
-        previous.id,
-      );
-    previous.candyLot.sold = Math.max(0, previous.ounces - remaining);
-    previous.candyLot.loss = Math.max(0, remaining);
-    if (remaining > 0)
-      addMerma(ctx, {
-        type: 'Dulces',
-        article: presentation.candyId,
-        quantity: remaining,
-        unitCost: previous.candyLot.unitCost,
-        saleValue: 0,
-        shiftId: shift.id,
-        sourceId: previous.id,
-      });
-  }
-  v4Move(ctx, presentation.candyId, -remaining, 'candy_lot_balance', previous?.id ?? shift.id);
-  v4Move(ctx, sealed, -1, 'open_candy', shift.id);
-  v4Move(ctx, presentation.candyId, presentation.contents, 'open_candy', shift.id);
+  assert(
+    (balances[sealed] ?? 0) >= requested,
+    'No quedan suficientes paquetes cerrados. Registra la recepción o un conteo.',
+  );
+  v4Move(ctx, sealed, -requested, 'open_candy', shift.id);
+  v4Move(ctx, presentation.candyId, presentation.contents * requested, 'open_candy', shift.id);
   const unitCost = componentCost(state, sealed, at) ?? presentation.cost;
-  const id = eventId(command, 'candy-lot');
-  state.bags.push({
-    id,
-    flavorId: 'candy:' + presentation.candyId,
-    ounces: presentation.contents,
-    openedAt: at,
-    by: actor.id,
-    shiftId: shift.id,
-    candyLot: {
-      candyId: presentation.candyId,
-      presentationId: presentation.id,
-      unitCost: unitCost / presentation.contents,
-    },
-  });
+  const ids: string[] = [];
+  for (let index = 0; index < requested; index++) {
+    const id = eventId(command, index === 0 ? 'candy-lot' : `candy-lot:${index}`);
+    ids.push(id);
+    state.bags.push({
+      id,
+      flavorId: 'candy:' + presentation.candyId,
+      ounces: presentation.contents,
+      openedAt: at,
+      by: actor.id,
+      shiftId: shift.id,
+      openingEffect: {
+        eventId: command.id,
+        components: { [sealed]: -1, [presentation.candyId]: presentation.contents },
+      },
+      candyLot: {
+        candyId: presentation.candyId,
+        presentationId: presentation.id,
+        unitCost: unitCost / presentation.contents,
+      },
+    });
+  }
   return {
-    referenceId: id,
-    message: 'Paquete abierto. El consumo de la receta se descontará automáticamente.',
+    referenceId: ids[0],
+    message:
+      requested === 1
+        ? 'Paquete abierto. El consumo de la receta se descontará automáticamente.'
+        : `${requested} paquetes abiertos. El consumo de la receta se descontará automáticamente.`,
   };
 }
 
@@ -374,7 +645,7 @@ export function monthlyOrder(state: State, at: string) {
   const horizon = 31 + (config.deliveryDays ?? 0) + (config.safetyDays ?? 0);
   const candyIds = new Set(candies(state).map((c) => c.id));
   return articles(state)
-    .filter((a) => !a.id.startsWith('liquid:') && !a.id.startsWith('cup:') && !candyIds.has(a.id))
+    .filter((a) => !candyIds.has(a.id))
     .map((a) => {
       const relevant = state.stock.filter(
         (m) =>
@@ -385,17 +656,36 @@ export function monthlyOrder(state: State, at: string) {
           ) &&
           m.at > from &&
           m.at <= at &&
-          [
-            'open_bag',
-            'open_package',
-            'open_candy',
-            'delivery',
-            'replacement_delivery',
-            'void_return',
-            'closing_sale',
-            'closing_void',
-            ...(a.id.startsWith('supply:') ? ['audit_adjustment'] : []),
-          ].includes(m.reason),
+          (a.id.startsWith('liquid:')
+            ? ['delivery', 'replacement_delivery', 'closing_sale', 'tasting', 'tasting_correction']
+            : a.id.startsWith('cup:')
+              ? ['delivery', 'replacement_delivery', 'closing_sale']
+              : a.id.startsWith('candy_pack:')
+                ? ['open_candy', 'open_candy_void', 'audit_adjustment']
+                : a.id.startsWith('sealed_bag:')
+                  ? [
+                      'open_bag',
+                      'closing_opening',
+                      'open_bag_void',
+                      'open_supply',
+                      'open_package',
+                      'open_package_void',
+                      'delivery',
+                      'replacement_delivery',
+                      'void_return',
+                      'audit_adjustment',
+                    ]
+                  : [
+                      'open_supply',
+                      'open_package',
+                      'open_package_void',
+                      'delivery',
+                      'replacement_delivery',
+                      'void_return',
+                      'audit_adjustment',
+                    ]
+          ).includes(m.reason) &&
+          (m.quantity < 0 || ['open_bag_void', 'open_candy_void', 'open_package_void'].includes(m.reason)),
       );
       const used = Math.max(0, -relevant.reduce((n, m) => n + m.quantity, 0));
       const daily = used / elapsed;
@@ -420,7 +710,18 @@ export function setInventoryReference(ctx: V4Context, count: Count) {
   );
   const wasActive = !!config.activatedAt;
   const items: Record<string, number> = { ...count.items, copita: 0 };
-  for (const c of candies(state)) items[c.id] = wasActive ? (count.expectedItems?.[c.id] ?? 0) : 0;
+  for (const c of candies(state))
+    items[c.id] = wasActive
+      ? (count.expectedItems?.[c.id] ?? 0) +
+        state.stock
+          .filter(
+            (m) =>
+              m.referenceId === count.id &&
+              m.article === c.id &&
+              ['open_candy', 'open_candy_void'].includes(m.reason),
+          )
+          .reduce((n, m) => n + m.quantity, 0)
+      : 0;
   const baselineId = eventId(command, 'global-baseline');
   state.counts.push({
     ...structuredClone(count),
@@ -430,12 +731,59 @@ export function setInventoryReference(ctx: V4Context, count: Count) {
     revisesId: count.id,
     receivedAt: at,
     items,
+    stockEventIds: [
+      ...new Set([
+        ...(count.stockEventIds ?? []),
+        ...state.stock
+          .filter(
+            (move) =>
+              move.referenceId === count.id &&
+              move.at === cutoff &&
+              ['open_bag', 'open_bag_void', 'open_candy', 'open_candy_void'].includes(move.reason),
+          )
+          .map((move) => move.eventId),
+      ]),
+    ],
     notes: 'Referencia aprobada del arqueo global',
   });
   state.settings[0].rehearsalBaseline = { countId: baselineId, at: cutoff, by: actor.id };
-  config.activatedAt = cutoff;
+  // La activación es el inicio del histórico y no debe moverse al elegir una
+  // referencia posterior. `referenceCountId` identifica la referencia vigente.
+  config.activatedAt ??= cutoff;
   config.referenceCountId = count.id;
   config.presentations ??= presentations(state);
   for (const article of Object.keys(count.items).filter((id) => id.startsWith('supply:')))
     (state.settings[0].supplies ??= {})[article] = { unit: 'paquetes', initialized: true };
+}
+
+/** Una medición incompleta nunca impide abrir caja. */
+export function captureMorningReadings(state: State, input: any): Count['morningReadings'] {
+  if (state.settings[0].v5?.morningReadingsEnabled === false || !input) return undefined;
+  const tanks: import('./tank-levels.ts').TankReading[] = [];
+  const bags: Record<string, number> = {};
+  for (const m of machines(state)) {
+    const bag = input.openBagLevels?.[m.flavorId];
+    if (bag === undefined || bag === '' || !openBagFractions.includes(Number(bag))) continue;
+    const zone = tankReading(m, input.machineZones?.[m.id]);
+    const raw = input.machineLevels?.[m.id];
+    const fraction = raw === undefined || raw === '' ? NaN : Number(raw);
+    if (!zone && !machineFractions.includes(fraction)) continue;
+    tanks.push(zone ?? legacyTankReading(m, fraction));
+    bags[m.flavorId] = Number(bag);
+  }
+  const complete = tanks.filter(
+    (r) =>
+      tanks.filter((t) => t.flavorId === r.flavorId).length ===
+      machines(state).filter((m) => m.flavorId === r.flavorId).length,
+  );
+  const completeFlavors = new Set(complete.map((r) => r.flavorId));
+  return complete.length
+    ? {
+        tanks: complete,
+        openBagLevels: Object.fromEntries(Object.entries(bags).filter(([id]) => completeFlavors.has(id))),
+        openBagOunces: Object.fromEntries(
+          [...completeFlavors].map((id) => [id, openBagVolumeOunces(state, id, bags[id])]),
+        ),
+      }
+    : undefined;
 }

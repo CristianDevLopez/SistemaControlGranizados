@@ -67,7 +67,7 @@ export function MermaReport({ onTurn }: { onTurn: (id: string) => void }) {
     ),
   );
   return (
-    <Panel title="Reporte de mermas">
+    <Panel title="Pérdidas y recuperaciones">
       <div className="table-toolbar">
         <label>
           Período{' '}
@@ -126,7 +126,7 @@ export function MermaReport({ onTurn }: { onTurn: (id: string) => void }) {
           </table>
         </div>
       ) : (
-        <Empty title="Sin mermas conciliadas en este período" />
+        <Empty title="Sin pérdidas conciliadas en este período" />
       )}
       <h3>Turnos con diferencias</h3>
       {shifts.length ? (

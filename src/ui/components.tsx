@@ -1,4 +1,5 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { fieldValues } from '../lib/form-values.ts';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { X, Camera, LoaderCircle, Inbox } from 'lucide-react';
 import { useApp } from '../lib/store.tsx';
 import { moneyText, parseMoney } from '../lib/money.ts';
@@ -39,6 +40,8 @@ export function MoneyInput({
   allowNegative?: boolean;
 }) {
   const [own, setOwn] = useState(() => moneyText(external ?? defaultValue));
+  const inputRef = useRef<HTMLInputElement>(null);
+  const pendingCaret = useRef<number | null>(null);
   useEffect(() => {
     if (external !== undefined && (external ?? 0) !== (parseMoney(own, allowNegative) ?? 0))
       setOwn(moneyText(external));
@@ -46,6 +49,30 @@ export function MoneyInput({
   const text = value ?? own,
     amount = parseMoney(text, allowNegative),
     previewId = useId();
+  useLayoutEffect(() => {
+    const caret = pendingCaret.current;
+    if (caret === null || !inputRef.current) return;
+    inputRef.current.setSelectionRange(caret, caret);
+    pendingCaret.current = null;
+  }, [text]);
+  const formatWhileTyping = (next: string, caret: number) => {
+    const sign = allowNegative && /^\s*-/.test(next) ? '-' : '';
+    const digits = next.replace(/\D/g, '');
+    const digitsBeforeCaret = next.slice(0, caret).replace(/\D/g, '').length;
+    if (!digits) return { text: sign, caret: sign.length };
+    const formatted = sign + moneyText(Number(digits));
+    let seen = 0;
+    let nextCaret = formatted.length;
+    for (let i = sign.length; i < formatted.length; i++) {
+      if (/\d/.test(formatted[i])) seen++;
+      if (seen >= digitsBeforeCaret) {
+        nextCaret = i + 1;
+        break;
+      }
+    }
+    if (digitsBeforeCaret === 0) nextCaret = sign.length;
+    return { text: formatted, caret: nextCaret };
+  };
   return (
     <>
       <input
@@ -58,10 +85,16 @@ export function MoneyInput({
         aria-label={ariaLabel}
         aria-describedby={preview ? previewId : undefined}
         autoFocus={autoFocus}
+        ref={inputRef}
         value={text}
         onChange={(e) => {
-          setOwn(e.target.value);
-          onChange?.(e.target.value, parseMoney(e.target.value, allowNegative));
+          const formatted = formatWhileTyping(
+            e.target.value,
+            e.target.selectionStart ?? e.target.value.length,
+          );
+          pendingCaret.current = formatted.caret;
+          setOwn(formatted.text);
+          onChange?.(formatted.text, parseMoney(formatted.text, allowNegative));
         }}
       />
       {preview && (
@@ -240,7 +273,7 @@ export function FieldsForm({
   onValuesChange?: (values: Record<string, any>) => void;
 }) {
   const app = useApp();
-  const [values, setValues] = useState<Record<string, any>>(() =>
+  const [enteredValues, setValues] = useState<Record<string, any>>(() =>
       Object.fromEntries(
         fields.map((f) => [
           f.name,
@@ -250,6 +283,7 @@ export function FieldsForm({
     ),
     [error, setError] = useState(''),
     [busy, setBusy] = useState(false);
+  const values = fieldValues(fields, enteredValues, initial);
   const change = (field: Field, value: unknown) => {
     const next = { ...values, [field.name]: value };
     setValues(next);
@@ -263,7 +297,7 @@ export function FieldsForm({
         setError('');
         setBusy(true);
         try {
-          const ready = { ...values };
+          const ready = Object.fromEntries(fields.map((f) => [f.name, values[f.name]]));
           for (const f of fields) {
             if (f.type === 'number') ready[f.name] = values[f.name] === '' ? null : Number(values[f.name]);
             if (f.type === 'money') {

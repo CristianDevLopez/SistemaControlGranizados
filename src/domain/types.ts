@@ -7,6 +7,8 @@ export interface Profile {
   name: string;
   role: Role;
   active: boolean;
+  /** El PIN asignado por un admin debe reemplazarse al entrar. Nunca contiene el PIN. */
+  requiresPinChange?: boolean;
   username?: string;
   permissions?: Partial<Record<Permission, boolean>>;
 }
@@ -38,6 +40,7 @@ export interface Size {
   rank: number;
 }
 export interface Settings {
+  operatingCutoffs?: import('./operating-day.ts').OperatingCutoff[];
   v5?: import('./v5-inventory.ts').V5InventorySettings;
   v4Enabled?: boolean;
   v4?: import('./v4-types.ts').V4Settings;
@@ -67,6 +70,7 @@ export interface Settings {
   inventoryInitialized?: boolean;
   auditId?: ID;
   auditRequest?: AuditRequest;
+  scheduledSurpriseAudit?: { id: string; at: string; by: string; selection: AuditSelection };
   nextOpeningAudit?: ScheduledOpeningAudit;
   rehearsalBaseline?: { countId: ID; at: string; by: ID };
 }
@@ -120,6 +124,7 @@ export interface OrderLine {
   }[];
 }
 export interface Tasting {
+  businessDate?: string;
   id: ID;
   flavorId: ID;
   at: string;
@@ -127,6 +132,7 @@ export interface Tasting {
 export const ORDER_NAME_MAX_LENGTH = 60;
 
 export interface Order {
+  businessDate?: string;
   candyConsumption?: Record<string, number>;
   additionConsumption?: Record<string, number>;
   addedAtClosing?: boolean;
@@ -160,6 +166,7 @@ export interface Order {
   resolvedAt?: string;
 }
 export interface Payment {
+  businessDate?: string;
   id: ID;
   orderId: ID;
   shiftId: ID;
@@ -189,6 +196,9 @@ export interface Delivery {
   eventId: ID;
 }
 export interface StockMovement {
+  openingId?: ID;
+  recordedAt?: string;
+  soldPortions?: number;
   id: ID;
   article: string;
   quantity: number;
@@ -199,6 +209,7 @@ export interface StockMovement {
   eventId: ID;
 }
 export interface BlindOpening {
+  selection?: AuditSelection;
   depth?: 'simple' | 'deep';
   items?: string[];
   status: 'pending' | 'recount' | 'review' | 'audit' | 'matched' | 'authorized' | 'reviewed';
@@ -215,6 +226,9 @@ export interface BlindClosing {
 export type ClosingCountMode = 'cash' | 'simple' | 'full';
 
 export interface Shift {
+  operationalCutoffMinutes?: number;
+  operationalExpiresAt?: string;
+  businessDate?: string;
   cashReturnAllowance?: number;
   v5GlobalCountIds?: ID[];
   v5GlobalStatus?: 'counting' | 'review' | 'approved';
@@ -231,7 +245,8 @@ export interface Shift {
   id: ID;
   cashierId: ID;
   deviceId: ID;
-  status: 'requested' | 'open' | 'closed' | 'provisional';
+  status: 'requested' | 'open' | 'closed' | 'provisional' | 'rejected';
+  rejectionNotes?: string;
   requestedAt: string;
   openedAt?: string;
   authorizedBy?: ID;
@@ -294,6 +309,16 @@ export interface Shift {
   };
 }
 export interface Count {
+  openingVoidEventIds?: ID[];
+  businessDate?: string;
+  tankReadings?: import('./tank-levels.ts').TankReading[];
+  morningReadings?: {
+    tanks: import('./tank-levels.ts').TankReading[];
+    openBagLevels: Record<string, number>;
+    openBagOunces?: Record<string, number>;
+  };
+  openBagLevels?: Record<string, number>;
+  machineCapacities?: Record<string, number>;
   globalBatchId?: ID;
   additionRecipes?: Record<string, Record<string, number>>;
   additionPrices?: import('./additions.ts').CandyPrices;
@@ -398,6 +423,7 @@ export interface Receipt {
   notes: string;
 }
 export interface Expense {
+  businessDate?: string;
   classification?: import('./v4-types.ts').ExpenseCategory;
   shipmentIds?: ID[];
   id: ID;
@@ -494,6 +520,7 @@ export interface Promotion {
   stackable?: boolean;
 }
 export interface Coupon {
+  businessDate?: string;
   id: ID;
   code: string;
   promotionId: ID;
@@ -509,11 +536,25 @@ export interface Coupon {
   benefit?: Promotion;
 }
 export interface Request {
+  openingVoid?: { kind: OpeningKind; openingId: ID; reason: string; notes?: string };
+  businessDate?: string;
+  reportedLoss?: import('./reported-loss.ts').ReportedLoss;
   resolutionAction?: 'reregister' | 'discard' | 'linked' | 'matched';
   voidReason?: string;
   merma?: import('./v4-types.ts').Merma;
+  liquidAlert?: {
+    openingIds?: ID[];
+    voidResolved?: boolean;
+    flavorId: ID;
+    kind: 'unregistered_bag' | 'impossible_content' | 'early_bag' | 'unexplained_week';
+    cycleId: ID;
+    estimatedOunces: number;
+    resolvedAt?: string;
+    resolvedBy?: ID;
+  };
   id: ID;
   type:
+    | 'opening_void'
     | 'sync'
     | 'void'
     | 'damage'
@@ -616,7 +657,29 @@ export interface Notification {
   attempts: number;
   lastError?: string;
 }
+export type OpeningKind = 'bag' | 'candy' | 'package';
+export interface OpeningEffect {
+  eventId: ID;
+  components: Record<string, number>;
+  priorBags?: { id: ID; exhaustedAt?: string }[];
+}
+export interface OpeningVoid {
+  requestId?: ID;
+  reason: string;
+  notes?: string;
+  requestedBy?: ID;
+  requestedAt?: string;
+  approvedBy: ID;
+  approvedAt: string;
+  effectiveAt: string;
+  countId?: ID;
+}
 export interface Package {
+  openingVoidChecked?: boolean;
+  openingEffect?: OpeningEffect;
+  openingVoid?: OpeningVoid;
+  openingVoidBlock?: string;
+  businessDate?: string;
   id: ID;
   voidedAt?: string;
   sizeId: ID;
@@ -628,6 +691,14 @@ export interface Package {
   priorDifference?: number;
 }
 export interface Bag {
+  openingVoidChecked?: boolean;
+  openingEffect?: OpeningEffect;
+  openingVoid?: OpeningVoid;
+  openingVoidBlock?: string;
+  businessDate?: string;
+  tankReading?: import('./tank-levels.ts').TankReading;
+  levelBefore?: 'below_minimum' | 'above_minimum' | 'near_half' | 'unknown';
+  source?: 'manual' | 'count';
   candyLot?: { candyId: string; presentationId: string; unitCost: number; sold?: number; loss?: number };
   id: ID;
   voidedAt?: string;
@@ -681,7 +752,13 @@ export interface State {
   })[];
   ownRequests?: Pick<Request, 'id' | 'type' | 'at' | 'status' | 'notes' | 'resolutionNotes'>[];
   cashHandoffs?: Pick<Transfer, 'id' | 'to' | 'amount' | 'status' | 'notes'>[];
-  sharedShift?: { id: ID; blocked: boolean };
+  sharedShift?: {
+    id: ID;
+    blocked: boolean;
+    businessDate?: string;
+    operationalExpiresAt?: string;
+    operationalCutoffMinutes?: number;
+  };
   paymentChangeOrderIds?: ID[];
   orderPaymentMethods?: Record<ID, string[]>;
   shiftReviewPrompt?: { id: ID; notes: string; at: string }[];

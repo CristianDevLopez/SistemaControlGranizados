@@ -1,3 +1,4 @@
+import { operatingDay, shiftBusinessDate } from '../domain/operating-day.ts';
 import { businessDay } from '../domain/business-date.ts';
 import { shiftBlocksSales } from '../domain/access.ts';
 import { inRehearsalPeriod } from '../domain/closing-archive.ts';
@@ -12,6 +13,7 @@ import { Badge, Empty, Panel, Stat, date, money } from './components.tsx';
 const signed = new Intl.NumberFormat('es-CO', { maximumFractionDigits: 6, signDisplay: 'exceptZero' });
 const shiftLabels: Record<Shift['status'], string> = {
   open: 'En curso',
+  rejected: 'Solicitud rechazada',
   requested: 'Solicitado',
   provisional: 'Cierre provisional',
   closed: 'Cerrado',
@@ -76,14 +78,14 @@ export function InventoryComparison({ state, day }: { state: State; day: string 
 
 export function Today({ pendingRequests, onRequests }: { pendingRequests: number; onRequests: () => void }) {
   const { state, profiles } = useApp().data!;
-  const day = businessDay();
+  const day = operatingDay(state.settings[0]);
   const active = operatingShift(state);
   const shift =
     active ??
     state.shifts
       .filter((item) => {
         const at = item.closedAt ?? item.openedAt ?? item.requestedAt;
-        return businessDay(at) === day && !inRehearsalPeriod(state, at);
+        return shiftBusinessDate(state, item) === day && !inRehearsalPeriod(state, at);
       })
       .sort((a, b) => b.requestedAt.localeCompare(a.requestedAt))[0];
   const sales = shift ? shiftSales(state, shift) : undefined;

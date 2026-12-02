@@ -41,6 +41,7 @@ async function enter(page: Page, admin = false) {
   await expect(page.getByRole('heading', { name: 'Hagamos un gran día.' })).toBeVisible();
 }
 async function nav(page: Page, name: string) {
+  await expect(page.locator('.app-shell')).toBeVisible();
   const menu = page.getByRole('button', { name: 'Abrir menú', exact: true });
   if (await menu.isVisible()) {
     await menu.click();
@@ -129,10 +130,11 @@ test('conserva el nombre editado al agregar, quitar productos y adiciones y sinc
 test('el administrador consulta exportación y avisos desde Configuración', async ({ page }) => {
   await enter(page, true);
   await nav(page, 'Configuración');
-  await page.getByRole('button', { name: 'Exportación, avisos y auditoría', exact: true }).click();
-  await page.locator('summary').filter({ hasText: 'Exportación, avisos y auditoría' }).click();
+  await page.getByRole('button', { name: 'Registros', exact: true }).click();
+  await page.getByRole('button', { name: 'Auditoría', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Avisos a administradores' })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Rastro de auditoría' })).toBeVisible();
+  await page.getByRole('button', { name: 'Exportación', exact: true }).click();
   const download = page.waitForEvent('download');
   await page.getByRole('button', { name: 'Exportar información', exact: true }).click();
   expect((await download).suggestedFilename()).toMatch(/^dexter-exportacion-.*\.zip$/);
@@ -158,13 +160,20 @@ test('el administrador ve primero las diferencias de inventario y puede desplega
   ).toBeAttached();
   await expect(page.getByRole('button', { name: 'Registrar inventario inicial' })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Marcar agotada' })).toHaveCount(0);
-  await page.locator('summary').filter({ hasText: 'Historial de aperturas' }).click();
-  await expect(page.getByRole('row').filter({ hasText: 'Bolsa · Sabor de prueba con licor' })).toBeVisible();
+  await page.getByRole('tab', { name: 'Mermas y rendimiento', exact: true }).click();
+  const openings = page
+    .locator('.panel')
+    .filter({ has: page.getByRole('heading', { name: 'Aperturas y anulaciones', exact: true }) });
+  await expect(
+    openings.getByText('Bolsa de líquido · Sabor de prueba con licor', { exact: true }),
+  ).toBeVisible();
 
   await nav(page, 'Hoy');
   await expect(page.getByRole('heading', { name: 'Turno de hoy' })).toBeVisible();
   await expect(page.getByText('1 pedido pagado', { exact: true })).toBeVisible();
-  await expect(page.getByText('Bolsa · Sabor de prueba con licor')).toBeVisible();
+  await expect(
+    page.getByText('Bolsa de líquido · Sabor de prueba con licor', { exact: false }),
+  ).toBeVisible();
   await expect(page.getByRole('columnheader', { name: 'Ayer al cierre' })).toHaveCount(0);
   await nav(page, 'Revisar turnos');
   await expect(page.getByRole('columnheader', { name: 'Ayer al cierre' })).toBeVisible();
@@ -176,14 +185,15 @@ test('el encargado registra aperturas y solo ve las del turno, sin saldos ni dif
 }) => {
   await enter(page);
   await nav(page, 'Inventario');
-  await expect(page.getByRole('heading', { name: 'Aperturas del turno' })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Agregar paquetes' })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Reportar daño' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Aperturas de este turno' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Abrir paquete de vasos' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Reportar pérdida' })).toBeVisible();
   await page.getByRole('button', { name: 'Abrir bolsa de líquido' }).click();
   const dialog = page.getByRole('dialog');
   await dialog.getByLabel('Sabor').selectOption(ids.flavor);
+  await dialog.getByLabel('¿Cómo está el tanque antes de echarla?').selectOption('above_minimum');
   await dialog.getByRole('button', { name: 'Registrar', exact: true }).click();
-  await expect(page.getByText('Bolsa · Sabor de prueba con licor')).toBeVisible();
+  await expect(page.getByText('Bolsa de líquido · Sabor de prueba con licor', { exact: true })).toBeVisible();
   await expect(page.getByText('Lo que no cuadra')).toHaveCount(0);
   await expect(page.getByText('Saldo teórico')).toHaveCount(0);
 });
@@ -430,11 +440,11 @@ test('un aviso nuevo conserva su duración aunque exista un aviso anterior', asy
   await page.clock.pauseAt(new Date(Date.now() + 5000));
   const tasting = page.getByRole('combobox', { name: 'Sabor de la degustación 1', exact: true });
   await tasting.selectOption('30000000-0000-4000-8000-000000000002');
-  await expect(page.getByRole('status')).toHaveText('Sabor de la degustación corregido.');
+  await expect(page.locator('.toast[role="status"]')).toHaveText('Sabor de la degustación corregido.');
   await expect(tasting).toBeEnabled();
   await page.clock.runFor(3000);
   await page.getByRole('button', { name: 'Eliminar degustación 1', exact: true }).click();
-  const notice = page.getByRole('status');
+  const notice = page.locator('.toast[role="status"]');
   await expect(notice).toHaveText('Degustación eliminada. Se restituyó 1 oz.');
   await page.clock.runFor(1500);
   await expect(notice).toHaveText('Degustación eliminada. Se restituyó 1 oz.');

@@ -1,3 +1,4 @@
+import { OpeningAuditSetup } from './OpeningAuditSetup.tsx';
 import { reconciledCount } from '../domain/turn-review.ts';
 import { useState } from 'react';
 import {
@@ -33,6 +34,13 @@ export function openingItemsField(state: State): Field {
 }
 
 export function AuditSetupDialog({ shift, onClose }: { shift?: Shift; onClose: () => void }) {
+  return shift ? (
+    <CurrentAuditSetupDialog shift={shift} onClose={onClose} />
+  ) : (
+    <OpeningAuditSetup onClose={onClose} />
+  );
+}
+function CurrentAuditSetupDialog({ shift, onClose }: { shift?: Shift; onClose: () => void }) {
   const app = useApp(),
     { state, profiles, actor } = app.data!;
   const schedule = shift ? undefined : state.settings[0].nextOpeningAudit;

@@ -1,3 +1,4 @@
+import { recordBusinessDate, shiftBusinessDate, inOperatingGoal } from './operating-day.ts';
 import type { Order, State } from './types.ts';
 import { currentMerma } from './mermas.ts';
 import { currentPayments, isSale, paymentTotals, salePayments } from './payment-methods.ts';
@@ -68,20 +69,29 @@ export function dashboardData(state: State, filter: DashboardFilter) {
     const t = Date.parse(at);
     return t >= a && t < b;
   };
+  const dated = (row: object) => recordBusinessDate(state, row) + 'T00:00:00-05:00';
   const matchesShift = (shiftId?: string) => !filter.shiftId || shiftId === filter.shiftId;
-  const sales = state.orders.filter((o) => isSale(o) && matchesShift(o.shiftId) && inRange(o.paidAt!));
+  const sales = state.orders.filter((o) => isSale(o) && matchesShift(o.shiftId) && inRange(dated(o)));
   const previous = summarizeSales(
     state.orders.filter(
-      (o) => isSale(o) && matchesShift(o.shiftId) && inRange(o.paidAt!, start - duration, start),
+      (o) => isSale(o) && matchesShift(o.shiftId) && inRange(dated(o), start - duration, start),
     ),
   );
-  const payments = currentPayments(state.payments).filter((p) => matchesShift(p.shiftId) && inRange(p.at));
+  const payments = currentPayments(state.payments).filter(
+    (p) => matchesShift(p.shiftId) && inRange(dated(p)),
+  );
   const refunds = payments.filter((p) => p.amount < 0).reduce((n, p) => n - p.amount, 0);
   const expenses = state.expenses
-    .filter((e) => e.status === 'approved' && matchesShift(e.shiftId) && inRange(e.at))
+    .filter(
+      (e) =>
+        e.status === 'approved' &&
+        e.classification?.nature !== 'Inversión' &&
+        matchesShift(e.shiftId) &&
+        inRange(dated(e)),
+    )
     .reduce((n, e) => n + e.amount, 0);
   const losses = state.requests.filter(
-    (r) => currentMerma(state, r) && matchesShift(r.merma!.shiftId) && inRange(r.at),
+    (r) => currentMerma(state, r) && matchesShift(r.merma!.shiftId) && inRange(dated(r)),
   );
   const lossCost = losses.reduce((n, r) => n + r.merma!.quantity * r.merma!.unitCost, 0);
   const lossRecovered = losses.reduce(
@@ -119,7 +129,7 @@ export function dashboardData(state: State, filter: DashboardFilter) {
     map.set(key, { name, units: prior.units + units, amount: prior.amount + amount });
   };
   for (const o of sales) {
-    const key = businessDay(o.paidAt!).slice(0, monthly ? 7 : 10),
+    const key = recordBusinessDate(state, o).slice(0, monthly ? 7 : 10),
       bucket = buckets.get(key)!;
     bucket.amount += o.total;
     bucket.tickets++;
@@ -170,8 +180,7 @@ export function dashboardData(state: State, filter: DashboardFilter) {
     if (
       s.openedAt &&
       matchesShift(s.id) &&
-      Date.parse(s.openedAt) < end &&
-      (!s.closedAt || Date.parse(s.closedAt) >= start) &&
+      inRange(shiftBusinessDate(state, s) + 'T00:00:00-05:00') &&
       !shifts.has(s.id)
     )
       shifts.set(s.id, []);
@@ -189,18 +198,14 @@ export function dashboardData(state: State, filter: DashboardFilter) {
       amount,
     })),
   ];
-  const issues = state.orders.filter((o) => matchesShift(o.shiftId) && inRange(o.paidAt ?? o.createdAt));
+  const issues = state.orders.filter((o) => matchesShift(o.shiftId) && inRange(dated(o)));
   const goals = filter.shiftId
     ? []
     : state.goals
         .filter((g) => Date.parse(g.startsAt) < end && Date.parse(g.endsAt) > start)
         .map((g) => ({
           ...g,
-          actual: summarizeSales(
-            state.orders.filter(
-              (o) => isSale(o) && inRange(o.paidAt!, Date.parse(g.startsAt), Date.parse(g.endsAt)),
-            ),
-          ),
+          actual: summarizeSales(state.orders.filter((o) => isSale(o) && inOperatingGoal(state, o, g))),
         }));
   const summary = summarizeSales(sales);
   const ranked = (map: typeof sizes) =>

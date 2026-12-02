@@ -1,3 +1,4 @@
+import { openingName, openingKind } from './opening-void.ts';
 import { orderedFlavors } from './flavors.ts';
 import { supplies } from './supplies.ts';
 import { stockBalances, usesCupPackages } from './engine.ts';
@@ -14,20 +15,18 @@ export function inventoryOpenings(state: State, shift?: Shift) {
         (!target.closedAt || Date.parse(opening.openedAt) <= Date.parse(target.closedAt));
   const byId = new Map(state.shifts.map((item) => [item.id, item]));
   return [
-    ...state.bags
-      .filter((bag) => !bag.voidedAt)
-      .map((bag) => ({
-        ...bag,
-        article: state.flavors.find((flavor) => flavor.id === bag.flavorId)?.name ?? bag.flavorId,
-        kind: 'Bolsa' as const,
-      })),
-    ...state.packages
-      .filter((pack) => !pack.voidedAt)
-      .map((pack) => ({
-        ...pack,
-        article: state.sizes.find((size) => size.id === pack.sizeId)?.name ?? pack.sizeId,
-        kind: 'Paquete' as const,
-      })),
+    ...state.bags.map((bag) => ({
+      ...bag,
+      article: openingName(state, bag),
+      openingKind: openingKind(bag),
+      kind: bag.candyLot ? ('Dulces' as const) : ('Bolsa' as const),
+    })),
+    ...state.packages.map((pack) => ({
+      ...pack,
+      article: openingName(state, pack),
+      openingKind: openingKind(pack),
+      kind: 'Paquete' as const,
+    })),
   ]
     .filter((opening) => !shift || belongsTo(opening, shift))
     .sort((a, b) => Date.parse(b.openedAt) - Date.parse(a.openedAt))

@@ -210,6 +210,8 @@ it('conserva juntos el faltante de 12 oz del cierre y el de 16 oz de la siguient
       {
         shiftId: shift.id,
         action: 'approve_count',
+        resolution: 'previous_shortage',
+        notes: 'Faltante verificado del turno anterior.',
       },
       admin,
       { at: nextDay },

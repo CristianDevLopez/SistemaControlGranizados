@@ -145,3 +145,104 @@ export function liquidFortnight(state: State, day: string, now = new Date()) {
     };
   });
 }
+
+type V6Bag = State['bags'][number] & {
+  source?: 'manual' | 'count';
+  levelBefore?: 'below_minimum' | 'above_minimum' | 'near_half' | 'unknown';
+};
+
+export interface LiquidPerformanceInterval {
+  from: string;
+  to: string;
+  ounces: number;
+}
+
+export interface LiquidPerformanceRow {
+  flavorId: string;
+  name: string;
+  openedBags: number;
+  countOpenedBags: number;
+  sold: number;
+  ouncesPerBag: number | null;
+  cleanIntervals: LiquidPerformanceInterval[];
+  cleanOuncesPerBag: number;
+  theoreticalOunces: number;
+}
+
+const SOLD_LIQUID_REASONS = new Set(['delivery', 'recipe_correction', 'replacement_delivery', 'void_return']);
+const CORRECTION_REASONS = new Set(['inventory_correction', 'audit_adjustment']);
+
+/**
+ * Rendimiento de bolsas desde la activación de v5.
+ * Los intervalos limpios son deliberadamente estrictos: no atraviesan conteos,
+ * correcciones, bolsas registradas desde un conteo ni aperturas anuladas.
+ */
+export function liquidPerformance(state: State): LiquidPerformanceRow[] {
+  const activatedAt = state.settings[0].v5?.activatedAt;
+  if (!activatedAt) return [];
+  const start = Date.parse(activatedAt);
+  const bagOunces = state.settings[0].bagOunces;
+  const theoreticalOunces = bagOunces - (state.settings[0].v5?.bagLossOunces ?? 2.9);
+  const counts = state.counts.map((count) => Date.parse(count.cutoffAt ?? count.at));
+
+  return orderedFlavors(state.flavors).map((flavor) => {
+    const bags = (state.bags as V6Bag[])
+      .filter((bag) => bag.flavorId === flavor.id && !bag.voidedAt && Date.parse(bag.openedAt) >= start)
+      .sort((a, b) => Date.parse(a.openedAt) - Date.parse(b.openedAt));
+    const moves = state.stock.filter(
+      (move) => move.article === `liquid:${flavor.id}` && Date.parse(move.at) >= start,
+    );
+    const sold = -moves
+      .filter((move) => SOLD_LIQUID_REASONS.has(move.reason))
+      .reduce((total, move) => total + move.quantity, 0);
+    const countOpenedBags = bags.filter((bag) => bag.source === 'count').length;
+    const openedBags = bags.length;
+    const cleanIntervals: LiquidPerformanceInterval[] = [];
+    for (let index = 1; index < bags.length; index++) {
+      const previous = bags[index - 1];
+      const current = bags[index];
+      if (
+        previous.source === 'count' ||
+        current.source === 'count' ||
+        previous.levelBefore !== 'below_minimum' ||
+        current.levelBefore !== 'below_minimum'
+      )
+        continue;
+      const left = Date.parse(previous.openedAt);
+      const right = Date.parse(current.openedAt);
+      if (
+        counts.some((at) => at > left && at <= right) ||
+        moves.some(
+          (move) =>
+            Date.parse(move.at) > left &&
+            Date.parse(move.at) <= right &&
+            (CORRECTION_REASONS.has(move.reason) || move.reason.includes('correction')),
+        )
+      )
+        continue;
+      const ounces = -moves
+        .filter(
+          (move) =>
+            SOLD_LIQUID_REASONS.has(move.reason) &&
+            Date.parse(move.at) > left &&
+            Date.parse(move.at) <= right,
+        )
+        .reduce((total, move) => total + move.quantity, 0);
+      cleanIntervals.push({ from: previous.openedAt, to: current.openedAt, ounces });
+    }
+    const cleanOuncesPerBag = cleanIntervals.length
+      ? cleanIntervals.reduce((total, interval) => total + interval.ounces, 0) / cleanIntervals.length
+      : 0;
+    return {
+      flavorId: flavor.id,
+      name: flavor.name,
+      openedBags,
+      countOpenedBags,
+      sold,
+      ouncesPerBag: bags.length ? sold / bags.length : null,
+      cleanIntervals,
+      cleanOuncesPerBag,
+      theoreticalOunces,
+    };
+  });
+}

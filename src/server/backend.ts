@@ -1,6 +1,15 @@
 import type { Session, SupabaseClient } from '@supabase/supabase-js';
 import type { Command, Device, Profile, Result, State } from '../domain/types.ts';
 import type { CounterScope, StateChanges } from './counter-state.ts';
+import {
+  applyRawDelta,
+  changedIds,
+  RAW_CACHE_TTL_MS,
+  createRawCacheStore,
+  type RawCacheStore,
+  type RawDelta,
+  type RawSnapshot,
+} from './raw-cache.ts';
 export interface DeviceSecret extends Device {
   tokenHash: string;
 }
@@ -20,6 +29,15 @@ export interface Backend {
   devices(): Promise<DeviceSecret[]>;
   saveDevice(device: DeviceSecret): Promise<void>;
   setPrimary(id: string): Promise<void>;
+  loadSync?(since: number): Promise<{ state: State; revision: number; changedIds: Record<string, string[]> }>;
+  loadHistory?(
+    before?: number,
+    limit?: number,
+  ): Promise<{
+    audit: State['audit'];
+    parameters: State['parameters'];
+    nextBefore?: number;
+  }>;
   load(): Promise<{ state: State; revision: number }>;
   loadCounter(scope: CounterScope): Promise<{ state: StateChanges; revision: number }>;
   revision(): Promise<number>;
@@ -47,9 +65,10 @@ export class SupabaseBackend implements Backend {
     public client: SupabaseClient,
     private authClient: () => SupabaseClient,
     public readonly branchId?: string,
+    private readonly rawCache: RawCacheStore = createRawCacheStore(),
   ) {}
   forBranch(branchId: string): Backend {
-    return new SupabaseBackend(this.client, this.authClient, branchId);
+    return new SupabaseBackend(this.client, this.authClient, branchId, this.rawCache);
   }
   async platform(actorId: string, action: string, payload: Record<string, unknown> = {}) {
     return checked(
@@ -141,24 +160,90 @@ export class SupabaseBackend implements Backend {
   async setPrimary(id: string) {
     await this.security('device_primary', { id });
   }
-  async load() {
-    const raw = checked(
+  private cacheKey() {
+    return this.branchId ?? 'legacy';
+  }
+  private async readRawState(): Promise<RawSnapshot> {
+    return checked(
       await this.client.rpc(
         this.branchId ? 'dexter_branch_read_state' : 'dexter_read_state',
         this.branchId ? { p_branch: this.branchId } : {},
       ),
-    );
+    ) as RawSnapshot;
+  }
+  private async readRawDelta(since: number): Promise<RawDelta> {
+    return checked(
+      await this.client.rpc(
+        this.branchId ? 'dexter_branch_read_delta' : 'dexter_read_delta',
+        this.branchId ? { p_branch: this.branchId, p_since: since } : { p_since: since },
+      ),
+    ) as RawDelta;
+  }
+  private async rawSnapshot(): Promise<RawSnapshot> {
+    const targetRevision = await this.revision();
+    const entry = this.rawCache.peek(this.cacheKey());
+    const usable =
+      !!entry?.snapshot &&
+      Date.now() - entry.loadedAt <= RAW_CACHE_TTL_MS &&
+      entry.snapshot.revision <= targetRevision;
+    return this.rawCache.resolve(this.cacheKey(), async (previous) => {
+      if (usable && previous) {
+        if (previous.revision === targetRevision) return previous;
+        const delta = await this.readRawDelta(previous.revision);
+        if (delta.revision < previous.revision) return this.readRawState();
+        return applyRawDelta(previous, delta);
+      }
+      return this.readRawState();
+    });
+  }
+  private async enrich(raw: RawSnapshot) {
+    const state = JSON.parse(JSON.stringify(raw.state)) as State;
     const uploads = await this.security('media_list');
-    raw.state.attachments = raw.state.attachments.map((a: any) => ({
+    state.attachments = state.attachments.map((a: any) => ({
       ...a,
       ...uploads.find((u: any) => u.id === a.id),
     }));
     const dispatch = await this.security('notification_status');
-    raw.state.notifications = raw.state.notifications.map((n: any) => ({
+    state.notifications = state.notifications.map((n: any) => ({
       ...n,
       ...dispatch.find((d: any) => d.id === n.id),
     }));
-    return raw as { state: State; revision: number };
+    return { state, revision: raw.revision };
+  }
+  async load() {
+    return this.enrich(await this.rawSnapshot());
+  }
+  async loadSync(since: number) {
+    let raw = await this.rawSnapshot();
+    let delta: RawDelta = { revision: raw.revision };
+    for (let attempt = 0; attempt < 2 && raw.revision > since; attempt++) {
+      delta = await this.readRawDelta(Math.min(raw.revision, since));
+      if (delta.revision < raw.revision) {
+        raw = await this.rawSnapshot();
+        continue;
+      }
+      if (delta.revision > raw.revision) raw = applyRawDelta(raw, delta);
+      break;
+    }
+    const state = await this.enrich(raw);
+    const ids = changedIds(delta);
+    return { ...state, changedIds: ids, deleted: delta.deleted ?? [] };
+  }
+  async loadHistory(before?: number, limit = 100) {
+    const rpc = this.branchId ? 'dexter_branch_read_history' : 'dexter_read_history';
+    const raw = checked(
+      await this.client.rpc(
+        rpc,
+        this.branchId
+          ? { p_branch: this.branchId, p_before: before ?? null, p_limit: limit }
+          : { p_before: before ?? null, p_limit: limit },
+      ),
+    ) as { audit?: State['audit']; parameters?: State['parameters']; nextBefore?: number | null };
+    return {
+      audit: raw.audit ?? [],
+      parameters: raw.parameters ?? [],
+      ...(raw.nextBefore === null || raw.nextBefore === undefined ? {} : { nextBefore: raw.nextBefore }),
+    };
   }
   async revision() {
     return (await this.security('revision')).revision as number;
@@ -178,7 +263,7 @@ export class SupabaseBackend implements Backend {
     return row ? { actorId: row.actor_id, result: row.result as Result } : null;
   }
   async commit(revision: number, command: Command, state: StateChanges, result: Result) {
-    return checked(
+    const committed = checked(
       await this.client.rpc(this.branchId ? 'dexter_branch_commit' : 'dexter_commit', {
         ...(this.branchId ? { p_branch: this.branchId } : {}),
         p_revision: revision,
@@ -187,6 +272,23 @@ export class SupabaseBackend implements Backend {
         p_result: result,
       }),
     ) as Result;
+    const nextRevision = committed.revision;
+    const cached = this.rawCache.peek(this.cacheKey());
+    if (
+      typeof nextRevision === 'number' &&
+      committed.status === 'accepted' &&
+      nextRevision === revision + 1 &&
+      cached?.snapshot?.revision === revision &&
+      !cached.inflight
+    ) {
+      this.rawCache.update(
+        this.cacheKey(),
+        applyRawDelta(cached.snapshot, { revision: nextRevision, changes: state }),
+      );
+    } else {
+      this.rawCache.invalidate(this.cacheKey());
+    }
+    return committed;
   }
   async security(action: string, payload: Record<string, unknown> = {}) {
     if (action === 'sync_conflict')

@@ -11,6 +11,10 @@ export function RegisterCashExpense({ shift }: { shift?: Shift }) {
   const [open, setOpen] = useState(false);
   const [category, setCategory] = useState('');
   const { auditId, expenseCategories, expenseLimit } = state.settings[0];
+  const v4Categories = categories(state).filter(
+    (c) => c.active !== false && c.group !== 'Mercancía e insumos',
+  );
+  const selectedV4Category = v4Categories.find((c) => c.name === category);
   if (
     app.viewRole ||
     shift?.status !== 'open' ||
@@ -42,7 +46,7 @@ export function RegisterCashExpense({ shift }: { shift?: Shift }) {
                 type: 'select',
                 required: true,
                 options: state.settings[0].v4Enabled
-                  ? categories(state)
+                  ? v4Categories
                       .filter((c) => !c.adminOnly)
                       .map((c) => ({ value: c.name, label: c.group + ' · ' + c.name }))
                   : expenseCategories.map((value) => ({ value, label: value })),
@@ -56,10 +60,28 @@ export function RegisterCashExpense({ shift }: { shift?: Shift }) {
                 required: true,
               },
               { name: 'supplier', label: 'Proveedor', required: true },
+              ...(state.settings[0].v4Enabled && selectedV4Category
+                ? [
+                    {
+                      name: 'shipmentIds',
+                      label: 'Ligar a compras o envíos (opcional)',
+                      type: 'multiselect' as const,
+                      options: state.shipments.map((shipment) => ({
+                        value: shipment.id,
+                        label: `Compra · ${shipment.supplier} · ${new Intl.DateTimeFormat('es-CO', {
+                          timeZone: 'America/Bogota',
+                          day: '2-digit',
+                          month: 'short',
+                          hour: '2-digit',
+                          minute: '2-digit',
+                        }).format(new Date(shipment.at))} · ${shipment.from}`,
+                      })),
+                    },
+                  ]
+                : []),
               { name: 'evidenceId', label: 'Soporte fotográfico', type: 'photo' },
               { name: 'notes', label: 'Nota (obligatoria si no hay foto)', type: 'textarea' },
-              ...(state.settings[0].v4Enabled &&
-              categories(state).find((c) => c.name === category)?.group === 'Otros'
+              ...(state.settings[0].v4Enabled && selectedV4Category?.group === 'Otros'
                 ? [
                     {
                       name: 'nature',
@@ -83,7 +105,7 @@ export function RegisterCashExpense({ shift }: { shift?: Shift }) {
             onSubmit={async (values) => {
               await app.run(
                 'expense',
-                { ...values, source: 'cash', shiftId: shift.id },
+                { ...values, schemaVersion: 6, source: 'cash', shiftId: shift.id },
                 { onlineOnly: true },
               );
               setOpen(false);

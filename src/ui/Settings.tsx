@@ -1,3 +1,8 @@
+import { inOperatingGoal, operatingDay } from '../domain/operating-day.ts';
+import { addDays } from '../domain/business-date.ts';
+import { OperatingDaySettings } from './OperatingDay.tsx';
+import { V5InventorySettings } from './V5InventorySettings.tsx';
+import { ParameterHistory } from './ParameterHistory.tsx';
 import { AdminRecords } from './AdminRecords.tsx';
 import { V4Settings } from './V4Settings.tsx';
 import { orderedFlavors } from '../domain/flavors.ts';
@@ -37,6 +42,7 @@ export function Settings() {
   const app = useApp(),
     { state, actor, profiles, devices } = app.data!,
     settings = state.settings[0];
+  const [sub, setSub] = useState('flavors');
   const [tab, setTab] = useState('catalog'),
     [form, setForm] = useState<{
       title: string;
@@ -117,21 +123,82 @@ export function Settings() {
       setError((e as Error).message);
     }
   };
+  const sections: Record<string, [string, string][]> = {
+    catalog: [
+      ['flavors', 'Sabores'],
+      ['sizes', 'Tamaños y precios'],
+      ['recipes', 'Dulces por vaso'],
+    ],
+    inventory: [
+      ['tanks', 'Tanques'],
+      ['reference', 'Referencia de inventario'],
+      ['presentations', 'Dulces (presentaciones)'],
+      ['supplies', 'Insumos'],
+      ['forecast', 'Pedido sugerido'],
+      ['tolerances', 'Tolerancias y avisos'],
+    ],
+    purchases: [
+      ['categories', 'Categorías de gastos'],
+      ['limits', 'Límites de gasto'],
+    ],
+    cash: [
+      ['cashLimit', 'Alerta de efectivo'],
+      ['base', 'Base máxima'],
+      ['checklists', 'Checklists de apertura y cierre'],
+      ['morning', 'Lectura de la mañana'],
+      ['operatingDay', 'Día operativo'],
+    ],
+    accounts: [['custody', 'Cuentas y custodia']],
+    team: [
+      ['users', 'Usuarios y PIN'],
+      ['permissions', 'Permisos'],
+      ['devices', 'Dispositivos'],
+    ],
+    goals: [['sales', 'Metas de ventas']],
+    telegram: [['telegram', 'Telegram']],
+    records: [
+      ['approvals', 'Aprobaciones de cambios'],
+      ['history', 'Histórico'],
+      ['export', 'Exportación'],
+      ['audit', 'Auditoría'],
+    ],
+  };
   const tabs = [
-    ['catalog', 'Catálogo'],
-    ['parameters', 'Parámetros'],
-    ['team', 'Equipo y accesos'],
-    ['accounts', 'Cuentas y custodia'],
+    ['catalog', 'Productos'],
+    ['inventory', 'Inventario'],
+    ['purchases', 'Compras y gastos'],
+    ['cash', 'Turno y caja'],
+    ['accounts', 'Dinero'],
+    ['team', 'Equipo'],
     ['goals', 'Metas'],
-    ['history', 'Histórico'],
-    ['records', 'Exportación, avisos y auditoría'],
-    ...(settings.v4Enabled
-      ? [
-          ['v4', 'Dulces y categorías'],
-          ['telegram', 'Avisos de Telegram'],
-        ]
-      : []),
+    ['telegram', 'Avisos'],
+    ['records', 'Registros'],
   ];
+  const operationFields = (name: string) => {
+    if (tab === 'catalog')
+      return sub === 'flavors'
+        ? name === 'businessName'
+        : sub === 'sizes'
+          ? name === 'courtesyQuota'
+          : name.startsWith('candy:');
+    if (tab === 'inventory')
+      return sub === 'supplies'
+        ? name === 'cupPackageUnits'
+        : sub === 'tolerances'
+          ? ['liquidTolerance', 'liquidBagWindow', 'baseline'].includes(name)
+          : false;
+    if (tab === 'purchases')
+      return sub === 'limits' ? name === 'expenseLimit' : !settings.v4Enabled && name === 'expenseCategories';
+    if (tab === 'cash')
+      return sub === 'cashLimit'
+        ? name === 'cashLimit'
+        : sub === 'base'
+          ? name === 'maxClosingBase'
+          : sub === 'checklists'
+            ? ['openingChecklist', 'closingChecklist'].includes(name)
+            : false;
+    return tab === 'team' && sub === 'devices' && name === 'syncWarningMinutes';
+  };
   return (
     <div className="page-stack">
       <div className="page-toolbar">
@@ -142,62 +209,158 @@ export function Settings() {
       </div>
       <div className="tabs">
         {tabs.map(([key, label]) => (
-          <button key={key} className={tab === key ? 'active' : ''} onClick={() => setTab(key)}>
+          <button
+            key={key}
+            className={tab === key ? 'active' : ''}
+            onClick={() => {
+              setTab(key);
+              setSub(sections[key][0][0]);
+            }}
+          >
             {label}
           </button>
         ))}
       </div>
+      <div className="tabs" aria-label="Ajustes del área">
+        {sections[tab].map(([id, label]) => (
+          <button key={id} className={sub === id ? 'active' : ''} onClick={() => setSub(id)}>
+            {label}
+          </button>
+        ))}
+      </div>
+      {tab === 'inventory' &&
+        ['tanks', 'reference', 'presentations', 'forecast', 'tolerances'].includes(sub) && (
+          <V5InventorySettings
+            key={sub}
+            section={sub as 'tanks' | 'reference' | 'presentations' | 'forecast' | 'tolerances'}
+          />
+        )}
+      {tab === 'inventory' && sub === 'presentations' && <V4Settings section="sweets" />}
+      {tab === 'inventory' && sub === 'supplies' && <V4Settings section="supplies" />}
+      {tab === 'inventory' && sub === 'tolerances' && <V4Settings section="parameters" />}
+      {tab === 'purchases' && sub === 'categories' && <V4Settings section="categories" />}
+      {tab === 'catalog' && sub === 'recipes' && <V4Settings section="recipes" />}
+      {tab === 'cash' && sub === 'morning' && <V5InventorySettings section="morning" />}
+      {tab === 'cash' && sub === 'operatingDay' && <OperatingDaySettings />}
       {error && (
         <div className="form-error" role="alert">
           {error}
         </div>
       )}
-      {tab === 'records' && <AdminRecords />}
-      {tab === 'v4' && <V4Settings />}
+      {tab === 'records' && ['export', 'audit'].includes(sub) && (
+        <AdminRecords section={sub as 'export' | 'audit'} />
+      )}
+
       {tab === 'telegram' && <V4Settings mode="telegram" />}
       {tab === 'catalog' && (
         <>
-          <Panel
-            title="Sabores reales"
-            action={
-              <button
-                className="button primary small"
-                onClick={() =>
-                  businessForm('Agregar sabor', 'save_flavor', [
-                    { name: 'name', label: 'Nombre del sabor', required: true },
-                    { name: 'imageId', label: 'Imagen del sabor', type: 'photo' },
-                    { name: 'alcohol', label: 'Contiene licor', type: 'checkbox' },
-                    { name: 'active', label: 'Disponible para vender', type: 'checkbox', value: true },
-                  ])
-                }
-              >
-                <Plus size={16} />
-                Agregar sabor
-              </button>
-            }
-          >
-            {state.flavors.length ? (
+          {sub === 'flavors' && (
+            <Panel
+              title="Sabores reales"
+              action={
+                <button
+                  className="button primary small"
+                  onClick={() =>
+                    businessForm('Agregar sabor', 'save_flavor', [
+                      { name: 'name', label: 'Nombre del sabor', required: true },
+                      { name: 'imageId', label: 'Imagen del sabor', type: 'photo' },
+                      { name: 'alcohol', label: 'Contiene licor', type: 'checkbox' },
+                      { name: 'active', label: 'Disponible para vender', type: 'checkbox', value: true },
+                    ])
+                  }
+                >
+                  <Plus size={16} />
+                  Agregar sabor
+                </button>
+              }
+            >
+              {state.flavors.length ? (
+                <div className="table-wrap">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>Sabor</th>
+                        <th>Tipo</th>
+                        <th>Estado</th>
+                        <th />
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {orderedFlavors(state.flavors).map((f) => (
+                        <tr key={f.id}>
+                          <td>
+                            <FlavorImage imageId={f.imageId} name={f.name} />
+                            <strong>{f.name}</strong>
+                          </td>
+                          <td>{f.alcohol ? 'Con licor' : 'Sin licor'}</td>
+                          <td>
+                            <Badge tone={f.active ? 'green' : 'neutral'}>
+                              {f.active ? 'Activo' : 'Inactivo'}
+                            </Badge>
+                          </td>
+                          <td>
+                            <button
+                              className="text-button"
+                              onClick={() =>
+                                businessForm(
+                                  'Editar sabor',
+                                  'save_flavor',
+                                  [
+                                    { name: 'name', label: 'Nombre', required: true },
+                                    { name: 'imageId', label: 'Reemplazar imagen (opcional)', type: 'photo' },
+                                    { name: 'removeImage', label: 'Quitar imagen actual', type: 'checkbox' },
+                                    { name: 'alcohol', label: 'Contiene licor', type: 'checkbox' },
+                                    { name: 'active', label: 'Activo', type: 'checkbox' },
+                                  ],
+                                  { ...f },
+                                  { id: f.id },
+                                )
+                              }
+                            >
+                              Editar
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              ) : (
+                <Empty
+                  title="Agrega los sabores de Dexter’s"
+                  description="Cada sabor define si contiene licor. No se han creado productos ficticios."
+                />
+              )}
+            </Panel>
+          )}
+          {sub === 'sizes' && (
+            <Panel title="Tamaños, precios y composición">
               <div className="table-wrap">
                 <table>
                   <thead>
                     <tr>
-                      <th>Sabor</th>
-                      <th>Tipo</th>
+                      <th>Tamaño</th>
+                      <th>Con licor</th>
+                      <th>Sin licor</th>
+                      <th>Consumo</th>
                       <th>Estado</th>
                       <th />
                     </tr>
                   </thead>
                   <tbody>
-                    {orderedFlavors(state.flavors).map((f) => (
-                      <tr key={f.id}>
+                    {state.sizes.map((s) => (
+                      <tr key={s.id}>
                         <td>
-                          <FlavorImage imageId={f.imageId} name={f.name} />
-                          <strong>{f.name}</strong>
+                          <strong>{s.name}</strong>
                         </td>
-                        <td>{f.alcohol ? 'Con licor' : 'Sin licor'}</td>
+                        <td>{s.alcoholPrice === null ? 'Por definir' : money(s.alcoholPrice)}</td>
+                        <td>{s.plainPrice === null ? 'Por definir' : money(s.plainPrice)}</td>
                         <td>
-                          <Badge tone={f.active ? 'green' : 'neutral'}>
-                            {f.active ? 'Activo' : 'Inactivo'}
+                          {s.ounces} oz · {s.cups} vaso(s) · {s.beers} coronita(s)
+                        </td>
+                        <td>
+                          <Badge tone={s.active ? 'green' : 'orange'}>
+                            {s.active ? 'Activo' : 'Pendiente / inactivo'}
                           </Badge>
                         </td>
                         <td>
@@ -205,21 +368,41 @@ export function Settings() {
                             className="text-button"
                             onClick={() =>
                               businessForm(
-                                'Editar sabor',
-                                'save_flavor',
+                                `Proponer cambio de ${s.name}`,
+                                'save_size',
                                 [
-                                  { name: 'name', label: 'Nombre', required: true },
-                                  { name: 'imageId', label: 'Reemplazar imagen (opcional)', type: 'photo' },
-                                  { name: 'removeImage', label: 'Quitar imagen actual', type: 'checkbox' },
-                                  { name: 'alcohol', label: 'Contiene licor', type: 'checkbox' },
-                                  { name: 'active', label: 'Activo', type: 'checkbox' },
+                                  { name: 'alcoholPrice', label: 'Precio con licor', type: 'money', min: 1 },
+                                  { name: 'plainPrice', label: 'Precio sin licor', type: 'money', min: 1 },
+                                  {
+                                    name: 'ounces',
+                                    label: 'Onzas efectivas de granizado',
+                                    type: 'number',
+                                    step: '0.001',
+                                    min: 0,
+                                    required: true,
+                                  },
+                                  {
+                                    name: 'cups',
+                                    label: 'Vasos por unidad',
+                                    type: 'number',
+                                    min: 0,
+                                    required: true,
+                                  },
+                                  {
+                                    name: 'beers',
+                                    label: 'Coronitas por unidad',
+                                    type: 'number',
+                                    min: 0,
+                                    required: true,
+                                  },
+                                  { name: 'active', label: 'Disponible para vender', type: 'checkbox' },
                                 ],
-                                { ...f },
-                                { id: f.id },
+                                { ...s },
+                                { id: s.id },
                               )
                             }
                           >
-                            Editar
+                            Proponer cambio
                           </button>
                         </td>
                       </tr>
@@ -227,93 +410,11 @@ export function Settings() {
                   </tbody>
                 </table>
               </div>
-            ) : (
-              <Empty
-                title="Agrega los sabores de Dexter’s"
-                description="Cada sabor define si contiene licor. No se han creado productos ficticios."
-              />
-            )}
-          </Panel>
-          <Panel title="Tamaños, precios y composición">
-            <div className="table-wrap">
-              <table>
-                <thead>
-                  <tr>
-                    <th>Tamaño</th>
-                    <th>Con licor</th>
-                    <th>Sin licor</th>
-                    <th>Consumo</th>
-                    <th>Estado</th>
-                    <th />
-                  </tr>
-                </thead>
-                <tbody>
-                  {state.sizes.map((s) => (
-                    <tr key={s.id}>
-                      <td>
-                        <strong>{s.name}</strong>
-                      </td>
-                      <td>{s.alcoholPrice === null ? 'Por definir' : money(s.alcoholPrice)}</td>
-                      <td>{s.plainPrice === null ? 'Por definir' : money(s.plainPrice)}</td>
-                      <td>
-                        {s.ounces} oz · {s.cups} vaso(s) · {s.beers} coronita(s)
-                      </td>
-                      <td>
-                        <Badge tone={s.active ? 'green' : 'orange'}>
-                          {s.active ? 'Activo' : 'Pendiente / inactivo'}
-                        </Badge>
-                      </td>
-                      <td>
-                        <button
-                          className="text-button"
-                          onClick={() =>
-                            businessForm(
-                              `Proponer cambio de ${s.name}`,
-                              'save_size',
-                              [
-                                { name: 'alcoholPrice', label: 'Precio con licor', type: 'money', min: 1 },
-                                { name: 'plainPrice', label: 'Precio sin licor', type: 'money', min: 1 },
-                                {
-                                  name: 'ounces',
-                                  label: 'Onzas efectivas de granizado',
-                                  type: 'number',
-                                  step: '0.001',
-                                  min: 0,
-                                  required: true,
-                                },
-                                {
-                                  name: 'cups',
-                                  label: 'Vasos por unidad',
-                                  type: 'number',
-                                  min: 0,
-                                  required: true,
-                                },
-                                {
-                                  name: 'beers',
-                                  label: 'Coronitas por unidad',
-                                  type: 'number',
-                                  min: 0,
-                                  required: true,
-                                },
-                                { name: 'active', label: 'Disponible para vender', type: 'checkbox' },
-                              ],
-                              { ...s },
-                              { id: s.id },
-                            )
-                          }
-                        >
-                          Proponer cambio
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </Panel>
+            </Panel>
+          )}
         </>
       )}
-      {tab === 'parameters' && (
+      {tab === 'records' && sub === 'approvals' && (
         <Panel title="Aprobaciones de cambios">
           <FieldsForm
             key={settings.requiredChangeApprovals ?? 1}
@@ -337,146 +438,169 @@ export function Settings() {
           />
         </Panel>
       )}
-      {tab === 'parameters' && (
-        <Panel title="Parámetros de operación">
-          <FieldsForm
-            key={settings.version}
-            fields={[
-              { name: 'businessName', label: 'Nombre del negocio', required: true },
-              {
-                name: 'cashLimit',
-                label: 'Tope de efectivo por caja',
-                type: 'money',
-                min: 0,
-                required: true,
-              },
-              {
-                name: 'expenseLimit',
-                label: 'Tope de un gasto pagado desde caja',
-                type: 'money',
-                min: 0,
-                required: true,
-              },
-              {
-                name: 'expenseCategories',
-                label: 'Categorías permitidas desde caja (separadas por coma)',
-                type: 'textarea',
-                required: true,
-              },
-              {
-                name: 'courtesyQuota',
-                label: 'Cortesías por admin al mes',
-                type: 'number',
-                min: 0,
-                required: true,
-              },
-              {
-                name: 'cupPackageUnits',
-                label: 'Vasos por paquete',
-                type: 'number',
-                min: 1,
-                required: true,
-              },
-              {
-                name: 'bagOunces',
-                label: 'Onzas de referencia por bolsa',
-                type: 'number',
-                min: 0.001,
-                step: '0.000001',
-                required: true,
-              },
-              {
-                name: 'liquidTolerance',
-                label: 'Tolerancia de líquido (%)',
-                type: 'number',
-                min: 0,
-                max: 100,
-                step: '0.1',
-                hint: 'Se aplica a las bolsas terminadas para señalar sobrantes sin explicar.',
-              },
-              {
-                name: 'liquidBagWindow',
-                label: 'Bolsas terminadas por sabor para calcular la diferencia',
-                type: 'number',
-                min: 1,
-                max: 100,
-                required: true,
-              },
-              {
-                name: 'syncWarningMinutes',
-                label: 'Aviso tras minutos sin sincronizar',
-                type: 'number',
-                min: 1,
-                max: 1440,
-                required: true,
-              },
-              {
-                name: 'maxClosingBase',
-                label: 'Base máxima que se puede dejar al cerrar',
-                type: 'money',
-                min: 0,
-                required: true,
-              },
-              ...configuredAdditions(settings.candyPrices, settings.v4Enabled).map((item) => ({
-                name: `candy:${item.id}`,
-                label: `Adición · ${item.name}`,
-                type: 'money' as const,
-                min: 0,
-                required: true,
-              })),
-              { name: 'baseline', label: 'Período de medición de línea base', type: 'checkbox' },
-              {
-                name: 'openingChecklist',
-                label: 'Checklist de apertura',
-                type: 'textarea',
-                hint: 'Una tarea por línea, según el procedimiento del negocio.',
-              },
-              {
-                name: 'closingChecklist',
-                label: 'Checklist de cierre',
-                type: 'textarea',
-                hint: 'Una tarea por línea. Se conserva la versión presentada en cada conteo.',
-              },
-            ]}
-            initial={{
-              ...settings,
-              maxClosingBase: settings.maxClosingBase ?? settings.cashLimit,
-              ...Object.fromEntries(
-                configuredAdditions(settings.candyPrices, settings.v4Enabled).map((item) => [
-                  `candy:${item.id}`,
-                  item.unitPrice,
-                ]),
-              ),
-              expenseCategories: settings.expenseCategories.join(', '),
-              openingChecklist: (settings.openingChecklist ?? []).join('\n'),
-              closingChecklist: (settings.closingChecklist ?? []).join('\n'),
-              liquidTolerance: settings.liquidTolerance === null ? '' : settings.liquidTolerance * 100,
-              liquidBagWindow: settings.liquidBagWindow ?? DEFAULT_LIQUID_BAG_WINDOW,
-            }}
-            submit="Publicar configuración"
-            onSubmit={async (v) => {
-              await app.run('configure', {
-                ...v,
-                openingChecklist: v.openingChecklist
-                  .split('\n')
-                  .map((s: string) => s.trim())
-                  .filter(Boolean),
-                closingChecklist: v.closingChecklist
-                  .split('\n')
-                  .map((s: string) => s.trim())
-                  .filter(Boolean),
-                expenseCategories: v.expenseCategories
-                  .split(',')
-                  .map((x: string) => x.trim())
-                  .filter(Boolean),
-                liquidTolerance: v.liquidTolerance === null ? null : v.liquidTolerance / 100,
-              });
-              app.toast('Configuración publicada. Los cierres anteriores conservan sus valores originales.');
-            }}
-          />
-        </Panel>
-      )}
-      {tab === 'parameters' && (
+      {['catalog', 'inventory', 'purchases', 'cash', 'team'].includes(tab) &&
+        !(tab === 'cash' && ['morning', 'operatingDay'].includes(sub)) &&
+        !(tab === 'inventory' && !['supplies', 'tolerances'].includes(sub)) &&
+        !(tab === 'purchases' && sub === 'categories' && settings.v4Enabled) &&
+        !(tab === 'team' && sub !== 'devices') && (
+          <Panel title={sections[tab].find(([id]) => id === sub)?.[1] ?? 'Configuración'}>
+            <FieldsForm
+              key={tab + sub + settings.version}
+              fields={
+                [
+                  { name: 'businessName', label: 'Nombre del negocio', required: true },
+                  {
+                    name: 'cashLimit',
+                    label: 'Tope de efectivo por caja',
+                    type: 'money',
+                    min: 0,
+                    required: true,
+                  },
+                  {
+                    name: 'expenseLimit',
+                    label: 'Tope de un gasto pagado desde caja',
+                    type: 'money',
+                    min: 0,
+                    required: true,
+                  },
+                  {
+                    name: 'expenseCategories',
+                    label: 'Categorías permitidas desde caja (separadas por coma)',
+                    type: 'textarea',
+                    required: true,
+                  },
+                  {
+                    name: 'courtesyQuota',
+                    label: 'Cortesías por admin al mes',
+                    type: 'number',
+                    min: 0,
+                    required: true,
+                  },
+                  {
+                    name: 'cupPackageUnits',
+                    label: 'Vasos por paquete',
+                    type: 'number',
+                    min: 1,
+                    required: true,
+                  },
+                  {
+                    name: 'bagOunces',
+                    label: 'Onzas de referencia por bolsa',
+                    type: 'number',
+                    min: 0.001,
+                    step: '0.000001',
+                    required: true,
+                  },
+                  {
+                    name: 'liquidTolerance',
+                    label: 'Tolerancia de líquido (%)',
+                    type: 'number',
+                    min: 0,
+                    max: 100,
+                    step: '0.1',
+                    hint: 'Se aplica a las bolsas terminadas para señalar sobrantes sin explicar.',
+                  },
+                  {
+                    name: 'liquidBagWindow',
+                    label: 'Bolsas terminadas por sabor para calcular la diferencia',
+                    type: 'number',
+                    min: 1,
+                    max: 100,
+                    required: true,
+                  },
+                  {
+                    name: 'syncWarningMinutes',
+                    label: 'Aviso tras minutos sin sincronizar',
+                    type: 'number',
+                    min: 1,
+                    max: 1440,
+                    required: true,
+                  },
+                  {
+                    name: 'maxClosingBase',
+                    label: 'Base máxima que se puede dejar al cerrar',
+                    type: 'money',
+                    min: 0,
+                    required: true,
+                  },
+                  ...configuredAdditions(settings.candyPrices, settings.v4Enabled).map((item) => ({
+                    name: `candy:${item.id}`,
+                    label: `Adición · ${item.name}`,
+                    type: 'money' as const,
+                    min: 0,
+                    required: true,
+                  })),
+                  { name: 'baseline', label: 'Período de medición de línea base', type: 'checkbox' },
+                  {
+                    name: 'openingChecklist',
+                    label: 'Checklist de apertura',
+                    type: 'textarea',
+                    hint: 'Una tarea por línea, según el procedimiento del negocio.',
+                  },
+                  {
+                    name: 'closingChecklist',
+                    label: 'Checklist de cierre',
+                    type: 'textarea',
+                    hint: 'Una tarea por línea. Se conserva la versión presentada en cada conteo.',
+                  },
+                ].filter((f) => operationFields(f.name)) as Field[]
+              }
+              initial={{
+                ...settings,
+                maxClosingBase: settings.maxClosingBase ?? settings.cashLimit,
+                ...Object.fromEntries(
+                  configuredAdditions(settings.candyPrices, settings.v4Enabled).map((item) => [
+                    `candy:${item.id}`,
+                    item.unitPrice,
+                  ]),
+                ),
+                expenseCategories: settings.expenseCategories.join(', '),
+                openingChecklist: (settings.openingChecklist ?? []).join('\n'),
+                closingChecklist: (settings.closingChecklist ?? []).join('\n'),
+                liquidTolerance: settings.liquidTolerance === null ? '' : settings.liquidTolerance * 100,
+                liquidBagWindow: settings.liquidBagWindow ?? DEFAULT_LIQUID_BAG_WINDOW,
+              }}
+              submit="Publicar configuración"
+              onSubmit={async (v) => {
+                await app.run('configure', {
+                  ...v,
+                  reviewParameters: true,
+                  ...(v.openingChecklist !== undefined
+                    ? {
+                        openingChecklist: v.openingChecklist
+                          .split('\n')
+                          .map((s: string) => s.trim())
+                          .filter(Boolean),
+                      }
+                    : {}),
+                  ...(v.closingChecklist !== undefined
+                    ? {
+                        closingChecklist: v.closingChecklist
+                          .split('\n')
+                          .map((s: string) => s.trim())
+                          .filter(Boolean),
+                      }
+                    : {}),
+                  ...(v.expenseCategories !== undefined
+                    ? {
+                        expenseCategories: v.expenseCategories
+                          .split(',')
+                          .map((x: string) => x.trim())
+                          .filter(Boolean),
+                      }
+                    : {}),
+                  ...(v.liquidTolerance !== undefined
+                    ? { liquidTolerance: v.liquidTolerance === null ? null : v.liquidTolerance / 100 }
+                    : {}),
+                });
+                app.toast(
+                  'Configuración publicada. Los cierres anteriores conservan sus valores originales.',
+                );
+              }}
+            />
+          </Panel>
+        )}
+      {tab === 'inventory' && sub === 'supplies' && (
         <Panel title="Unidades cerradas de insumos">
           {supplies(state).map((item) => (
             <div className="list-row" key={item.id}>
@@ -522,220 +646,265 @@ export function Settings() {
       )}
       {tab === 'team' && (
         <>
-          <Panel title="Guía de perfiles y permisos">
-            {Object.entries(roleGuide).map(([role, guide]) => (
-              <p key={role}>
-                <strong>
-                  {role === 'admin' ? 'Administrador' : role === 'encargado' ? 'Caja principal' : 'Apoyo'}:
-                </strong>{' '}
-                {guide}
+          {sub === 'permissions' && (
+            <Panel title="Guía de perfiles y permisos">
+              {Object.entries(roleGuide).map(([role, guide]) => (
+                <p key={role}>
+                  <strong>
+                    {role === 'admin' ? 'Administrador' : role === 'encargado' ? 'Caja principal' : 'Apoyo'}:
+                  </strong>{' '}
+                  {guide}
+                </p>
+              ))}
+              <p>
+                Los permisos individuales pueden restringir las funciones de cada trabajador. El apoyo nunca
+                cobra. Los administradores conservan sus facultades; solo ellos corrigen turnos cerrados.
               </p>
-            ))}
-            <p>
-              Los permisos individuales pueden restringir las funciones de cada trabajador. El apoyo nunca
-              cobra. Los administradores conservan sus facultades; solo ellos corrigen turnos cerrados.
-            </p>
-          </Panel>
-          <Panel
-            title="Usuarios"
-            action={
-              <button
-                className="button primary small"
-                onClick={() =>
-                  setForm({
-                    title: 'Crear usuario',
-                    fields: [
-                      { name: 'name', label: 'Nombre', required: true },
-                      { name: 'username', label: 'Usuario (minúsculas, sin espacios)', required: true },
-                      {
-                        name: 'role',
-                        label: 'Rol',
-                        type: 'select',
-                        required: true,
-                        value: 'apoyo',
-                        options: [
-                          { value: 'apoyo', label: 'Apoyo: pedidos y entregas' },
-                          { value: 'encargado', label: 'Encargado de caja' },
-                          { value: 'admin', label: 'Administrador' },
+            </Panel>
+          )}
+          {['users', 'permissions'].includes(sub) && (
+            <Panel
+              title="Usuarios"
+              action={
+                sub === 'users' && (
+                  <button
+                    className="button primary small"
+                    onClick={() =>
+                      setForm({
+                        title: 'Crear usuario',
+                        fields: [
+                          { name: 'name', label: 'Nombre', required: true },
+                          { name: 'username', label: 'Usuario (minúsculas, sin espacios)', required: true },
+                          {
+                            name: 'role',
+                            label: 'Rol',
+                            type: 'select',
+                            required: true,
+                            value: 'apoyo',
+                            options: [
+                              { value: 'apoyo', label: 'Apoyo: pedidos y entregas' },
+                              { value: 'encargado', label: 'Encargado de caja' },
+                              { value: 'admin', label: 'Administrador' },
+                            ],
+                          },
+                          { name: 'pin', label: 'PIN de seis dígitos (empleados)', type: 'password' },
+                          { name: 'email', label: 'Correo (solo admin)', type: 'email' },
+                          {
+                            name: 'password',
+                            label: 'Contraseña de al menos 14 caracteres (solo admin)',
+                            type: 'password',
+                          },
                         ],
-                      },
-                      { name: 'pin', label: 'PIN de seis dígitos (empleados)', type: 'password' },
-                      { name: 'email', label: 'Correo (solo admin)', type: 'email' },
-                      {
-                        name: 'password',
-                        label: 'Contraseña de al menos 14 caracteres (solo admin)',
-                        type: 'password',
-                      },
-                    ],
-                    save: async (v) => {
-                      const { result } = await api<{ result?: Result }>('users', v);
-                      await app.load();
-                      app.toast(result?.message ?? 'Usuario creado.');
-                    },
-                  })
-                }
-              >
-                <Plus size={16} />
-                Crear usuario
-              </button>
-            }
-          >
-            <div className="table-wrap">
-              <table>
-                <thead>
-                  <tr>
-                    <th>Usuario</th>
-                    <th>Rol</th>
-                    <th>Estado</th>
-                    <th>Acciones</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {profiles.map((p) => (
-                    <tr key={p.id}>
-                      <td>
-                        <strong>{p.name}</strong>
-                        <small>{p.username ?? 'Administrador inicial'}</small>
-                      </td>
-                      <td>
-                        {p.role === 'encargado'
-                          ? 'Encargado'
-                          : p.role === 'apoyo'
-                            ? 'Apoyo'
-                            : 'Administrador'}
-                      </td>
-                      <td>
-                        <Badge tone={p.active ? 'green' : 'neutral'}>
-                          {p.active ? 'Activo' : 'Desactivado'}
-                        </Badge>
-                      </td>
-                      <td>
-                        <div className="table-actions">
-                          {p.role !== 'admin' && (
-                            <button
-                              className="button small secondary"
-                              onClick={() =>
-                                setForm({
-                                  title: `Permisos de ${p.name}`,
-                                  submit: 'Enviar propuesta',
-                                  fields: Object.entries(permissionLabels)
-                                    .filter(
-                                      ([key]) =>
-                                        p.role !== 'apoyo' ||
-                                        ['orders', 'deliveries', 'inventory'].includes(key),
-                                    )
-                                    .map(([key, label]) => ({ name: key, label, type: 'checkbox' as const })),
-                                  initial: Object.fromEntries(
-                                    Object.keys(permissionLabels)
+                        save: async (v) => {
+                          const { result } = await api<{ result?: Result }>('users', v);
+                          await app.load();
+                          app.toast(result?.message ?? 'Usuario creado.');
+                        },
+                      })
+                    }
+                  >
+                    <Plus size={16} />
+                    Crear usuario
+                  </button>
+                )
+              }
+            >
+              <div className="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Usuario</th>
+                      <th>Rol</th>
+                      <th>Estado</th>
+                      <th>Acciones</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {profiles.map((p) => (
+                      <tr key={p.id}>
+                        <td>
+                          <strong>{p.name}</strong>
+                          <small>{p.username ?? 'Administrador inicial'}</small>
+                        </td>
+                        <td>
+                          {p.role === 'encargado'
+                            ? 'Encargado'
+                            : p.role === 'apoyo'
+                              ? 'Apoyo'
+                              : 'Administrador'}
+                        </td>
+                        <td>
+                          <Badge tone={p.active ? 'green' : 'neutral'}>
+                            {p.active ? 'Activo' : 'Desactivado'}
+                          </Badge>
+                        </td>
+                        <td>
+                          <div className="table-actions">
+                            {sub === 'permissions' && p.role !== 'admin' && (
+                              <button
+                                className="button small secondary"
+                                onClick={() =>
+                                  setForm({
+                                    title: `Permisos de ${p.name}`,
+                                    submit: 'Enviar propuesta',
+                                    fields: Object.entries(permissionLabels)
                                       .filter(
-                                        (key) =>
+                                        ([key]) =>
                                           p.role !== 'apoyo' ||
                                           ['orders', 'deliveries', 'inventory'].includes(key),
                                       )
-                                      .map((key) => [
-                                        key,
-                                        hasPermission(p, key as keyof typeof permissionLabels),
-                                      ]),
-                                  ),
-                                  save: async (values) => {
-                                    const { result } = await api<{ result: Result }>('users/update', {
-                                      userId: p.id,
-                                      permissions: values,
-                                    });
-                                    await app.load();
-                                    app.toast(result.message);
-                                  },
-                                })
-                              }
-                            >
-                              Proponer permisos
-                            </button>
-                          )}
-                          {p.role !== 'admin' && p.active && (
-                            <button
-                              className="button small secondary"
-                              onClick={async () => {
-                                try {
-                                  const result = await api<{ code: string }>('devices/invite', {
-                                    userId: p.id,
-                                  });
-                                  setCode(result.code);
-                                } catch (error) {
-                                  setError((error as Error).message);
+                                      .map(([key, label]) => ({
+                                        name: key,
+                                        label,
+                                        type: 'checkbox' as const,
+                                      })),
+                                    initial: Object.fromEntries(
+                                      Object.keys(permissionLabels)
+                                        .filter(
+                                          (key) =>
+                                            p.role !== 'apoyo' ||
+                                            ['orders', 'deliveries', 'inventory'].includes(key),
+                                        )
+                                        .map((key) => [
+                                          key,
+                                          hasPermission(p, key as keyof typeof permissionLabels),
+                                        ]),
+                                    ),
+                                    save: async (values) => {
+                                      const { result } = await api<{ result: Result }>('users/update', {
+                                        userId: p.id,
+                                        permissions: values,
+                                      });
+                                      await app.load();
+                                      app.toast(result.message);
+                                    },
+                                  })
                                 }
-                              }}
+                              >
+                                Proponer permisos
+                              </button>
+                            )}
+                            {sub === 'users' && p.role !== 'admin' && p.active && (
+                              <button
+                                className="button small secondary"
+                                onClick={async () => {
+                                  try {
+                                    const result = await api<{ code: string }>('devices/invite', {
+                                      userId: p.id,
+                                    });
+                                    setCode(result.code);
+                                  } catch (error) {
+                                    setError((error as Error).message);
+                                  }
+                                }}
+                              >
+                                Registrar dispositivo
+                              </button>
+                            )}
+                            {sub === 'users' && p.role !== 'admin' && p.active && (
+                              <button
+                                className="button small secondary"
+                                onClick={() =>
+                                  setForm({
+                                    title: `Asignar PIN a ${p.name}`,
+                                    submit: 'Guardar PIN',
+                                    fields: [
+                                      {
+                                        name: 'pin',
+                                        label: 'Nuevo PIN de seis dígitos',
+                                        type: 'password',
+                                        required: true,
+                                        hint: 'El empleado usará este PIN para entrar desde la tableta.',
+                                      },
+                                    ],
+                                    save: async ({ pin }) => {
+                                      const { result } = await api<{ result: Result }>('users/update', {
+                                        userId: p.id,
+                                        pin,
+                                      });
+                                      await app.load();
+                                      app.toast(result?.message ?? 'PIN actualizado.');
+                                    },
+                                  })
+                                }
+                              >
+                                Asignar PIN
+                              </button>
+                            )}
+                            <button
+                              hidden={sub !== 'users'}
+                              className="text-button"
+                              disabled={p.id === actor.id}
+                              onClick={() => void invoke('users/update', { userId: p.id, active: !p.active })}
                             >
-                              Registrar dispositivo
+                              {p.active ? 'Desactivar' : 'Proponer activación'}
                             </button>
-                          )}
-                          <button
-                            className="text-button"
-                            disabled={p.id === actor.id}
-                            onClick={() => void invoke('users/update', { userId: p.id, active: !p.active })}
-                          >
-                            {p.active ? 'Desactivar' : 'Proponer activación'}
-                          </button>
-                        </div>
-                      </td>
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </Panel>
+          )}
+          {sub === 'devices' && (
+            <Panel title="Dispositivos registrados">
+              <div className="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Equipo</th>
+                      <th>Usuario</th>
+                      <th>Acceso</th>
+                      <th>Última actividad</th>
+                      <th />
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </Panel>
-          <Panel title="Dispositivos registrados">
-            <div className="table-wrap">
-              <table>
-                <thead>
-                  <tr>
-                    <th>Equipo</th>
-                    <th>Usuario</th>
-                    <th>Acceso</th>
-                    <th>Última actividad</th>
-                    <th />
-                  </tr>
-                </thead>
-                <tbody>
-                  {devices.map((d) => (
-                    <tr key={d.id}>
-                      <td>
-                        <Smartphone size={16} /> {d.name}
-                      </td>
-                      <td>{profiles.find((x) => x.id === d.userId)?.name}</td>
-                      <td>
-                        <Badge tone={d.primary ? 'green' : d.active ? 'blue' : 'neutral'}>
-                          {d.primary ? 'Caja principal' : d.active ? 'Equipo conectado' : 'Desactivado'}
-                        </Badge>
-                      </td>
-                      <td>{date(d.lastSeen)}</td>
-                      <td>
-                        <div className="table-actions">
-                          {d.active && !d.primary && (
+                  </thead>
+                  <tbody>
+                    {devices.map((d) => (
+                      <tr key={d.id}>
+                        <td>
+                          <Smartphone size={16} /> {d.name}
+                        </td>
+                        <td>{profiles.find((x) => x.id === d.userId)?.name}</td>
+                        <td>
+                          <Badge tone={d.primary ? 'green' : d.active ? 'blue' : 'neutral'}>
+                            {d.primary ? 'Caja principal' : d.active ? 'Equipo conectado' : 'Desactivado'}
+                          </Badge>
+                        </td>
+                        <td>{date(d.lastSeen)}</td>
+                        <td>
+                          <div className="table-actions">
+                            {d.active && !d.primary && (
+                              <button
+                                className="text-button"
+                                onClick={() =>
+                                  void invoke('devices/update', { deviceId: d.id, primary: true })
+                                }
+                              >
+                                Proponer como principal
+                              </button>
+                            )}
                             <button
                               className="text-button"
-                              onClick={() => void invoke('devices/update', { deviceId: d.id, primary: true })}
+                              disabled={d.id === actor.deviceId}
+                              onClick={() =>
+                                void invoke('devices/update', { deviceId: d.id, active: !d.active })
+                              }
                             >
-                              Proponer como principal
+                              {d.active ? 'Desactivar' : 'Proponer activación'}
                             </button>
-                          )}
-                          <button
-                            className="text-button"
-                            disabled={d.id === actor.deviceId}
-                            onClick={() =>
-                              void invoke('devices/update', { deviceId: d.id, active: !d.active })
-                            }
-                          >
-                            {d.active ? 'Desactivar' : 'Proponer activación'}
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </Panel>
-          {actor.primary && (
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </Panel>
+          )}
+          {actor.primary && sub === 'devices' && (
             <Panel title="Apertura de contingencia">
               <p className="panel-copy">
                 Habilita un permiso de un solo uso para autorizar presencialmente una apertura cuando fallen
@@ -873,23 +1042,27 @@ export function Settings() {
                     },
                     {
                       name: 'startsAt',
-                      label: 'Desde',
-                      type: 'datetime-local',
+                      label: 'Desde (día operativo)',
+                      type: 'date',
                       required: true,
-                      value: localDateTime(),
+                      value: operatingDay(settings),
                     },
                     {
                       name: 'endsAt',
-                      label: 'Hasta',
-                      type: 'datetime-local',
+                      label: 'Hasta (día operativo, incluido)',
+                      type: 'date',
                       required: true,
-                      value: localDateTime(new Date(Date.now() + 7 * 86400000)),
+                      value: addDays(operatingDay(settings), 6),
                     },
                     { name: 'cups', label: 'Meta en vasos', type: 'number', min: 0, required: true },
                     { name: 'amount', label: 'Meta en pesos', type: 'money', min: 0, required: true },
                   ],
                   save: async (v) => {
-                    await app.run('save_goal', { ...v, startsAt: utc(v.startsAt), endsAt: utc(v.endsAt) });
+                    await app.run('save_goal', {
+                      ...v,
+                      startsAt: v.startsAt + 'T00:00:00-05:00',
+                      endsAt: addDays(v.endsAt, 1) + 'T00:00:00-05:00',
+                    });
                   },
                 })
               }
@@ -900,9 +1073,7 @@ export function Settings() {
           }
         >
           {state.goals.map((g) => {
-            const orders = state.orders.filter(
-                (o) => o.status === 'paid' && o.paidAt! >= g.startsAt && o.paidAt! < g.endsAt,
-              ),
+            const orders = state.orders.filter((o) => o.status === 'paid' && inOperatingGoal(state, o, g)),
               amount = orders.reduce((n, o) => n + o.total, 0),
               cups = orders.flatMap((o) => o.lines).reduce((n, l) => n + l.quantity, 0);
             return (
@@ -921,38 +1092,7 @@ export function Settings() {
           {!state.goals.length && <Empty title="Configura la primera meta" />}
         </Panel>
       )}
-      {tab === 'history' && (
-        <Panel title="Histórico de configuración">
-          <div className="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>Versión</th>
-                  <th>Fecha</th>
-                  <th>Responsable</th>
-                  <th>Detalle</th>
-                </tr>
-              </thead>
-              <tbody>
-                {[...state.parameters].reverse().map((p) => (
-                  <tr key={p.id}>
-                    <td>v{p.version}</td>
-                    <td>{date(p.at)}</td>
-                    <td>{profiles.find((x) => x.id === p.by)?.name ?? 'Configuración inicial'}</td>
-                    <td>
-                      {state.audit.find((a) => a.at === p.at)?.action ?? 'Cambio de catálogo o parámetros'}
-                      <details>
-                        <summary>Consultar valores</summary>
-                        <pre>{JSON.stringify(p.after, null, 2)}</pre>
-                      </details>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </Panel>
-      )}
+      {tab === 'records' && sub === 'history' && <ParameterHistory />}
       {form && (
         <Modal title={form.title} onClose={() => setForm(null)}>
           <FieldsForm

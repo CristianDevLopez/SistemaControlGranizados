@@ -1,3 +1,5 @@
+import { operatingDay, recordBusinessDate, shiftBusinessDate, summaryTime } from '../domain/operating-day.ts';
+import { addDays } from '../domain/business-date.ts';
 import { candies } from '../domain/v4-catalog.ts';
 import { inventoryForecast } from '../domain/candy-forecast.ts';
 import type { Backend } from './backend.ts';
@@ -20,6 +22,19 @@ function destination(
   const config = state?.settings[0].v4?.telegram;
   if (state?.settings[0].v4Enabled && config) {
     const rule = config.rules[n.type ?? n.channel];
+    if (
+      [
+        'opening_void_requested',
+        'liquid_alert',
+        'reported_loss',
+        'rendimiento_dulces',
+        'merma_conciliada',
+        'turno_vencido',
+      ].includes(n.type ?? '')
+    ) {
+      if (rule?.enabled === false) return undefined;
+      return config.groups.find((g) => g.id === 'admins' || /admin/i.test(g.name))?.chatId;
+    }
     if (rule?.enabled === false) return undefined;
     return config.groups.find((g) => g.id === (rule?.groupId ?? config.groups[0]?.id))?.chatId;
   }
@@ -179,9 +194,19 @@ export async function telegramTick(
       hourCycle: 'h23',
     }).format(new Date(at));
     const notices: Record<string, unknown>[] = [];
-    if (context.summary && localTime >= (state.settings[0].v4?.telegram?.dailyTime ?? '22:00')) {
+    const summaryDay = context.summaryDay ?? addDays(operatingDay(state.settings[0], at), -1);
+    for (const overdue of context.overdueShifts ?? [])
+      notices.push({
+        id: crypto.randomUUID(),
+        key: 'turno-vencido:' + overdue.id,
+        type: 'turno_vencido',
+        at,
+        referenceId: overdue.id,
+        text: `El turno del ${overdue.businessDate} sigue abierto.`,
+      });
+    if (context.summary && localTime >= summaryTime(state.settings[0], at)) {
       const orders = state.orders.filter(
-        (o) => o.status === 'paid' && businessDay(o.paidAt ?? o.createdAt) === day,
+        (o) => o.status === 'paid' && recordBusinessDate(state, o) === summaryDay,
       );
       const ids = new Set(orders.map((o) => o.id));
       const payments = state.payments.filter((p) => ids.has(p.orderId));
@@ -194,10 +219,10 @@ export async function telegramTick(
         byAccount.set(name, (byAccount.get(name) ?? 0) + p.amount);
       }
       const expenses = state.expenses
-        .filter((e) => e.status === 'approved' && businessDay(e.at) === day)
+        .filter((e) => e.status === 'approved' && recordBusinessDate(state, e) === summaryDay)
         .reduce((n, e) => n + e.amount, 0);
       const differences = state.shifts
-        .filter((s) => s.closedAt && businessDay(s.closedAt) === day)
+        .filter((s) => s.closedAt && shiftBusinessDate(state, s) === summaryDay)
         .reduce(
           (n, s) =>
             n +
@@ -210,12 +235,19 @@ export async function telegramTick(
         state.expenses.filter((e) => e.status === 'pending').length;
       notices.push({
         id: crypto.randomUUID(),
-        key: 'resumen:' + day,
+        key: 'resumen-operativo:' + summaryDay,
         type: 'resumen',
         at,
         text:
-          'Resumen ' +
-          day +
+          'Resumen del día operativo ' +
+          summaryDay +
+          (state.shifts.some(
+            (s) =>
+              (s.status === 'open' || (s.status === 'provisional' && !s.closedAt)) &&
+              shiftBusinessDate(state, s) === summaryDay,
+          )
+            ? ' · El turno sigue abierto: resumen parcial'
+            : '') +
           ' · Ventas $' +
           orders.reduce((n, o) => n + o.total, 0) +
           ' · ' +

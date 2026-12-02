@@ -1,9 +1,14 @@
+import { TankSettings } from './TankSettings.tsx';
 import { useState } from 'react';
 import { useApp } from '../lib/store.tsx';
 import { candies } from '../domain/v4-catalog.ts';
 import { machines, presentations, isGlobalCountApproved } from '../domain/v5-inventory.ts';
 import { FieldsForm, Modal, Panel, type Field } from './components.tsx';
-export function V5InventorySettings() {
+export function V5InventorySettings({
+  section = 'all',
+}: {
+  section?: 'all' | 'reference' | 'tanks' | 'presentations' | 'forecast' | 'tolerances' | 'morning';
+}) {
   const app = useApp(),
     { state } = app.data!,
     config = state.settings[0].v5 ?? {};
@@ -15,236 +20,248 @@ export function V5InventorySettings() {
   const machineList = machines(state);
   return (
     <>
-      <Panel title="Referencia de inventario">
-        {(config.scheduledCatalog ?? []).map((item) => (
-          <p key={item.id}>
-            Cambio de {item.payload.action === 'recipe' ? 'receta' : 'dulce'} aprobado · vigente desde{' '}
-            {new Intl.DateTimeFormat('es-CO', { timeZone: 'America/Bogota', dateStyle: 'medium' }).format(
-              new Date(item.effectiveAt),
-            )}
-          </p>
-        ))}
-        <FieldsForm
-          fields={[
-            {
-              name: 'countId',
-              label: 'Arqueo global aprobado',
-              type: 'select',
-              required: true,
-              options: state.counts
-                .filter((c) => isGlobalCountApproved(state, c))
-                .map((c) => ({
-                  value: c.id,
-                  label: new Intl.DateTimeFormat('es-CO', {
-                    timeZone: 'America/Bogota',
-                    dateStyle: 'medium',
-                    timeStyle: 'short',
-                  }).format(new Date(c.at)),
-                })),
-            },
-          ]}
-          submit="Elegir referencia"
-          onSubmit={async (values) => {
-            const result = await app.run('v4', { action: 'inventory_reference', ...values });
-            app.toast(result.message);
-          }}
-        />
-      </Panel>
-      <Panel title="Máquinas y abastecimiento">
-        <FieldsForm
-          fields={[
-            {
-              name: 'bagLossOunces',
-              label: 'Merma de líquido por bolsa (oz)',
-              type: 'number',
-              step: '.01',
-              min: 0,
-              value: config.bagLossOunces ?? 2.9,
-              required: true,
-            },
-            {
-              name: 'deliveryDays',
-              label: 'Días de entrega desde Medellín',
-              type: 'number',
-              min: 0,
-              value: config.deliveryDays ?? 0,
-              required: true,
-            },
-            {
-              name: 'safetyDays',
-              label: 'Días de inventario de seguridad',
-              type: 'number',
-              min: 0,
-              value: config.safetyDays ?? 0,
-              required: true,
-            },
-            {
-              name: 'candyAlertsEnabled',
-              label: 'Activar alertas de dulces después de revisar el histórico',
-              type: 'checkbox',
-              value: config.candyAlertsEnabled ?? false,
-            },
-          ]}
-          onSubmit={async (values) => {
-            const result = await app.run('v4', { action: 'inventory_configure', ...values });
-            app.toast(result.message);
-          }}
-        />
-        {machineList.map((m) => (
-          <div className="list-row" key={m.id}>
-            <span>
-              {m.name} · {m.liters} L
-            </span>
-            <button
-              className="button secondary"
-              onClick={() =>
-                setForm({
-                  title: 'Configurar tanque',
-                  fields: [
-                    { name: 'name', label: 'Nombre del tanque', value: m.name, required: true },
-                    {
-                      name: 'flavorId',
-                      label: 'Sabor',
-                      type: 'select',
-                      value: m.flavorId,
-                      required: true,
-                      options: state.flavors
-                        .filter((f) => f.active)
-                        .map((f) => ({ value: f.id, label: f.name })),
-                    },
-                    {
-                      name: 'liters',
-                      label: 'Capacidad en litros',
-                      type: 'number',
-                      min: 0.1,
-                      step: '.1',
-                      value: m.liters,
-                      required: true,
-                    },
-                  ],
-                  submit: (v) =>
-                    app.run('v4', {
-                      action: 'inventory_configure',
-                      machines: machineList.map((old) => (old.id === m.id ? { ...old, ...v } : old)),
-                    }),
-                })
-              }
-            >
-              Editar
-            </button>
-          </div>
-        ))}
-        <button
-          className="button secondary"
-          onClick={() =>
-            setForm({
-              title: 'Agregar tanque',
-              fields: [
-                { name: 'name', label: 'Nombre', required: true },
-                {
-                  name: 'flavorId',
-                  label: 'Sabor',
-                  type: 'select',
-                  required: true,
-                  options: state.flavors.filter((f) => f.active).map((f) => ({ value: f.id, label: f.name })),
-                },
-                {
-                  name: 'liters',
-                  label: 'Capacidad en litros',
-                  type: 'number',
-                  min: 0.1,
-                  step: '.1',
-                  value: 12,
-                  required: true,
-                },
-              ],
-              submit: (v) =>
-                app.run('v4', {
-                  action: 'inventory_configure',
-                  machines: [...machineList, { id: crypto.randomUUID(), ...v }],
-                }),
-            })
+      {(section === 'all' || section === 'reference') && (
+        <Panel title="Referencia de inventario">
+          {(config.scheduledCatalog ?? []).map((item) => (
+            <p key={item.id}>
+              Cambio de{' '}
+              {['recipe', 'recipe_matrix'].includes(String(item.payload.action))
+                ? 'receta'
+                : item.payload.action === 'inventory_configure'
+                  ? 'medidas de inventario'
+                  : 'dulce'}{' '}
+              aprobado · vigente desde{' '}
+              {new Intl.DateTimeFormat('es-CO', { timeZone: 'America/Bogota', dateStyle: 'medium' }).format(
+                new Date(item.effectiveAt),
+              )}
+            </p>
+          ))}
+          <FieldsForm
+            fields={[
+              {
+                name: 'countId',
+                label: 'Arqueo global aprobado',
+                type: 'select',
+                required: true,
+                options: state.counts
+                  .filter((c) => isGlobalCountApproved(state, c))
+                  .map((c) => ({
+                    value: c.id,
+                    label: new Intl.DateTimeFormat('es-CO', {
+                      timeZone: 'America/Bogota',
+                      dateStyle: 'medium',
+                      timeStyle: 'short',
+                    }).format(new Date(c.at)),
+                  })),
+              },
+            ]}
+            submit="Elegir referencia"
+            onSubmit={async (values) => {
+              const result = await app.run('v4', { action: 'inventory_reference', ...values });
+              app.toast(result.message);
+            }}
+          />
+        </Panel>
+      )}
+      {['all', 'forecast', 'tolerances', 'morning'].includes(section) && (
+        <Panel
+          title={
+            section === 'forecast'
+              ? 'Pedido sugerido'
+              : section === 'morning'
+                ? 'Lectura de la mañana'
+                : 'Tolerancias y avisos'
           }
         >
-          Agregar tanque
-        </button>
-      </Panel>
-      <Panel title="Presentaciones de dulces">
-        <p>
-          La receta usa el dulce. Cada apertura registra el contenido y costo de la presentación utilizada.
-          Otro administrador aprueba los cambios.
-        </p>
-        {presentations(state).map((p) => (
-          <div className="list-row" key={p.id}>
-            <span>
-              {p.name} · {p.contents} · {p.active ? 'Activa' : 'Inactiva'}
-            </span>
-            <button
-              className="button secondary"
-              onClick={() =>
-                setForm({
-                  title: 'Editar presentación',
-                  fields: [
-                    { name: 'name', label: 'Nombre', value: p.name, required: true },
-                    {
-                      name: 'contents',
-                      label: 'Contenido por paquete (unidad base del dulce)',
-                      type: 'number',
-                      min: 0.01,
-                      step: '.01',
-                      value: p.contents,
-                      required: true,
-                    },
-                    {
-                      name: 'cost',
-                      label: 'Costo del paquete',
-                      type: 'money',
-                      min: 0,
-                      value: p.cost,
-                      required: true,
-                    },
-                    { name: 'active', label: 'Presentación activa', type: 'checkbox', value: p.active },
-                  ],
-                  submit: (v) =>
-                    app.run('v4', { action: 'presentation', id: p.id, candyId: p.candyId, ...v }),
-                })
-              }
-            >
-              Editar
-            </button>
-          </div>
-        ))}
-        <button
-          className="button secondary"
-          onClick={() =>
-            setForm({
-              title: 'Agregar presentación',
-              fields: [
+          <FieldsForm
+            fields={
+              [
                 {
-                  name: 'candyId',
-                  label: 'Dulce',
-                  type: 'select',
-                  required: true,
-                  options: candies(state).map((c) => ({ value: c.id, label: c.name + ' (' + c.unit + ')' })),
-                },
-                { name: 'name', label: 'Nombre de la presentación', required: true },
-                {
-                  name: 'contents',
-                  label: 'Contenido por paquete',
+                  name: 'bagLossOunces',
+                  label: 'Merma de líquido por bolsa (oz)',
                   type: 'number',
-                  min: 0.01,
                   step: '.01',
+                  min: 0,
+                  value: config.bagLossOunces ?? 2.9,
                   required: true,
                 },
-                { name: 'cost', label: 'Costo del paquete', type: 'money', min: 0, required: true },
-              ],
-              submit: (v) => app.run('v4', { action: 'presentation', ...v }),
-            })
-          }
-        >
-          Agregar presentación
-        </button>
-      </Panel>
+                {
+                  name: 'deliveryDays',
+                  label: 'Días de entrega desde Medellín',
+                  type: 'number',
+                  min: 0,
+                  value: config.deliveryDays ?? 0,
+                  required: true,
+                },
+                {
+                  name: 'safetyDays',
+                  label: 'Días de inventario de seguridad',
+                  type: 'number',
+                  min: 0,
+                  value: config.safetyDays ?? 0,
+                  required: true,
+                },
+                {
+                  name: 'liquidAlertToleranceOunces',
+                  label: 'Tolerancia de avisos de líquido (oz)',
+                  type: 'number',
+                  min: 0,
+                  step: '.1',
+                  value: config.liquidAlertToleranceOunces ?? 40,
+                  required: true,
+                },
+                {
+                  name: 'liquidAlertHalfBagOunces',
+                  label: 'Umbral de media bolsa para aviso (oz)',
+                  type: 'number',
+                  min: 0,
+                  step: '.1',
+                  value: config.liquidAlertHalfBagOunces ?? state.settings[0].bagOunces / 2,
+                  required: true,
+                },
+                {
+                  name: 'candyAlertsEnabled',
+                  label: 'Activar alertas de dulces después de revisar el histórico',
+                  type: 'checkbox',
+                  value: config.candyAlertsEnabled ?? false,
+                },
+                {
+                  name: 'morningReadingsEnabled',
+                  label: 'Pedir lectura de tanques en la apertura',
+                  type: 'checkbox',
+                  value: config.morningReadingsEnabled ?? true,
+                },
+                {
+                  name: 'lossPhotoThreshold',
+                  label: 'Costo de pérdida que requiere foto (COP)',
+                  type: 'money',
+                  min: 0,
+                  value: config.lossPhotoThreshold ?? 20000,
+                  required: true,
+                },
+                ...state.flavors
+                  .filter((f) => f.active)
+                  .map((f) => ({
+                    name: 'unexplained:' + f.id,
+                    label: 'Aviso semanal de ' + f.name + ' si supera oz por bolsa (vacío: apagado)',
+                    type: 'number' as const,
+                    min: 0,
+                    step: '.01',
+                    value: config.unexplainedThresholds?.[f.id],
+                  })),
+              ].filter(
+                (f) =>
+                  section === 'all' ||
+                  (section === 'forecast'
+                    ? ['deliveryDays', 'safetyDays'].includes(f.name)
+                    : section === 'morning'
+                      ? f.name === 'morningReadingsEnabled'
+                      : !['deliveryDays', 'safetyDays', 'morningReadingsEnabled'].includes(f.name)),
+              ) as Field[]
+            }
+            onSubmit={async (values) => {
+              const thresholds = Object.fromEntries(
+                Object.entries(values)
+                  .filter(([k, v]) => k.startsWith('unexplained:') && v !== null && v !== '')
+                  .map(([k, v]) => [k.slice(12), Number(v)]),
+              );
+              const payload = Object.fromEntries(
+                Object.entries(values).filter(([k]) => !k.startsWith('unexplained:')),
+              );
+              const result = await app.run('v4', {
+                action: 'inventory_configure',
+                ...payload,
+                ...(section === 'tolerances' || section === 'all'
+                  ? { unexplainedThresholds: thresholds }
+                  : {}),
+              });
+              app.toast(result.message);
+            }}
+          />
+        </Panel>
+      )}
+      {(section === 'all' || section === 'tanks') && <TankSettings />}
+      {(section === 'all' || section === 'presentations') && (
+        <Panel title="Presentaciones de dulces">
+          <p>
+            La receta usa el dulce. Cada apertura registra el contenido y costo de la presentación utilizada.
+            Otro administrador aprueba los cambios.
+          </p>
+          {presentations(state).map((p) => (
+            <div className="list-row" key={p.id}>
+              <span>
+                {p.name} · {p.contents} · {p.active ? 'Activa' : 'Inactiva'}
+              </span>
+              <button
+                className="button secondary"
+                onClick={() =>
+                  setForm({
+                    title: 'Editar presentación',
+                    fields: [
+                      { name: 'name', label: 'Nombre', value: p.name, required: true },
+                      {
+                        name: 'contents',
+                        label: 'Contenido por paquete (unidad base del dulce)',
+                        type: 'number',
+                        min: 0.01,
+                        step: '.01',
+                        value: p.contents,
+                        required: true,
+                      },
+                      {
+                        name: 'cost',
+                        label: 'Costo del paquete',
+                        type: 'money',
+                        min: 0,
+                        value: p.cost,
+                        required: true,
+                      },
+                      { name: 'active', label: 'Presentación activa', type: 'checkbox', value: p.active },
+                    ],
+                    submit: (v) =>
+                      app.run('v4', { action: 'presentation', id: p.id, candyId: p.candyId, ...v }),
+                  })
+                }
+              >
+                Editar
+              </button>
+            </div>
+          ))}
+          <button
+            className="button secondary"
+            onClick={() =>
+              setForm({
+                title: 'Agregar presentación',
+                fields: [
+                  {
+                    name: 'candyId',
+                    label: 'Dulce',
+                    type: 'select',
+                    required: true,
+                    options: candies(state).map((c) => ({
+                      value: c.id,
+                      label: c.name + ' (' + c.unit + ')',
+                    })),
+                  },
+                  { name: 'name', label: 'Nombre de la presentación', required: true },
+                  {
+                    name: 'contents',
+                    label: 'Contenido por paquete',
+                    type: 'number',
+                    min: 0.01,
+                    step: '.01',
+                    required: true,
+                  },
+                  { name: 'cost', label: 'Costo del paquete', type: 'money', min: 0, required: true },
+                ],
+                submit: (v) => app.run('v4', { action: 'presentation', ...v }),
+              })
+            }
+          >
+            Agregar presentación
+          </button>
+        </Panel>
+      )}
       <Panel title="Catálogo de insumos">
         {(config.supplyCatalog ?? []).map((c) => (
           <div className="list-row" key={c.id}>
@@ -288,7 +305,22 @@ export function V5InventorySettings() {
       {form && (
         <Modal title={form.title} onClose={() => setForm(undefined)}>
           <FieldsForm
-            fields={form.fields}
+            fields={
+              form.title.includes('tanque')
+                ? [
+                    ...form.fields,
+                    {
+                      name: 'effectiveOn',
+                      label: 'Vigente desde',
+                      type: 'date',
+                      required: true,
+                      value: new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/Bogota' }).format(
+                        new Date(),
+                      ),
+                    },
+                  ]
+                : form.fields
+            }
             onSubmit={async (v) => {
               const result = (await form.submit(v)) as { message: string };
               app.toast(result.message);

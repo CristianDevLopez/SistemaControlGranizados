@@ -58,6 +58,7 @@ for (const account of [
     await page.getByRole('button', { name: 'Cobrar y entregar', exact: true }).click();
     await expect(page.getByText('Venta registrada ·', { exact: false })).toBeVisible();
     await nav(page, 'Turno y caja');
+    await page.getByRole('button', { name: 'Acciones', exact: true }).click();
     const chooseSupplies = page.getByRole('button', { name: 'Elegir insumos para el cierre' });
     const supplies = page.getByRole('dialog', { name: 'Insumos para contar al cierre' });
     const pitillos = supplies.getByRole('checkbox', { name: 'Pitillo cuchara (bolsa)' });
@@ -83,12 +84,13 @@ for (const account of [
         await route.fulfill({ status: 503, json: { error: 'El servidor tardó en responder.' } });
       } else await route.continue();
     });
+    await page.getByRole('button', { name: 'Turno actual', exact: true }).click();
     await page.getByRole('button', { name: 'Cerrar y contar caja', exact: true }).click();
     const closing = page.getByRole('dialog', { name: 'Cierre de caja' });
     await expect(closing.getByText('El servidor tardó en responder.')).toBeVisible();
     await closing.getByRole('button', { name: 'Reintentar consulta' }).click();
     await expect(closing).toContainText('Paquetes cerrados');
-    const refreshed = page.waitForResponse('**/dexter/snapshot?since=*');
+    const refreshed = page.waitForResponse('**/dexter/sync?since=*');
     await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
     expect((await refreshed).ok()).toBe(true);
     expect(previewRequests).toBe(2);

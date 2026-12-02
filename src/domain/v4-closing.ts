@@ -1,32 +1,42 @@
 import { assert, articles, cashExpected, eventId, money, quantity } from './engine.ts';
-import { v4Move, v4Note, v4Notify, countMermas, addMerma, type V4Context } from './v4-runtime.ts';
+import { v4Move, v4Note, v4Notify, countMermas, addMerma, finishV4, type V4Context } from './v4-runtime.ts';
 import type { ClosingProposal } from './v4-types.ts';
 import type { Order, State } from './types.ts';
 import { priceAdditions, additionsTotal } from './additions.ts';
 import { hasAlcohol, liquidPortions } from './flavors.ts';
 import { candyRecipe, additionRecipe, componentCost } from './v4-catalog.ts';
-import { presentations, packageArticle } from './v5-inventory.ts';
+import { presentations, packageArticle, reconcileSealedBags } from './v5-inventory.ts';
 import { candies } from './v4-catalog.ts';
+
+function restoreState(target: State, snapshot: State) {
+  Object.assign(target, structuredClone(snapshot));
+}
 
 export function closingProposal(ctx: V4Context) {
   const { state, command, actor, at } = ctx,
     p = command.payload as Record<string, any>;
-  const shift = state.shifts.find((s) => s.id === p.shiftId && s.status === 'closed' && !s.closingArchive);
+  const shift = state.shifts.find((s) => s.id === p.shiftId && s.status === 'closed' && !s.closingArchive),
+    staged = ctx.approvedClosing ? shift?.v4Reviews?.at(-1) : undefined;
   assert(shift && shift.cashierId !== actor.id, 'Otro administrador debe revisar el cierre.', 'FORBIDDEN');
-  assert(!shift.v4Reviews?.some((r) => r.status !== 'rejected'), 'El cierre ya tiene una propuesta vigente.');
+  if (ctx.approvedClosing) assert(staged?.stagedCommand, 'La propuesta pendiente no tiene comando original.');
+  assert(
+    ctx.approvedClosing || !shift.v4Reviews?.some((r) => r.status !== 'rejected'),
+    'El cierre ya tiene una propuesta vigente.',
+  );
+  const originalState = ctx.approvedClosing ? undefined : structuredClone(state);
   const employee = state.counts.find((c) => c.id === shift.closingCountId);
   assert(employee, 'Conteo original no disponible.');
   const notes = v4Note(p.notes),
-    id = eventId(command, 'closing-proposal');
+    id = staged?.id ?? eventId(command, 'closing-proposal');
   const proposal: ClosingProposal = {
     id,
     commandId: command.id,
     openingIds: [],
     corrections: structuredClone(p.corrections ?? []),
-    version: (shift.v4Reviews?.length ?? 0) + 1,
-    by: actor.id,
-    at,
-    notes,
+    version: staged?.version ?? (shift.v4Reviews?.length ?? 0) + 1,
+    by: staged?.by ?? actor.id,
+    at: staged?.at ?? at,
+    notes: staged?.notes ?? notes,
     status: 'approved',
     count: structuredClone(employee),
     employeeCountId: employee.id,
@@ -39,6 +49,7 @@ export function closingProposal(ctx: V4Context) {
       items: { ...employee.expectedItems },
     },
     adjust: p.adjust !== false,
+    ...(staged?.stagedCommand ? { stagedCommand: structuredClone(staged.stagedCommand) } : {}),
   };
   const cutoff = employee.receivedAt ?? employee.at;
   for (const movement of state.stock) {
@@ -452,17 +463,44 @@ export function closingProposal(ctx: V4Context) {
   );
   proposal.count.difference = (proposal.count.cash ?? 0) - proposal.expected.cash;
   if (proposal.adjust && state.settings[0].v5?.activatedAt && !shift.v4EmployeeAdjusted) {
+    const correctedBags = reconcileSealedBags(ctx, {
+      ...proposal.count,
+      cutoffAt: employee.cutoffAt ?? employee.at,
+      expectedItems: proposal.expected.items,
+    });
     for (const [article, delta] of Object.entries(employee.differences ?? {}))
-      v4Move(ctx, article, delta, 'approved_employee_count', proposal.id);
+      v4Move(ctx, article, delta - (correctedBags[article] ?? 0), 'approved_employee_count', proposal.id);
     shift.v4EmployeeAdjusted = true;
     proposal.appliedEmployeeCount = true;
+  }
+  if (ctx.approvedClosing) proposal.status = 'approved';
+  const mustStage = proposal.status === 'pending' && !ctx.approvedClosing;
+  if (mustStage) {
+    proposal.stagedCommand = structuredClone(command);
+    assert(originalState, 'No se pudo preparar la propuesta de cierre.');
+    restoreState(state, originalState);
+    const restoredShift = state.shifts.find((s) => s.id === p.shiftId);
+    assert(restoredShift, 'Turno no disponible.');
+    restoredShift.v4Reviews = [...(restoredShift.v4Reviews ?? []), proposal];
+    restoredShift.closingReview = { ...restoredShift.closingReview, status: 'pending' };
+    v4Notify(
+      ctx,
+      'cierre_resuelto',
+      'Cierre enviado a revisión · pendiente de otro administrador',
+      restoredShift.id,
+    );
+    return;
   }
   state.counts.push(proposal.count);
   if (proposal.adjust) countMermas(ctx, proposal.count, id);
   proposal.stockIds = state.stock.filter((m) => !oldStock.has(m.id)).map((m) => m.id);
   proposal.orderIds = state.orders.filter((o) => !oldOrders.has(o.id)).map((o) => o.id);
   proposal.paymentIds = state.payments.filter((x) => !oldPayments.has(x.id)).map((x) => x.id);
-  (shift.v4Reviews ??= []).push(proposal);
+  if (ctx.approvedClosing && staged) {
+    const index = (shift.v4Reviews ?? []).findIndex((item) => item.id === staged.id);
+    if (index >= 0) shift.v4Reviews![index] = proposal;
+    else (shift.v4Reviews ??= []).push(proposal);
+  } else (shift.v4Reviews ??= []).push(proposal);
   shift.closingReview = {
     handoffDifferences: { ...shift.handoffDifferences, ...shift.closingReview?.handoffDifferences },
     status: 'approved',
@@ -500,6 +538,39 @@ export function resolveClosing(ctx: V4Context) {
   proposal.reviewedBy = actor.id;
   proposal.reviewedAt = at;
   proposal.reviewNotes = v4Note(p.notes);
+  if (proposal.stagedCommand) {
+    assert(typeof p.approve === 'boolean', 'Selecciona aprobar o rechazar.');
+    if (!p.approve) {
+      proposal.status = 'rejected';
+      shift.closingReview = { status: 'pending', notes: 'Por corregir · ' + proposal.reviewNotes };
+      v4Notify(ctx, 'cierre_resuelto', 'Propuesta rechazada · por corregir', shift.id);
+      return;
+    }
+    const proposerId = proposal.by;
+    const execution = {
+      ...command,
+      type: 'v4' as const,
+      configVersion: proposal.stagedCommand.configVersion,
+      shiftId: proposal.stagedCommand.shiftId,
+      payload: structuredClone(proposal.stagedCommand.payload),
+    };
+    const beforeExecution = structuredClone(state);
+    const proposer = {
+      ...actor,
+      id: proposerId,
+      name: actor.id === proposerId ? actor.name : 'Administrador proponente',
+    };
+    closingProposal({ ...ctx, actor: proposer, command: execution, approvedClosing: true });
+    finishV4(beforeExecution, state, execution, proposer, at);
+    const applied = shift.v4Reviews?.at(-1);
+    assert(applied, 'La propuesta aprobada no quedó registrada.');
+    applied.by = proposerId;
+    applied.reviewedBy = actor.id;
+    applied.reviewedAt = at;
+    applied.status = 'approved';
+    shift.closingReview = { ...shift.closingReview, status: 'approved', by: proposerId };
+    return;
+  }
   if (proposal.posterior) {
     assert(typeof p.approve === 'boolean', 'Selecciona aprobar o rechazar.');
     proposal.status = p.approve ? 'approved' : 'rejected';

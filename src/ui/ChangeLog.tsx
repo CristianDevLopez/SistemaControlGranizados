@@ -1,11 +1,38 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { permissionLabels } from '../domain/access.ts';
 import { articles, eventId } from '../domain/engine.ts';
 import type { ChangeRecord, Request, Settings } from '../domain/types.ts';
 import { useApp } from '../lib/store.tsx';
+import { loadHistory, type HistoryPage } from '../lib/history.ts';
 import { Badge, Empty, Panel, money, stateNames } from './components.tsx';
 
 const labels: Record<string, string> = {
+  value: 'Valor',
+  recipe: 'Consumo por dulce',
+  rows: 'Recetas',
+  sizeId: 'Tamaño',
+  additionId: 'Adición',
+  recipes: 'Recetas por tamaño',
+  additions: 'Adiciones',
+  base: 'Base de efectivo',
+  status: 'Estado',
+  items: 'Artículos',
+  resolution: 'Resolución',
+  categories: 'Categorías',
+  category: 'Categoría',
+  group: 'Grupo',
+  nature: 'Naturaleza',
+  behavior: 'Comportamiento',
+  adminOnly: 'Solo administradores',
+  shipmentIds: 'Compras y envíos vinculados',
+  supplier: 'Proveedor',
+  amount: 'Importe',
+  classification: 'Clasificación',
+  minLiters: 'Marca de mínimo',
+  maxLiters: 'Llenado máximo',
+  effectiveOn: 'Vigente desde',
+  source: 'Origen',
+
   contents: 'Contenido por paquete',
   cost: 'Costo del paquete',
   candyId: 'Dulce',
@@ -80,15 +107,20 @@ const date = (value: string) =>
     timeStyle: 'short',
   }).format(new Date(value));
 
-function Difference({ change }: { change: Pick<ChangeRecord, 'before' | 'after'> }) {
+export function Difference({ change }: { change: Pick<ChangeRecord, 'before' | 'after'> }) {
   const { state } = useApp().data!;
   const before = change.before ?? {},
     after = change.after ?? {};
   const keys = [...new Set([...Object.keys(before), ...Object.keys(after)])].filter(
-    (key) => !['id', 'rank'].includes(key) && JSON.stringify(before[key]) !== JSON.stringify(after[key]),
+    (key) =>
+      !['id', 'rank', 'action', 'expectedAmount'].includes(key) &&
+      JSON.stringify(before[key]) !== JSON.stringify(after[key]),
   );
   const inventory = new Map(articles(state).map((article) => [article.id, article.name]));
-  const catalog = new Map([...state.sizes, ...state.flavors].map((entry) => [entry.id, entry.name]));
+  const catalog = new Map([
+    ...[...state.sizes, ...state.flavors].map((entry) => [entry.id, entry.name] as const),
+    ...state.shipments.map((entry) => [entry.id, entry.supplier + ' · ' + date(entry.at)] as const),
+  ]);
   const formatValue = (key: string, value: unknown): string => {
     if (value === undefined) return '—';
     if (value === null)
@@ -107,11 +139,7 @@ function Difference({ change }: { change: Pick<ChangeRecord, 'before' | 'after'>
         return (
           value.map((day) => ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'][day]).join(', ') || 'Todos'
         );
-      return (
-        value
-          .map((id) => (typeof id === 'object' ? formatValue(key, id) : (catalog.get(id) ?? String(id))))
-          .join(', ') || 'Todos'
-      );
+      return value.map((entry) => formatValue(key, entry)).join(', ') || 'Todos';
     }
     if (key === 'permissions' && typeof value === 'object') {
       const overrides = Object.entries(value);
@@ -127,12 +155,20 @@ function Difference({ change }: { change: Pick<ChangeRecord, 'before' | 'after'>
     if (key === 'primaryDevice' && typeof value === 'object' && 'name' in value) return String(value.name);
     if (typeof value === 'string') {
       if (key === 'startsAt' || key === 'endsAt') return date(value);
-      return inventory.get(value) ?? catalog.get(value) ?? options[value] ?? value;
+      return (
+        inventory.get(value) ??
+        catalog.get(value) ??
+        options[value] ??
+        (/^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(value) ? 'Registro anterior' : value)
+      );
     }
     if (typeof value === 'object')
       return Object.entries(value)
         .filter(([name]) => name !== 'id')
-        .map(([name, n]) => (labels[name] ?? inventory.get(name) ?? name) + ' ' + formatValue(name, n))
+        .map(
+          ([name, n]) =>
+            (labels[name] ?? inventory.get(name) ?? catalog.get(name) ?? name) + ' ' + formatValue(name, n),
+        )
         .join(' · ');
     return String(value);
   };
@@ -199,6 +235,9 @@ export function ChangeRequestCard({ request }: { request: Request }) {
         {change.proposedBy.name} · {date(change.proposedBy.at)}
       </p>
       <Difference change={change} />
+      {typeof change.command.payload.notes === 'string' && change.command.payload.notes.trim() && (
+        <p>{change.command.payload.notes}</p>
+      )}
       {error && (
         <p className="form-error" role="alert">
           {error}
@@ -222,10 +261,39 @@ export function ChangeRequestCard({ request }: { request: Request }) {
 }
 
 export function ChangeLog() {
-  const { state, actor, profiles } = useApp().data!;
+  const { actor, profiles } = useApp().data!;
+  const [historyPage, setHistoryPage] = useState<HistoryPage>({ audit: [], parameters: [] });
+  const [historyLoading, setHistoryLoading] = useState(true);
+  const [historyError, setHistoryError] = useState('');
+  useEffect(() => {
+    let alive = true;
+    loadHistory()
+      .then((page) => alive && setHistoryPage(page))
+      .catch((error) => alive && setHistoryError((error as Error).message))
+      .finally(() => alive && setHistoryLoading(false));
+    return () => {
+      alive = false;
+    };
+  }, []);
+  const loadMore = async () => {
+    if (historyPage.nextBefore === undefined) return;
+    setHistoryLoading(true);
+    try {
+      const page = await loadHistory(historyPage.nextBefore);
+      setHistoryPage((current) => ({
+        audit: [...current.audit, ...page.audit],
+        parameters: [...current.parameters, ...page.parameters],
+        nextBefore: page.nextBefore,
+      }));
+    } catch (error) {
+      setHistoryError((error as Error).message);
+    } finally {
+      setHistoryLoading(false);
+    }
+  };
   if (actor.role !== 'admin') return null;
   const additionalActions: Record<string, string> = {
-    configure: 'Parámetros',
+    configure: 'Configuración',
     save_flavor: 'Sabores',
     save_size: 'Tamaños',
     save_promotion: 'Promociones',
@@ -239,20 +307,24 @@ export function ChangeLog() {
     superadmin_session: 'Dispositivos · Sesión web',
     approve_closing: 'Inventario · Conciliación de cierre',
   };
-  const history = state.audit
+  const history = historyPage.audit
     .filter((entry) => entry.change || additionalActions[entry.action])
     .sort((left, right) => right.receivedAt.localeCompare(left.receivedAt));
   return (
     <div className="page-stack">
       <Panel title="Cambios aplicados">
+        {historyLoading && <p className="notice info">Cargando historial…</p>}
+        {historyError && <p className="notice warning">{historyError}</p>}
         {!history.length && <Empty title="Aún no hay cambios registrados" />}
         <div className="requests-list">
           {history.map((entry) => {
             const actorName = profiles.find((person) => person.id === entry.by)?.name ?? 'Usuario archivado';
             const parameter =
               entry.action === 'configure'
-                ? (state.parameters.find((item) => item.id === eventId({ id: entry.eventId }, 'parameter')) ??
-                  state.parameters.find(
+                ? (historyPage.parameters.find(
+                    (item) => item.id === eventId({ id: entry.eventId }, 'parameter'),
+                  ) ??
+                  historyPage.parameters.find(
                     (item) => item.by === entry.by && item.at === entry.at && item.kind === 'catalog',
                   ))
                 : undefined;
@@ -294,6 +366,11 @@ export function ChangeLog() {
             );
           })}
         </div>
+        {historyPage.nextBefore !== undefined && (
+          <button className="button secondary" disabled={historyLoading} onClick={() => void loadMore()}>
+            {historyLoading ? 'Cargando…' : 'Cargar cambios anteriores'}
+          </button>
+        )}
       </Panel>
     </div>
   );

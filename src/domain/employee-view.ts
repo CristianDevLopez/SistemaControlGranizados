@@ -1,7 +1,9 @@
+import { shiftBusinessDate, shiftExpiresAt } from './operating-day.ts';
 import { cashExpected, closingPaymentMethods, paymentsByMethod } from './engine.ts';
 import { shiftSales } from './turn-review.ts';
 import { rehearsalShift } from './closing-archive.ts';
 import { initialState } from './initial.ts';
+import { openingBlock } from './opening-void.ts';
 import { rehearsalRequest } from './closing-archive.ts';
 import { isSale, orderPaymentLabels, paymentMethod, paymentTotals, salePayments } from './payment-methods.ts';
 import { hasPermission, isOrderAssistant, shiftBlocksSales } from './access.ts';
@@ -16,6 +18,9 @@ export function operatingShift(state: State): Shift | undefined {
     cashierId: '',
     deviceId: '',
     requestedAt: '',
+    businessDate: state.sharedShift.businessDate,
+    operationalExpiresAt: state.sharedShift.operationalExpiresAt,
+    operationalCutoffMinutes: state.sharedShift.operationalCutoffMinutes,
     base: 0,
     openingSkipped: false,
     ...(state.sharedShift.blocked ? { blindOpening: { status: 'pending' } } : {}),
@@ -163,6 +168,7 @@ export function employeeView(full: State, actor: Actor): State {
           }
         : undefined,
       version: settings.version,
+      operatingCutoffs: settings.operatingCutoffs,
       businessName: settings.businessName,
       cupPackageUnits: settings.cupPackageUnits,
       bagOunces: settings.bagOunces,
@@ -171,6 +177,7 @@ export function employeeView(full: State, actor: Actor): State {
       expenseLimit: settings.expenseLimit,
       expenseCategories: settings.expenseCategories,
       maxClosingBase: settings.maxClosingBase ?? settings.cashLimit,
+      scheduledSurpriseAudit: settings.scheduledSurpriseAudit,
       auditId: settings.auditId,
       openingChecklist:
         isCashier && (active.blindOpening?.depth || (audit?.opening && !active.openingCountId))
@@ -218,7 +225,11 @@ export function employeeView(full: State, actor: Actor): State {
           v5GlobalRequestId: shift.v5GlobalRequestId,
           cashierId: actor.id,
           deviceId: shift.deviceId,
+          businessDate: shift.businessDate,
+          operationalCutoffMinutes: shift.operationalCutoffMinutes,
+          operationalExpiresAt: shift.operationalExpiresAt,
           requestedAt: shift.requestedAt,
+          rejectionNotes: shift.rejectionNotes,
           openedAt: shift.openedAt,
           closedAt: shift.closedAt,
           status: shift.status,
@@ -234,6 +245,7 @@ export function employeeView(full: State, actor: Actor): State {
           closingFlow: shift.closingFlow,
           closingReview: shift.closingReview && {
             status: shift.closingReview.status,
+            notes: shift.closingReview.notes,
             ...(shift.blindOpening?.depth || shift.visibleClosing
               ? { countId: shift.closingReview.countId }
               : {}),
@@ -244,6 +256,7 @@ export function employeeView(full: State, actor: Actor): State {
                 status: shift.blindOpening.status,
                 depth: shift.blindOpening.depth,
                 items: shift.blindOpening.items,
+                selection: shift.blindOpening.selection,
                 ...(shift.id === active?.id && shift.blindOpening.audit
                   ? {
                       audit: {
@@ -263,6 +276,9 @@ export function employeeView(full: State, actor: Actor): State {
     );
   if (active && !isCashier)
     safe.sharedShift = {
+      businessDate: shiftBusinessDate(full, active!),
+      operationalExpiresAt: shiftExpiresAt(full, active!),
+      operationalCutoffMinutes: active!.operationalCutoffMinutes,
       id: active.id,
       blocked:
         full.sharedShift?.blocked ||
@@ -381,17 +397,47 @@ export function employeeView(full: State, actor: Actor): State {
     .filter((promotion) => promotion.delivery === 'schedule')
     .map(publicPromotion);
   safe.packages = full.packages
-    .filter((item) => !item.voidedAt && onShift(item))
+    .filter((item) => onShift(item))
     .map(
-      ({ id, sizeId, openedAt, shiftId }) =>
-        ({ id, sizeId, openedAt, shiftId: shiftId ?? active?.id }) as State['packages'][number],
+      (item) =>
+        ({
+          id: item.id,
+          sizeId: item.sizeId,
+          openedAt: item.openedAt,
+          by: item.by,
+          voidedAt: item.voidedAt,
+          openingVoid: item.openingVoid,
+          openingVoidBlock: openingBlock(full, item),
+          openingVoidChecked: true,
+          shiftId: item.shiftId ?? active?.id,
+        }) as State['packages'][number],
     );
   safe.bags = full.bags
-    .filter((item) => !item.voidedAt && onShift(item))
+    .filter((item) => onShift(item))
     .map(
-      ({ id, flavorId, openedAt, shiftId }) =>
-        ({ id, flavorId, openedAt, shiftId: shiftId ?? active?.id }) as State['bags'][number],
+      (item) =>
+        ({
+          id: item.id,
+          flavorId: item.flavorId,
+          openedAt: item.openedAt,
+          by: item.by,
+          voidedAt: item.voidedAt,
+          openingVoid: item.openingVoid,
+          openingVoidBlock: openingBlock(full, item),
+          openingVoidChecked: true,
+          candyLot: item.candyLot && {
+            candyId: item.candyLot.candyId,
+            presentationId: item.candyLot.presentationId,
+          },
+          shiftId: item.shiftId ?? active?.id,
+        }) as State['bags'][number],
     );
+  const openingIds = new Set([...safe.bags, ...safe.packages].map((b) => b.id));
+  safe.requests.push(
+    ...full.requests
+      .filter((r) => r.type === 'opening_void' && openingIds.has(r.referenceId ?? ''))
+      .map((r) => ({ ...r })),
+  );
   safe.attachments = full.attachments
     .filter((item) => item.by === actor.id)
     .map(({ path, sha256, ...item }) => item);
@@ -424,6 +470,7 @@ export function employeeView(full: State, actor: Actor): State {
   safe.counts = full.counts.filter(
     (count) =>
       closingCounts.has(count.id) ||
+      (count.kind === 'opening' && visibleShifts.some((s) => s.blindOpening?.countIds?.includes(count.id))) ||
       (count.global &&
         count.by === actor.id &&
         full.shifts.some((s) => s.v5GlobalCountIds?.includes(count.id))),
@@ -431,7 +478,7 @@ export function employeeView(full: State, actor: Actor): State {
   safe.ownTurnSummary =
     full.ownTurnSummary ??
     visibleShifts
-      .filter((shift) => shift.status === 'open' || shift.closingFlow)
+      .filter((shift) => ['open', 'closed', 'provisional'].includes(shift.status) || shift.closingFlow)
       .map((shift) => {
         const totals = paymentsByMethod(full, shift.id);
         return {
@@ -505,6 +552,7 @@ export function employeeView(full: State, actor: Actor): State {
       .filter(
         (request) =>
           request.by === actor.id &&
+          !request.liquidAlert &&
           !['payment_change', 'shift_explanation', 'sync', 'change'].includes(request.type) &&
           !rehearsalRequest(full, request),
       )
@@ -528,5 +576,33 @@ export function employeeView(full: State, actor: Actor): State {
           !rehearsalRequest(full, request),
       )
       .map(({ id, notes, at }) => ({ id, notes, at }));
+  const liquidAlerts = new Set(full.requests.filter((r) => r.liquidAlert).map((r) => r.id));
+  safe.ownRequests = safe.ownRequests?.filter((r) => !liquidAlerts.has(r.id));
+  safe.requests = safe.requests.filter((r) => !r.liquidAlert && !liquidAlerts.has(r.id));
+  safe.notifications = safe.notifications.filter(
+    (n) => n.type !== 'liquid_alert' && !liquidAlerts.has(n.referenceId ?? ''),
+  );
+  safe.counts = safe.counts.map((c) => ({
+    ...c,
+    expectedItems: Object.fromEntries(
+      Object.entries(c.expectedItems ?? {}).filter(([k]) => !k.startsWith('liquid:')),
+    ),
+    differences: Object.fromEntries(
+      Object.entries(c.differences ?? {}).filter(([k]) => !k.startsWith('liquid:')),
+    ),
+  }));
+  safe.counts = safe.counts.map((count) =>
+    full.shifts.some((s) => s.id === count.shiftId && s.blindOpening?.selection) && count.kind === 'opening'
+      ? {
+          ...count,
+          expectedCash: undefined,
+          expectedItems: {},
+          difference: undefined,
+          differences: {},
+          expectedPayments: undefined,
+          paymentDifferences: undefined,
+        }
+      : count,
+  );
   return safe;
 }

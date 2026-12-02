@@ -1,6 +1,6 @@
 import { createClient, type Session, type SupabaseClient } from '@supabase/supabase-js';
 import type { Command, Result, Role, Snapshot } from '../domain/types.ts';
-import { getMeta, setMeta, migrateBranchCache, type DeviceCredential } from './db.ts';
+import { db, getMeta, setMeta, migrateBranchCache, type DeviceCredential } from './db.ts';
 import { hasRecoveryLinkError } from './recovery.ts';
 import type { Access, Branch } from '../domain/platform.ts';
 import { requireGoogleProvider, signInAdminWithGoogle } from './admin-auth.ts';
@@ -48,7 +48,10 @@ export async function session(): Promise<Session | null> {
   return (await supabase?.auth.getSession())?.data.session ?? null;
 }
 export async function api<T = any>(path: string, body?: unknown): Promise<T> {
-  if (previewRole && !['snapshot', 'quote', 'attachments/read', 'export'].includes(path.split('?')[0]))
+  if (
+    previewRole &&
+    !['snapshot', 'sync', 'history', 'quote', 'attachments/read', 'export'].includes(path.split('?')[0])
+  )
     throw new ApiError(previewReadOnlyMessage, 'PREVIEW_READ_ONLY', 403);
   const current = await session();
   const selection = current ? await getActiveBranch(current.user.id) : undefined;
@@ -170,5 +173,15 @@ export async function snapshot(revision?: number): Promise<
       branch?: Branch;
     }
 > {
-  return api(`snapshot${revision === undefined ? '' : `?since=${revision}`}`);
+  const current = await session();
+  const queued = current
+    ? (await db.outbox.where('actorId').equals(current.user.id).toArray()).filter(
+        (entry) => entry.status === 'pending' || entry.status === 'conflict',
+      )
+    : [];
+  return api(`snapshot${revision === undefined ? '' : `?since=${revision}`}`, {
+    protocol: 6,
+    pendingCommandIds: queued.map((entry) => entry.id),
+    pendingConfigVersions: [...new Set(queued.map((entry) => entry.command.configVersion))],
+  });
 }

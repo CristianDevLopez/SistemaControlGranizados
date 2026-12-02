@@ -1,0 +1,216 @@
+import { api } from '../lib/api.ts';
+import { useState, useEffect } from 'react';
+import { useApp } from '../lib/store.tsx';
+import { articles } from '../domain/engine.ts';
+import { presentations } from '../domain/v5-inventory.ts';
+import { lossPreview } from '../domain/reported-loss.ts';
+import { FieldsForm, Modal, money, type Field } from './components.tsx';
+export function ReportLoss({ onClose }: { onClose: () => void }) {
+  const app = useApp(),
+    { state, actor } = app.data!;
+  const [kind, setKind] = useState('served'),
+    [mode, setMode] = useState('closed'),
+    [reason, setReason] = useState('Derrame'),
+    [values, setValues] = useState<Record<string, any>>({});
+  let preview: ReturnType<typeof lossPreview> | undefined;
+  try {
+    preview = lossPreview(state, { ...values, kind, candyMode: mode }, new Date().toISOString());
+  } catch {}
+  type CostPreview = Pick<
+    ReturnType<typeof lossPreview>,
+    'estimatedCost' | 'costMissing' | 'photoRequired' | 'description'
+  >;
+  const quoteBody = {
+    ...Object.fromEntries(
+      [
+        'sizeId',
+        'flavorIds',
+        'flavorId',
+        'fraction',
+        'quantity',
+        'withCandy',
+        'presentationId',
+        'article',
+        'what',
+      ].map((k) => [k, values[k]]),
+    ),
+    kind,
+    candyMode: mode,
+  };
+  const quoteKey = JSON.stringify(quoteBody);
+  const [quote, setQuote] = useState<{ key: string; value: CostPreview }>();
+  useEffect(() => {
+    if (actor.role === 'admin' || !app.online) return;
+    let alive = true;
+    const timer = setTimeout(() => {
+      void api<CostPreview>('loss-preview', JSON.parse(quoteKey))
+        .then((value) => {
+          if (alive) setQuote({ key: quoteKey, value });
+        })
+        .catch(() => {});
+    }, 350);
+    return () => {
+      alive = false;
+      clearTimeout(timer);
+    };
+  }, [quoteKey, actor.role, app.online]);
+  const costPreview = actor.role === 'admin' ? preview : quote?.key === quoteKey ? quote.value : undefined;
+  const fields: Field[] = [
+    {
+      name: 'kind',
+      label: '¿Qué se perdió?',
+      type: 'select',
+      required: true,
+      value: kind,
+      options: [
+        ['served', 'Granizado servido'],
+        ['open_bag', 'Bolsa abierta (derrame al llenar)'],
+        ['sealed_bag', 'Bolsa sellada'],
+        ['cups', 'Vasos vacíos'],
+        ['candy', 'Dulces'],
+        ['other', 'Otro'],
+      ].map(([value, label]) => ({ value, label })),
+    },
+  ];
+  if (kind === 'served')
+    fields.push({
+      name: 'flavorIds',
+      label: 'Sabores (uno o dos)',
+      type: 'multiselect',
+      options: state.flavors.filter((f) => f.active).map((f) => ({ value: f.id, label: f.name })),
+    });
+  if (['open_bag', 'sealed_bag'].includes(kind))
+    fields.push({
+      name: 'flavorId',
+      label: 'Sabor',
+      type: 'select',
+      required: true,
+      options: state.flavors.filter((f) => f.active).map((f) => ({ value: f.id, label: f.name })),
+    });
+  if (['served', 'cups'].includes(kind))
+    fields.push({
+      name: 'sizeId',
+      label: 'Tamaño',
+      type: 'select',
+      required: true,
+      options: state.sizes.filter((s) => s.active).map((s) => ({ value: s.id, label: s.name })),
+    });
+  if (kind === 'served') fields.push({ name: 'withCandy', label: 'Tenía dulces', type: 'checkbox' });
+  if (kind === 'open_bag')
+    fields.push({
+      name: 'fraction',
+      label: 'Cuánto se regó',
+      type: 'select',
+      required: true,
+      options: [
+        ['0.125', 'Un poco (⅛)'],
+        ['0.25', 'Un cuarto'],
+        ['0.5', 'La mitad'],
+        ['0.875', 'Casi toda (⅞)'],
+      ].map(([value, label]) => ({ value, label })),
+    });
+  if (kind === 'candy')
+    fields.push(
+      {
+        name: 'presentationId',
+        label: 'Presentación',
+        type: 'select',
+        required: true,
+        options: presentations(state).map((p) => ({ value: p.id, label: p.name })),
+      },
+      {
+        name: 'candyMode',
+        label: 'Qué cantidad',
+        type: 'select',
+        value: 'closed',
+        options: [
+          { value: 'closed', label: 'Paquetes cerrados' },
+          { value: 'loose', label: 'Dulce suelto' },
+        ],
+      },
+    );
+  if (kind === 'other')
+    fields.push(
+      { name: 'what', label: '¿Qué?', required: true },
+      {
+        name: 'article',
+        label: 'Artículo',
+        type: 'select',
+        required: true,
+        options: articles(state).map((a) => ({ value: a.id, label: a.name })),
+      },
+    );
+  if (kind !== 'open_bag')
+    fields.push({
+      name: 'quantity',
+      label: kind === 'candy' && mode === 'loose' ? 'Cantidad suelta' : 'Cantidad',
+      type: 'number',
+      value: 1,
+      min: kind === 'other' || (kind === 'candy' && mode === 'loose') ? 0.001 : 1,
+      step: kind === 'other' || (kind === 'candy' && mode === 'loose') ? '.001' : '1',
+      required: true,
+    });
+  fields.push({
+    name: 'reasonType',
+    label: 'Tipo de pérdida',
+    type: 'select',
+    value: 'Derrame',
+    required: true,
+    options: ['Derrame', 'Mal almacenamiento', 'Otro'].map((value) => ({ value, label: value })),
+  });
+  if (reason === 'Otro') fields.push({ name: 'reasonOther', label: '¿Cuál tipo?', required: true });
+  fields.push(
+    { name: 'from', label: 'Desde (hora de Colombia)', type: 'datetime-local', required: true },
+    { name: 'until', label: 'Hasta (hora de Colombia)', type: 'datetime-local', required: true },
+    {
+      name: 'evidenceId',
+      label: (costPreview?.photoRequired ?? actor.role !== 'admin') ? 'Foto obligatoria' : 'Foto (opcional)',
+      type: 'photo',
+      required: costPreview?.photoRequired ?? actor.role !== 'admin',
+    },
+    {
+      name: 'notes',
+      label: 'Nota (obligatoria si no hay foto)',
+      type: 'textarea',
+      required: !values.evidenceId,
+    },
+  );
+  return (
+    <Modal title="Reportar pérdida" onClose={onClose}>
+      <p>
+        Indica un rango dentro de las últimas 24 horas para revisar las cámaras. Otro administrador aprobará
+        el reporte.
+      </p>
+      {costPreview && (
+        <p role="status">
+          Costo estimado al precio de compra: {money(Math.round(costPreview.estimatedCost))}
+          {costPreview.costMissing ? ' · Hay costos pendientes; se requiere foto.' : ''}
+        </p>
+      )}
+      <FieldsForm
+        fields={fields}
+        submit="Enviar reporte"
+        onCancel={onClose}
+        onValuesChange={(v) => {
+          setValues(v);
+          setKind(v.kind);
+          setMode(v.candyMode ?? 'closed');
+          setReason(v.reasonType ?? 'Derrame');
+        }}
+        onSubmit={async (v) => {
+          if (actor.role !== 'admin' && app.online && !costPreview)
+            throw new Error('Espera el cálculo del costo antes de enviar.');
+          const loss = {
+            ...v,
+            quantity: v.quantity ?? 1,
+            from: new Date(v.from + '-05:00').toISOString(),
+            until: new Date(v.until + '-05:00').toISOString(),
+          };
+          await app.run('report_damage', { loss });
+          app.toast('Pérdida enviada a otro administrador.');
+          onClose();
+        }}
+      />
+    </Modal>
+  );
+}

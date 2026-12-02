@@ -113,10 +113,9 @@ test('detecta la actualización al volver a la app e instala con operaciones pen
     await expect(page.locator('.shift-strip')).toContainText('Turno abierto');
     await page.getByRole('button', { name: 'Estado de sincronización' }).click();
     await page.getByRole('button', { name: 'Ir a Revisiones' }).click();
-    await expect(page.getByRole('button', { name: 'Sincronización · 1' })).toHaveAttribute(
-      'aria-pressed',
-      'true',
-    );
+    await expect(
+      page.getByLabel('Categorías de revisión').getByRole('button', { name: 'Sincronización · 1' }),
+    ).toHaveAttribute('aria-pressed', 'true');
     await expect(page.getByText('Operación 100')).toBeVisible();
   } finally {
     await request.post('http://127.0.0.1:5180/test/commands', { data: { paused: false } });

@@ -1,6 +1,7 @@
+import { applyCommand } from '../src/domain/engine.ts';
 import { expect, it } from 'vitest';
 import { salesDetail, colombiaDate } from '../src/lib/v4-export.ts';
-import { fixture, order, run, ids } from './support/fixture.ts';
+import { fixture, order, run, ids, cmd, cashier } from './support/fixture.ts';
 it('exporta un vaso por fila, reparte adiciones y conserva el total exacto del pedido', () => {
   let s = fixture();
   s.settings[0].v4Enabled = true;
@@ -18,12 +19,28 @@ it('exporta un vaso por fila, reparte adiciones y conserva el total exacto del p
   expect(rows.map((r) => r.adiciones_asignadas)).toEqual([167, 167, 166]);
   expect(rows[0].costos_historicos_faltantes).toBe(true);
 });
-it('el rango se decide por el día colombiano, incluyendo el límite de medianoche', () => {
+it('el rango usa el día del turno aunque el cobro ocurra después de medianoche', () => {
   let s = fixture();
-  const created = order(s);
-  s = run(created.state, 'pay', { orderId: created.order.id, deliver: true }).state;
-  s.orders[0].paidAt = '2026-11-28T04:59:59.000Z';
+  s.shifts[0].openedAt = '2026-11-27T20:00:00Z';
+  s.shifts[0].requestedAt = s.shifts[0].openedAt;
+  const at = '2026-11-28T04:00:00.000Z';
+  const created = applyCommand(
+    s,
+    cmd('create_order', { lines: [{ flavorId: ids.flavor, sizeId: s.sizes[0].id, quantity: 1 }] }, cashier, {
+      at,
+    }),
+    cashier,
+    at,
+  );
+  const paidAt = '2026-11-28T07:00:00.000Z';
+  s = applyCommand(
+    created.state,
+    cmd('pay', { orderId: created.result.referenceId, deliver: true }, cashier, { at: paidAt }),
+    cashier,
+    paidAt,
+  ).state;
   expect(salesDetail(s, { from: '2026-11-27', to: '2026-11-27' })).toHaveLength(1);
   expect(salesDetail(s, { from: '2026-11-28', to: '2026-11-28' })).toHaveLength(0);
-  expect(colombiaDate(s.orders[0].paidAt)).toBe('2026-11-27T23:59:59-05:00');
+  expect(colombiaDate(s.orders[0].paidAt!)).toBe('2026-11-28T02:00:00-05:00');
+  expect(salesDetail(s)[0].businessDate).toBe('2026-11-27');
 });

@@ -84,7 +84,11 @@ it('limita la proyección de empleados y conserva los dos conteos ciegos para el
   expect(snapshot.state.shifts[0].blindClosing).toEqual({ status: 'recount' });
   const assistant = (await request('snapshot', {}, support)).body;
   expect(assistant.state.shifts).toEqual([]);
-  expect(assistant.state.sharedShift).toEqual({ id: ids.shift, blocked: true });
+  expect(assistant.state.sharedShift).toMatchObject({
+    id: ids.shift,
+    blocked: true,
+    businessDate: '2026-10-23',
+  });
   expect((await submit(cmd('count', payload))).code).toBe('FORBIDDEN');
   const second = await submit(cmd('submit_blind_count', { ...payload, attempt: 2 }));
   expect(second).toMatchObject({ code: 'COUNT_REVIEW', message: 'Turno enviado a revisión' });
@@ -117,6 +121,7 @@ it('limita la proyección de empleados y conserva los dos conteos ciegos para el
   expect((await db.load()).state.counts).toEqual(adminView.counts);
   expect((await request('snapshot', {}, cashier)).body.state.shifts[0].closingReview).toEqual({
     status: 'approved',
+    notes: 'Se contó dos veces.',
   });
 });
 
@@ -356,7 +361,16 @@ it('agrega paquetes, confirma con traslado en camino y atribuye el arqueo al cie
   });
   expect(audit.code).toBe('COUNT_REVIEW');
   expect(stockBalances((await store.load()).state)[article]).toBe(65);
-  await accepted('review_blind_opening', { shiftId: shift.id, action: 'approve_count' }, other);
+  await accepted(
+    'review_blind_opening',
+    {
+      shiftId: shift.id,
+      action: 'approve_count',
+      resolution: 'previous_shortage',
+      notes: 'Faltante verificado del turno anterior.',
+    },
+    other,
+  );
   const final = (await store.load()).state;
   expect(stockBalances(final)[article]).toBe(64);
   expect(final.shifts.find((item) => item.id === shiftId)?.closingReview).toMatchObject({

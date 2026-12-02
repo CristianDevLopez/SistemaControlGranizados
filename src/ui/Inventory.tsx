@@ -1,3 +1,8 @@
+import { InventorySections, CandyOpeningDialog } from './InventorySections.tsx';
+import { GlobalCountDialog } from './V5Inventory.tsx';
+import { OpeningHistory } from './OpeningVoids.tsx';
+import { ReportLoss } from './ReportLoss.tsx';
+import { OpenBagDialog } from './OpenBagDialog.tsx';
 import { CandyPackages } from './V5Inventory.tsx';
 import { V4Stock } from './V4Stock.tsx';
 import { candies } from '../domain/v4-catalog.ts';
@@ -40,7 +45,15 @@ function InventoryTable({
   );
 }
 
-function AdminInventory({ snapshot, onCorrect }: { snapshot: Snapshot; onCorrect: () => void }) {
+function AdminInventory({
+  snapshot,
+  onCorrect,
+  section,
+}: {
+  snapshot: Snapshot;
+  onCorrect: () => void;
+  section?: string;
+}) {
   const [query, setQuery] = useState('');
   const [group, setGroup] = useState('');
   const { state, profiles } = snapshot;
@@ -112,126 +125,136 @@ function AdminInventory({ snapshot, onCorrect }: { snapshot: Snapshot; onCorrect
           </div>
         </InventoryTable>
       )}
-      <InventoryTable title="Duración de insumos" description="Promedio entre aperturas registradas.">
-        <div className="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>Insumo</th>
-                <th>Unidades cerradas</th>
-                <th>Días por unidad</th>
-                <th>Vasos por unidad abierta</th>
-                <th>Días restantes</th>
-              </tr>
-            </thead>
-            <tbody>
-              {supplyDuration(state).map((item) => (
-                <tr key={item.id}>
-                  <th scope="row">{item.name}</th>
-                  <td>{item.initialized ? amount.format(item.remaining) : 'Sin saldo inicial'}</td>
-                  <td>{item.days == null ? '—' : amount.format(item.days)}</td>
-                  <td>{item.cups == null ? '—' : amount.format(item.cups)}</td>
-                  <td>{item.days == null ? '—' : amount.format(item.days * Math.max(0, item.remaining))}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </InventoryTable>
-      <InventoryTable
-        title="Líquido por sabor"
-        description={`Consulta el saldo en uso y la diferencia de hasta ${window} bolsas terminadas por sabor.`}
-      >
-        <p className="inventory-table-note">
-          {settings.liquidTolerance === null
-            ? 'Configura la tolerancia para señalar diferencias positivas.'
-            : `Tolerancia configurada ${amount.format(settings.liquidTolerance * 100)} %.`}{' '}
-          Registra cada bolsa al abrirla. La siguiente apertura del mismo sabor da por terminada la bolsa
-          anterior. Las degustaciones cuentan como merma esperada. El cálculo excluye el remanente fijo de la
-          máquina.
-        </p>
-        <div className="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>Sabor</th>
-                <th>Saldo de bolsa en uso</th>
-                <th>Bolsas terminadas</th>
-                <th>Onzas servidas</th>
-                <th>Merma esperada por degustaciones</th>
-                <th>Diferencia acumulada</th>
-              </tr>
-            </thead>
-            <tbody>
-              {liquid.map((row) => (
-                <tr key={row.flavorId}>
-                  <td>
-                    <strong>{row.name}</strong>
-                  </td>
-                  <td>{amount.format(row.remaining)} oz</td>
-                  <td>
-                    {row.completed.length}
-                    {row.completed.map((bag) => (
-                      <small className="inventory-bag-difference" key={bag.id}>
-                        {date(bag.openedAt)} · {amount.format(bag.ounces)} oz · Diferencia{' '}
-                        {signed.format(bag.difference)} oz
-                      </small>
-                    ))}
-                  </td>
-                  <td>{amount.format(row.completed.reduce((sum, bag) => sum + bag.served, 0))} oz</td>
-                  <td>{amount.format(row.completed.reduce((sum, bag) => sum + bag.tastings, 0))} oz</td>
-                  <td>{signed.format(row.difference)} oz</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </InventoryTable>
-      <InventoryTable
-        title="Historial de aperturas"
-        description="Consulta qué se abrió, quién lo registró y a qué turno pertenece."
-      >
-        {openings.length ? (
+      {(!section || section === 'supplies') && (
+        <InventoryTable title="Duración de insumos" description="Promedio entre aperturas registradas.">
           <div className="table-wrap">
             <table>
               <thead>
                 <tr>
                   <th>Insumo</th>
-                  <th>Registró</th>
-                  <th>Turno</th>
-                  <th>Fecha y hora de apertura</th>
+                  <th>Unidades cerradas</th>
+                  <th>Días por unidad</th>
+                  <th>Vasos por unidad abierta</th>
+                  <th>Días restantes</th>
                 </tr>
               </thead>
               <tbody>
-                {openings.map((item) => (
+                {supplyDuration(state).map((item) => (
                   <tr key={item.id}>
+                    <th scope="row">{item.name}</th>
+                    <td>{item.initialized ? amount.format(item.remaining) : 'Sin saldo inicial'}</td>
+                    <td>{item.days == null ? '—' : amount.format(item.days)}</td>
+                    <td>{item.cups == null ? '—' : amount.format(item.cups)}</td>
                     <td>
-                      <strong>
-                        {item.kind} · {item.article}
-                      </strong>
+                      {item.days == null ? '—' : amount.format(item.days * Math.max(0, item.remaining))}
                     </td>
-                    <td>{names.get(item.by) ?? item.by}</td>
-                    <td>
-                      {item.shift
-                        ? `${date(item.shift.openedAt)} · ${names.get(item.shift.cashierId) ?? 'Caja'}`
-                        : 'Sin turno vinculado'}
-                    </td>
-                    <td>{date(item.openedAt)}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
-        ) : (
-          <Empty title="Sin aperturas registradas" />
-        )}
-      </InventoryTable>
-      <InventoryTable
-        title="Merma de líquido por quincena"
-        description="Consulta los saldos y diferencias del histórico por quincena."
-      >
-        <LiquidFortnightReport state={state} />
-      </InventoryTable>
+        </InventoryTable>
+      )}
+      {(!section || section === 'liquid') && (
+        <InventoryTable
+          title="Líquido por sabor"
+          description={`Consulta el saldo en uso y la diferencia de hasta ${window} bolsas terminadas por sabor.`}
+        >
+          <p className="inventory-table-note">
+            {settings.liquidTolerance === null
+              ? 'Configura la tolerancia para señalar diferencias positivas.'
+              : `Tolerancia configurada ${amount.format(settings.liquidTolerance * 100)} %.`}{' '}
+            Registra cada bolsa al abrirla. La siguiente apertura del mismo sabor da por terminada la bolsa
+            anterior. Las degustaciones cuentan como merma esperada. El cálculo excluye el remanente fijo de
+            la máquina.
+          </p>
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Sabor</th>
+                  <th>Saldo de bolsa en uso</th>
+                  <th>Bolsas terminadas</th>
+                  <th>Onzas servidas</th>
+                  <th>Merma esperada por degustaciones</th>
+                  <th>Diferencia acumulada</th>
+                </tr>
+              </thead>
+              <tbody>
+                {liquid.map((row) => (
+                  <tr key={row.flavorId}>
+                    <td>
+                      <strong>{row.name}</strong>
+                    </td>
+                    <td>{amount.format(row.remaining)} oz</td>
+                    <td>
+                      {row.completed.length}
+                      {row.completed.map((bag) => (
+                        <small className="inventory-bag-difference" key={bag.id}>
+                          {date(bag.openedAt)} · {amount.format(bag.ounces)} oz · Diferencia{' '}
+                          {signed.format(bag.difference)} oz
+                        </small>
+                      ))}
+                    </td>
+                    <td>{amount.format(row.completed.reduce((sum, bag) => sum + bag.served, 0))} oz</td>
+                    <td>{amount.format(row.completed.reduce((sum, bag) => sum + bag.tastings, 0))} oz</td>
+                    <td>{signed.format(row.difference)} oz</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </InventoryTable>
+      )}
+      {(!section || section === 'history') && (
+        <InventoryTable
+          title="Historial de aperturas"
+          description="Consulta qué se abrió, quién lo registró y a qué turno pertenece."
+        >
+          {openings.length ? (
+            <div className="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Insumo</th>
+                    <th>Registró</th>
+                    <th>Turno</th>
+                    <th>Fecha y hora de apertura</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {openings.map((item) => (
+                    <tr key={item.id}>
+                      <td>
+                        <strong>
+                          {item.kind} · {item.article}
+                        </strong>
+                      </td>
+                      <td>{names.get(item.by) ?? item.by}</td>
+                      <td>
+                        {item.shift
+                          ? `${date(item.shift.openedAt)} · ${names.get(item.shift.cashierId) ?? 'Caja'}`
+                          : 'Sin turno vinculado'}
+                      </td>
+                      <td>{date(item.openedAt)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <Empty title="Sin aperturas registradas" />
+          )}
+        </InventoryTable>
+      )}
+      {(!section || section === 'fortnight') && (
+        <InventoryTable
+          title="Merma de líquido por quincena"
+          description="Consulta los saldos y diferencias del histórico por quincena."
+        >
+          <LiquidFortnightReport state={state} />
+        </InventoryTable>
+      )}
     </>
   );
 }
@@ -252,6 +275,8 @@ export function Inventory() {
       label: `${item.name} (${item.unit})`,
     }));
   const [addingPackages, setAddingPackages] = useState(false);
+  const [candyOpen, setCandyOpen] = useState(false),
+    [globalOpen, setGlobalOpen] = useState(false);
   const [query, setQuery] = useState('');
   const availableSupplies = supplies(state).filter(
     (item) =>
@@ -274,37 +299,10 @@ export function Inventory() {
         },
       ],
     });
-  const openBag = () =>
-    setForm({
-      title: 'Abrir bolsa de líquido',
-      type: 'open_bag',
-      fields: [
-        {
-          name: 'flavorId',
-          label: 'Sabor',
-          type: 'select',
-          required: true,
-          options: orderedFlavors(state.flavors).map((flavor) => ({ value: flavor.id, label: flavor.name })),
-        },
-      ],
-    });
-  const reportDamage = () =>
-    setForm({
-      title: 'Reportar daño',
-      type: 'report_damage',
-      fields: [
-        { name: 'article', label: 'Artículo', type: 'select', required: true, options: articleOptions },
-        { name: 'quantity', label: 'Cantidad', type: 'number', step: '0.001', min: 0.001, required: true },
-        { name: 'notes', label: 'Motivo', type: 'textarea', required: true },
-        { name: 'evidenceId', label: 'Fotografía', type: 'photo', required: true },
-        {
-          name: 'checklist',
-          label: 'Bolsa sellada: verifiqué empaque, contenido y estado',
-          type: 'checkbox',
-        },
-        { name: 'diagnosis', label: 'Diagnóstico de bolsa sellada (si aplica)', type: 'textarea' },
-      ],
-    });
+  const [lossOpen, setLossOpen] = useState(false),
+    [bagOpen, setBagOpen] = useState(false);
+  const openBag = () => setBagOpen(true);
+  const reportDamage = () => setLossOpen(true);
   const proposeCorrection = () =>
     setForm({
       title: 'Proponer corrección de inventario',
@@ -335,130 +333,64 @@ export function Inventory() {
     });
   return (
     <div className="page-stack">
-      <CandyPackages />
-      {admin && state.settings[0].v4Enabled && (
-        <InventoryTable
-          title="Inventario en revisiones de cierre"
-          description="Historial de consulta. La propuesta completa se aprueba en Revisiones → Caja."
-        >
-          {state.shifts
-            .flatMap((shift) => (shift.v4Reviews ?? []).map((review) => ({ shift, review })))
-            .sort((a, b) => b.review.at.localeCompare(a.review.at))
-            .map(({ shift, review }) => {
-              const original = state.counts.find((c) => c.id === review.employeeCountId);
-              const changes = Object.entries(review.expected.items).filter(
-                ([id, n]) => n !== (original?.expectedItems?.[id] ?? n),
-              );
-              return (
-                <details key={review.id}>
-                  <summary>
-                    Inventario · {date(review.at)} · versión {review.version} ·{' '}
-                    {review.status === 'approved'
-                      ? 'Aprobada'
-                      : review.status === 'rejected'
-                        ? 'Rechazada: se deshizo'
-                        : 'Pendiente'}
-                  </summary>
-                  <p>
-                    {snapshot.profiles.find((p) => p.id === review.by)?.name} · {review.notes}
-                  </p>
-                  {review.reviewedAt && (
-                    <p>
-                      {snapshot.profiles.find((p) => p.id === review.reviewedBy)?.name} ·{' '}
-                      {date(review.reviewedAt)} · {review.reviewNotes}
-                    </p>
-                  )}
-                  <div className="table-wrap">
-                    <table>
-                      <thead>
-                        <tr>
-                          <th>Artículo</th>
-                          <th>Antes</th>
-                          <th>Después</th>
-                          <th>Diferencia</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {changes.map(([id, n]) => (
-                          <tr key={id}>
-                            <th>
-                              {articles(state).find((a) => a.id === id)?.name ??
-                                original?.itemLabels?.[id] ??
-                                id}
-                            </th>
-                            <td>{original?.expectedItems?.[id]}</td>
-                            <td>{n}</td>
-                            <td>{n - (original?.expectedItems?.[id] ?? n)}</td>
-                          </tr>
-                        ))}
-                        {Object.entries(review.findings ?? {})
-                          .filter(([id]) => id !== 'cash')
-                          .map(([id, n]) => (
-                            <tr key={id}>
-                              <th>{articles(state).find((a) => a.id === id)?.name ?? id}</th>
-                              <td colSpan={2}>Hallazgo de revisión posterior</td>
-                              <td>{n}</td>
-                            </tr>
-                          ))}
-                      </tbody>
-                    </table>
-                  </div>
-                  {!changes.length && !review.findings && (
-                    <p>Sin cambios del saldo esperado; consulta el conteo del administrador en el turno.</p>
-                  )}
-                  <a href={'#review?registro=' + shift.id}>Consultar revisión completa del turno</a>
-                </details>
-              );
-            })}
-        </InventoryTable>
-      )}
       <div className="page-toolbar">
         <h2>Inventario</h2>
         {addingPackages && <AddPackages onClose={() => setAddingPackages(false)} />}
-        <div className="button-row">
-          <button className="button secondary" disabled={!canRecord} onClick={() => setAddingPackages(true)}>
-            <PackageOpen size={17} /> Agregar paquetes
-          </button>
-          {!state.settings[0].v5?.activatedAt && (
+        <div className="inventory-actions">
+          <div>
+            <button className="button primary" disabled={!canRecord} onClick={openBag}>
+              Abrir bolsa de líquido
+            </button>
+            <small>Cuando cortas una bolsa sellada y la echas al tanque.</small>
+          </div>
+          <div>
             <button
               className="button secondary"
-              disabled={!canRecord || !availableSupplies.length}
-              onClick={openSupply}
+              disabled={!canRecord}
+              onClick={() => setAddingPackages(true)}
             >
-              Abrir insumo
+              Abrir paquete de vasos
             </button>
-          )}
-          <button className="button primary" disabled={!canRecord} onClick={openBag}>
-            <Droplets size={17} /> Abrir bolsa de líquido
-          </button>
-          <button className="button secondary" disabled={admin ? false : !canRecord} onClick={reportDamage}>
-            <AlertTriangle size={17} /> Reportar daño
-          </button>
+            <small>Pasa los vasos de un paquete a vasos sueltos.</small>
+          </div>
+          <div>
+            <button
+              className="button secondary"
+              disabled={!canRecord || !state.settings[0].v5?.activatedAt}
+              onClick={() => setCandyOpen(true)}
+            >
+              Abrir paquete de dulces
+            </button>
+            <small>Cuando abres un paquete cerrado de dulces.</small>
+          </div>
+          <div>
+            <button className="button secondary" disabled={admin ? false : !canRecord} onClick={reportDamage}>
+              Reportar pérdida
+            </button>
+            <small>Derrames, vasos dañados, mal almacenamiento u otra pérdida.</small>
+          </div>
         </div>
       </div>
-      {admin ? (
+      <OpeningHistory shiftOnly />
+      {admin && (
         <>
-          {state.settings[0].v4Enabled && <V4Stock onCorrect={proposeCorrection} />}
-          <AdminInventory snapshot={snapshot} onCorrect={proposeCorrection} />
+          <button className="button secondary" disabled={!active} onClick={() => setGlobalOpen(true)}>
+            Registrar arqueo global
+          </button>
+          <InventorySections
+            key={actor.id + actor.branchId}
+            onCorrect={proposeCorrection}
+            report={(section) => (
+              <AdminInventory snapshot={snapshot} onCorrect={proposeCorrection} section={section} />
+            )}
+          />
         </>
-      ) : (
-        <Panel title="Aperturas del turno">
-          {openings.length ? (
-            openings.map((item) => (
-              <div className="list-row" key={item.id}>
-                <div>
-                  <strong>
-                    {item.kind} · {item.article}
-                  </strong>
-                  <small>{date(item.openedAt)}</small>
-                </div>
-              </div>
-            ))
-          ) : (
-            <Empty title="Sin aperturas en el turno" />
-          )}
-        </Panel>
       )}
+      {candyOpen && <CandyOpeningDialog onClose={() => setCandyOpen(false)} />}
+      {globalOpen && active && <GlobalCountDialog shift={active} onClose={() => setGlobalOpen(false)} />}
+
+      {lossOpen && <ReportLoss onClose={() => setLossOpen(false)} />}
+      {bagOpen && <OpenBagDialog onClose={() => setBagOpen(false)} />}
       {form && (
         <Modal
           title={form.title}
@@ -467,6 +399,9 @@ export function Inventory() {
             setQuery('');
           }}
         >
+          {form.type === 'open_bag' && (
+            <p>Abre una bolsa nueva solo cuando la anterior ya se echó completa.</p>
+          )}
           {form.type === 'open_bag' && (
             <p className="modal-intro">
               Al abrir una bolsa, se da por terminada la anterior del mismo sabor.
@@ -492,7 +427,10 @@ export function Inventory() {
               setQuery('');
             }}
             onSubmit={async (values) => {
-              await app.run(form.type, values);
+              await app.run(form.type, {
+                ...values,
+                ...(form.type === 'open_bag' ? { schemaVersion: 6 } : {}),
+              });
               if (form.type !== 'correct_inventory') app.toast('Movimiento registrado.');
               setForm(null);
               setQuery('');

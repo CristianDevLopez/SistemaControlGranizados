@@ -1,4 +1,4 @@
-import type { Bag, Count, ID, Order, Package, Payment, StockMovement } from './types.ts';
+import type { Bag, Command, Count, ID, Order, Package, Payment, StockMovement } from './types.ts';
 
 export interface Candy {
   active?: boolean;
@@ -11,7 +11,8 @@ export interface Candy {
 export interface ExpenseCategory {
   name: string;
   group: string;
-  nature: 'Costo' | 'Gasto';
+  nature: 'Costo' | 'Gasto' | 'Inversión';
+  active?: boolean;
   behavior: 'Fijo' | 'Variable';
   adminOnly?: boolean;
 }
@@ -32,13 +33,15 @@ export interface V4Settings {
     groups: { id: string; name: string; chatId: string }[];
     rules: Record<string, { enabled: boolean; groupId: string }>;
     dailyTime: string;
+    summaryFollowsCutoff?: boolean;
   };
 }
 export interface Merma {
+  reportedLossId?: string;
   posterior?: boolean;
   costMissing?: boolean;
   superseded?: boolean;
-  type: 'Cierre' | 'Efectivo' | 'Transporte' | 'Daños' | 'Dulces';
+  type: 'Cierre' | 'Efectivo' | 'Transporte' | 'Daños' | 'Dulces' | 'Reportadas';
   article: string;
   quantity: number;
   unitCost: number;
@@ -63,6 +66,8 @@ export interface Merma {
   history: { by: ID; at: string; notes: string }[];
 }
 export interface ClosingProposal {
+  /** Original command retained while a closing proposal is staged without applying business data. */
+  stagedCommand?: Command;
   appliedEmployeeCount?: boolean;
   posterior?: boolean;
   findings?: Record<string, number>;

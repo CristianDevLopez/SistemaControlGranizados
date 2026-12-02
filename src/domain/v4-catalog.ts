@@ -20,6 +20,7 @@ export const defaultCategories: ExpenseCategory[] = [
     'Transporte desde la Central Mayorista',
     'Cargue y descargue',
     'Otros de logística',
+    'Comisión de compra',
   ].map((name) => ({ name, group: 'Logística', nature: 'Costo' as const, behavior: 'Variable' as const })),
   { name: 'Personal fijo (salario)', group: 'Personal', nature: 'Costo', behavior: 'Fijo' },
   { name: 'Personal por días (apoyo)', group: 'Personal', nature: 'Costo', behavior: 'Variable' },
@@ -54,6 +55,8 @@ export const defaultCategories: ExpenseCategory[] = [
     behavior: 'Variable' as const,
   })),
   { name: 'Viáticos', group: 'Viáticos', nature: 'Gasto', behavior: 'Variable', adminOnly: true },
+  { name: 'Mobiliario y equipos', group: 'Inversión', nature: 'Inversión', behavior: 'Variable' },
+  { name: 'Decoración y adecuación', group: 'Operación', nature: 'Gasto', behavior: 'Variable' },
   { name: 'Otros', group: 'Otros', nature: 'Gasto', behavior: 'Variable' },
 ];
 export const candies = (state: State) => state.settings[0].v4?.candies ?? defaultCandies;

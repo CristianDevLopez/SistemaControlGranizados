@@ -32,9 +32,9 @@ it('la migración asigna el negocio existente al local principal sin reescribir 
     const comparable = structuredClone(after);
     delete comparable.state.settings[0].v4Enabled;
     delete comparable.state.settings[0].v4;
-    comparable.revision--;
+    comparable.revision -= 2;
     expect(comparable).toEqual(before);
-    expect(after.revision).toBe(18);
+    expect(after.revision).toBe(19);
     expect((await db.query<any>('select snapshot from private.v4_rollout_backup')).rows[0].snapshot).toEqual(
       before,
     );

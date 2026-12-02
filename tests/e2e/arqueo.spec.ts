@@ -1,7 +1,9 @@
 import { expect, test, type Page } from '@playwright/test';
 import { admin, cmd, ids, other } from '../support/fixture.ts';
+import { physicalArticles } from '../../src/domain/engine.ts';
 
 async function nav(page: Page, name: string) {
+  await expect(page.locator('.app-shell')).toBeVisible();
   const menu = page.getByRole('button', { name: 'Abrir menú', exact: true });
   if (await menu.isVisible()) {
     await menu.click();
@@ -79,7 +81,7 @@ test('el primer conteo es a ciegas y el recuento de cierre muestra lo esperado',
   await expect(recount.getByLabel('Efectivo', { exact: true })).toHaveValue('0');
 });
 
-test('el admin selecciona ítems, el cajero cuenta a ciegas y el admin revisa el corte original', async ({
+test('el admin inicia el arqueo completo, el cajero cuenta a ciegas y el admin revisa el corte original', async ({
   page,
   context,
   browser,
@@ -89,12 +91,19 @@ test('el admin selecciona ítems, el cajero cuenta a ciegas y el admin revisa el
   await request.post('http://127.0.0.1:5180/reset');
   await enterAdmin(page);
   await nav(page, 'Turno y caja');
-  await page.getByRole('button', { name: 'Iniciar arqueo sorpresa', exact: true }).click();
-  const setup = page.getByRole('dialog');
-  await setup.getByRole('checkbox', { name: 'Vasos · 12 oz (unidades)', exact: true }).check();
-  await expect(setup.getByRole('checkbox', { name: /Transferencias/ })).toHaveCount(0);
-  await setup.getByRole('button', { name: 'Solicitar conteo', exact: true }).click();
-  await expect(setup).toHaveCount(0);
+  await page.getByRole('button', { name: 'Acciones', exact: true }).click();
+  await page.getByRole('button', { name: 'Iniciar arqueo sorpresa ahora', exact: true }).click();
+  const snapshot = await (
+    await request.get('http://127.0.0.1:5180/dexter/snapshot', {
+      headers: {
+        authorization: `Bearer ${admin.id}`,
+        'x-device-id': admin.deviceId,
+        'x-device-token': 'test-device-token',
+      },
+    })
+  ).json();
+  const itemCount = physicalArticles(snapshot.state).length;
+  await page.getByRole('button', { name: 'Turno actual', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Presentar arqueo y reanudar', exact: true })).toHaveCount(0);
   await expect(
     page.getByText('El responsable del turno debe presentar el conteo solicitado.', { exact: false }),
@@ -111,10 +120,11 @@ test('el admin selecciona ítems, el cajero cuenta a ciegas y el admin revisa el
     await expect(cash.getByRole('button', { name: 'Iniciar arqueo sorpresa', exact: true })).toHaveCount(0);
     await cash.getByRole('button', { name: 'Presentar arqueo', exact: true }).click();
     const form = cash.getByRole('dialog');
-    await expect(form.locator('.count-list input')).toHaveCount(1);
-    await expect(form.locator('.count-list')).not.toContainText(/Bolsas|Paquetes|Líquido|Coronitas|Copitas/);
+    await expect(form.locator('.count-list input')).toHaveCount(itemCount);
+    await expect(form.getByRole('spinbutton', { name: 'Neveras', exact: true })).toBeVisible();
+    for (const input of await form.getByRole('spinbutton').all()) await input.fill('0');
     await expect(form).not.toContainText('Esperado');
-    await form.getByLabel('Efectivo contado *', { exact: true }).fill('21.000');
+    await form.getByRole('textbox', { name: 'Efectivo contado *', exact: true }).fill('21.000');
     await expect(
       form.getByLabel('Transferencias verificadas · Cuenta de prueba *', { exact: true }),
     ).toHaveCount(0);
@@ -143,7 +153,7 @@ test('el admin selecciona ítems, el cajero cuenta a ciegas y el admin revisa el
     const cups = review.getByRole('row').filter({ hasText: 'Vasos · 12 oz' });
     await expect(cups).toContainText('3 unidades');
     await expect(cups).toContainText('0 unidades');
-    await expect(review.locator('tbody tr')).toHaveCount(2);
+    await expect(review.locator('tbody tr')).toHaveCount(itemCount + 1);
     await page.screenshot({ path: testInfo.outputPath('arqueo-admin.png'), fullPage: true });
   } finally {
     await cashierContext.close();
@@ -157,29 +167,32 @@ test('programa una apertura completa y permite proponer un ajuste de inventario 
   await request.post('http://127.0.0.1:5180/reset', { data: { emptyCash: true } });
   await enterAdmin(page);
   await nav(page, 'Turno y caja');
+  await page.getByRole('button', { name: 'Acciones', exact: true }).click();
   await page.getByRole('button', { name: 'Programar arqueo de apertura' }).click();
   const dialog = page.getByRole('dialog');
-  await dialog.getByRole('checkbox', { name: 'Arqueo global con máquinas y paquetes de dulces' }).uncheck();
+  await dialog.getByLabel('Tipo de arqueo').selectOption('default');
   await dialog.getByRole('button', { name: 'Guardar programación' }).click();
-  await expect(page.getByText('Arqueo programado para apertura', { exact: true })).toBeVisible();
+  await expect(page.getByText(/Programado: Predeterminado/)).toBeVisible();
+  await page.getByRole('button', { name: 'Turno actual', exact: true }).click();
 
   await page.getByRole('button', { name: 'Iniciar caja', exact: true }).click();
   await dialog.getByLabel('Base inicial', { exact: false }).fill('12.000');
   await dialog.getByRole('button', { name: 'Guardar', exact: true }).click();
   await expect(dialog.getByRole('heading', { name: 'Conteo de apertura' })).toBeVisible();
   await expect(dialog.getByRole('spinbutton', { name: /Líquido ·/ })).toHaveCount(0);
-  await dialog.getByLabel('Efectivo contado *', { exact: true }).fill('12.000');
+  await dialog.getByRole('textbox', { name: 'Efectivo contado *', exact: true }).fill('12.000');
   await expect(dialog.getByLabel('Saldo de apertura · Cuenta de prueba *', { exact: true })).toHaveCount(0);
   for (const field of await dialog.getByRole('spinbutton').all()) await field.fill('0');
   await dialog.getByRole('spinbutton', { name: 'Coronitas' }).fill('3');
   await dialog.getByRole('button', { name: 'Enviar conteo' }).click();
   await expect(dialog).toHaveCount(0);
   await page.getByRole('button', { name: 'Volver a contar la apertura' }).click();
-  await dialog.getByLabel('Efectivo contado *', { exact: true }).fill('12.000');
+  await dialog.getByRole('textbox', { name: 'Efectivo contado *', exact: true }).fill('12.000');
   for (const field of await dialog.getByRole('spinbutton').all()) await field.fill('0');
   await dialog.getByRole('spinbutton', { name: 'Coronitas' }).fill('3');
   await dialog.getByRole('button', { name: 'Enviar conteo' }).click();
   await expect(dialog).toHaveCount(0);
+  await page.getByRole('button', { name: 'Acciones', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Programar arqueo de apertura' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Cerrar y contar caja' })).toHaveCount(0);
   await nav(page, 'Revisar turnos');
@@ -229,7 +242,23 @@ test('programa una apertura completa y permite proponer un ajuste de inventario 
     .click();
   await expect(adjustment).toContainText('Inventario ajustado por');
   const coronitas = adjustment.getByRole('row').filter({ hasText: 'Coronitas' });
-  await expect(coronitas.getByRole('cell').nth(2)).toHaveText('3 unidades');
-  await expect(coronitas.getByRole('cell').nth(3)).toHaveText('0');
+  // La revisión conserva el esperado y la diferencia del conteo original.
+  await expect(coronitas.getByRole('cell').nth(1)).toContainText('Existencia confirmada: 3');
+  await expect(coronitas.getByRole('cell').nth(2)).toHaveText('0 unidades');
+  await expect(coronitas.getByRole('cell').nth(3)).toHaveText('3');
+  const final = await (
+    await request.get('http://127.0.0.1:5180/dexter/snapshot', {
+      headers: {
+        authorization: `Bearer ${admin.id}`,
+        'x-device-id': admin.deviceId,
+        'x-device-token': 'test-device-token',
+      },
+    })
+  ).json();
+  expect(
+    final.state.stock
+      .filter((m: { article: string }) => m.article === 'coronita')
+      .reduce((sum: number, m: { quantity: number }) => sum + m.quantity, 0),
+  ).toBe(3);
   await expect(adjustment.getByRole('button', { name: 'Ajustar inventario al conteo' })).toHaveCount(0);
 });

@@ -11,6 +11,7 @@ async function enter(page: Page, email: string) {
   await expect(page.getByRole('heading', { name: 'Hagamos un gran día.' })).toBeVisible();
 }
 async function nav(page: Page) {
+  await expect(page.locator('.app-shell')).toBeVisible();
   const menu = page.getByRole('button', { name: 'Abrir menú', exact: true });
   if (await menu.isVisible()) await menu.click();
   await page
@@ -152,7 +153,7 @@ test('el desarrollador activa un local y registra mensualidad y abono', async ({
   await anotherTab.getByLabel('Local de trabajo').selectOption(principal!);
   await expect(anotherTab.getByLabel('Local de trabajo')).toHaveValue(principal!);
   await page.waitForResponse(
-    (r) => r.url().includes('/snapshot?since=') && r.request().headers()['x-branch-id'] === selected,
+    (r) => r.url().includes('/sync?since=') && r.request().headers()['x-branch-id'] === selected,
   );
   await expect(page.getByLabel('Local de trabajo')).toHaveValue(selected);
   await anotherTab.close();

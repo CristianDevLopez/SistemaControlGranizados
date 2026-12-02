@@ -1,5 +1,6 @@
+import { cutoffMinutes, cutoffTime } from './operating-day.ts';
 import { stockBalances } from './engine.ts';
-import { presentations } from './v5-inventory.ts';
+import { presentations, machines } from './v5-inventory.ts';
 import { candies, candyRecipe, additionRecipe } from './v4-catalog.ts';
 import { permissionLabels } from './access.ts';
 import {
@@ -43,10 +44,21 @@ function requiresChangeApproval(state: State, { type, payload }: Command): boole
   if (state.settings[0].v4Enabled && type === 'save_promotion') return false;
   if (
     type === 'v4' &&
-    ['candy', 'recipe', 'presentation', 'inventory_configure', 'supply_catalog'].includes(
-      String(payload.action),
-    )
+    [
+      'candy',
+      'recipe',
+      'presentation',
+      'inventory_configure',
+      'tank_capacity_correction',
+      'supply_catalog',
+      'categories',
+      'reclassify_expense',
+      'link_logistics',
+      'recipe_matrix',
+    ].includes(String(payload.action))
   )
+    return true;
+  if (state.settings[0].v4Enabled && type === 'review_blind_opening' && payload.action === 'approve_count')
     return true;
   if (payload.reviewClosing === true) {
     const shift = state.shifts.find(
@@ -73,10 +85,12 @@ function requiresChangeApproval(state: State, { type, payload }: Command): boole
   }
   return (
     protectedTypes.has(type) ||
-    (type === 'configure' && payload.reviewParameters === true) ||
+    (type === 'configure' && (payload.reviewParameters === true || payload.operatingCutoff !== undefined)) ||
     (type === 'resolve_request' &&
       payload.approve === true &&
-      state.requests.some((request) => request.id === payload.requestId && request.type === 'damage')) ||
+      state.requests.some(
+        (request) => request.id === payload.requestId && request.type === 'damage' && !request.reportedLoss,
+      )) ||
     ((type === 'open_bag' || type === 'open_package') && payload.correction === true)
   );
 }
@@ -199,8 +213,109 @@ function changeValues(
   access?: ApprovalAccess,
 ): Values {
   const { referenceId } = candidate.result;
+  if (command.type === 'review_blind_opening') {
+    const shift = state.shifts.find((s) => s.id === command.payload.shiftId);
+    const next = candidate.state.shifts.find((s) => s.id === command.payload.shiftId);
+    const count = state.counts.find(
+      (c) => c.id === (shift?.blindOpening?.auditCountIds?.at(-1) ?? shift?.openingCountId),
+    );
+    const keys = [
+      ...new Set([...Object.keys(count?.items ?? {}), ...Object.keys(stockDelta(state, candidate, command))]),
+    ];
+    const before = stockBalances(state),
+      after = stockBalances(candidate.state);
+    return {
+      label: 'Resolución de apertura',
+      before: {
+        base: shift?.base,
+        status: shift?.blindOpening?.status,
+        items: Object.fromEntries(keys.map((k) => [k, before[k] ?? 0])),
+      },
+      after: {
+        base: next?.base,
+        status: next?.blindOpening?.status,
+        items: Object.fromEntries(keys.map((k) => [k, after[k] ?? 0])),
+        resolution: command.payload.resolution ?? 'previous_shortage',
+        notes: command.payload.notes ?? '',
+      },
+    };
+  }
   if (command.type === 'v4') {
     const p = command.payload;
+    if (p.action === 'recipe_matrix')
+      return {
+        label: 'Dulces por vaso',
+        before: {
+          recipes: state.settings[0].v4?.recipes ?? {},
+          additions: state.settings[0].v4?.additionRecipes ?? {},
+        },
+        after: p.effectiveOn
+          ? { ...p }
+          : {
+              recipes: candidate.state.settings[0].v4?.recipes ?? {},
+              additions: candidate.state.settings[0].v4?.additionRecipes ?? {},
+            },
+      };
+    if (p.action === 'tank_capacity_correction') {
+      const before = stockBalances(state),
+        after = stockBalances(candidate.state);
+      const keys = Object.keys(after).filter((k) => before[k] !== after[k]);
+      return {
+        label: 'Corrección de inventario',
+        before: Object.fromEntries(keys.map((k) => [k, before[k] ?? 0])),
+        after: {
+          ...Object.fromEntries(keys.map((k) => [k, after[k] ?? 0])),
+          motivo: 'Corrección de capacidad de tanque (13 → 12 L)',
+        },
+      };
+    }
+    if (p.action === 'inventory_configure' && p.machines) {
+      const before: Record<string, unknown> = {},
+        after: Record<string, unknown> = {};
+      const oldMachines = machines(state);
+      for (const raw of p.machines as import('./v5-inventory.ts').MachineConfig[]) {
+        const next = {
+          ...raw,
+          minLiters: raw.marks?.[0] ?? raw.minLiters ?? raw.liters / 8,
+          maxLiters: raw.marks?.at(-1) ?? raw.maxLiters ?? raw.liters / 2,
+        };
+        const old = oldMachines.find((m) => m.id === next.id);
+        for (const key of ['name', 'flavorId', 'liters', 'minLiters', 'maxLiters', 'marks'] as const) {
+          const previous = old?.[key] ?? (key === 'marks' ? [] : null),
+            value = next[key] ?? (key === 'marks' ? [] : null);
+          if (!equal(previous, value)) {
+            const label =
+              next.name +
+              ' · ' +
+              {
+                name: 'nombre',
+                flavorId: 'sabor',
+                liters: 'capacidad (L)',
+                minLiters: 'mínimo (L)',
+                maxLiters: 'máximo (L)',
+                marks: 'rayas (L)',
+              }[key];
+            before[label] = previous;
+            after[label] = value;
+          }
+        }
+      }
+      if (!Object.keys(after).length && !state.settings[0].v5?.machines?.length) {
+        before['Tanques guardados'] = 0;
+        after['Tanques guardados'] = (p.machines as unknown[]).length;
+      }
+      if (p.effectiveOn) {
+        before['Vigente desde'] = null;
+        after['Vigente desde'] = p.effectiveOn;
+      }
+      return { label: 'Configuración de tanques', before, after };
+    }
+    if (p.effectiveOn && p.action === 'inventory_configure')
+      return {
+        label: 'Medidas de inventario programadas',
+        before: { ...state.settings[0].v5 },
+        after: { ...p },
+      };
     if (p.effectiveOn) {
       const before =
         p.action === 'candy'
@@ -214,6 +329,19 @@ function changeValues(
         after: { ...p },
       };
     }
+    if (['reclassify_expense', 'link_logistics', 'recipe_matrix'].includes(String(p.action))) {
+      return {
+        label: 'Corrección de gasto',
+        before: { ...state.expenses.find((e) => e.id === p.expenseId) },
+        after: { ...candidate.state.expenses.find((e) => e.id === p.expenseId) },
+      };
+    }
+    if (p.action === 'categories')
+      return {
+        label: 'Categorías de gastos',
+        before: { categories: state.settings[0].v4?.expenseCategories ?? null },
+        after: { categories: candidate.state.settings[0].v4?.expenseCategories ?? null },
+      };
     if (p.action === 'candy') {
       const after =
         candies(candidate.state).find((c) => c.id === p.id) ??
@@ -250,6 +378,16 @@ function changeValues(
     };
   }
   if (command.type === 'change_access') return accessValues(state, command, actor, access);
+  if (command.type === 'configure' && command.payload.operatingCutoff !== undefined) {
+    return {
+      label: 'Hora de corte del día operativo',
+      before: { 'Hora de corte': cutoffTime(cutoffMinutes(state.settings[0], command.at)) },
+      after: {
+        'Hora de corte': command.payload.operatingCutoff,
+        'Vigente desde': command.payload.operatingCutoffFrom,
+      },
+    };
+  }
   if (command.type === 'configure') {
     const before = state.settings[0];
     const after = candidate.state.settings[0];
@@ -305,6 +443,25 @@ export function applyChangeApproval(
   access: ApprovalAccess | undefined,
   run: Run,
 ): Operation {
+  if (command.type === 'v4' && command.payload.action === 'inventory_configure' && command.payload.machines) {
+    check(
+      !state.requests.some(
+        (r) =>
+          r.type === 'change' &&
+          r.status === 'pending' &&
+          r.change?.command.type === 'v4' &&
+          r.change.command.payload.action === 'inventory_configure' &&
+          r.change.command.payload.machines,
+      ),
+      'Hay un cambio de tanques esperando aprobación',
+    );
+    check(
+      !state.settings[0].v5?.scheduledCatalog?.some(
+        (q) => q.payload.action === 'inventory_configure' && q.payload.machines,
+      ),
+      'Hay un cambio de tanques programado pendiente de entrar en vigencia',
+    );
+  }
   const governed = requiresChangeApproval(state, command);
   if (!governed && command.type !== 'resolve_change' && command.type !== 'approve_closing')
     return run(state, command, actor, receivedAt);

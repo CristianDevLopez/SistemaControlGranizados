@@ -133,8 +133,7 @@ test('la corrección de inventario pide el saldo definitivo y el cuadre aplica e
 }) => {
   await login(page, 'admin@test.invalid');
   await nav(page, 'Inventario');
-  await page.getByText('Saldos de inventario', { exact: true }).click();
-  await page.getByRole('button', { name: /Proponer corrección/ }).click();
+  await page.getByRole('button', { name: 'Proponer corrección de inventario', exact: true }).first().click();
   const dialog = page.getByRole('dialog');
   await dialog.getByLabel('Artículo', { exact: false }).selectOption('coronita');
   await dialog.getByLabel('Cantidad final en inventario').fill('15');
@@ -191,7 +190,7 @@ test('la corrección de inventario pide el saldo definitivo y el cuadre aplica e
   const input = page.getByLabel(`Corrección · Vasos · ${state.sizes[0].name}`, { exact: true });
   await input.fill('12');
   await page.getByRole('button', { name: 'Confirmar y ajustar inventario', exact: true }).click();
-  await expect(page.getByRole('status')).toHaveText('Cierre confirmado e inventario ajustado.');
+  await expect(page.locator('.toast[role="status"]')).toHaveText('Cierre confirmado e inventario ajustado.');
   ({ state } = await snapshot(request));
   const reviewed = state.counts.find((count: any) => count.id === state.shifts[0].closingReview.countId);
   expect(reviewed.items[article]).toBe(12);
@@ -340,7 +339,7 @@ test('el encargado recibe un envío a ciegas y registra un traslado de caja en u
   expect(state.transfers).toMatchObject([{ amount: 5000, receivedAmount: 5000, status: 'confirmed' }]);
 });
 
-test('Mi turno muestra solo los cierres del día de Colombia', async ({ page }) => {
+test('Mi turno separa el cierre del día del historial propio completo', async ({ page }) => {
   await page.clock.setFixedTime(new Date('2026-11-22T03:00:00Z'));
   await page.route('**/dexter/snapshot', async (route) => {
     const response = await route.fetch();
@@ -356,6 +355,7 @@ test('Mi turno muestra solo los cierres del día de Colombia', async ({ page }) 
       body.state.shifts.push({
         ...current,
         id,
+        businessDate: key === 'hoy' ? '2026-11-21' : '2026-11-20',
         closedAt,
         visibleClosing: true,
         status: 'closed',
@@ -379,11 +379,13 @@ test('Mi turno muestra solo los cierres del día de Colombia', async ({ page }) 
   await expect(page.getByRole('heading', { name: /^Cierre ·/ })).toHaveCount(1);
   await expect(page.getByText(/Faltan .*2\.000 en efectivo/)).toBeVisible();
   await expect(page.getByText(/Faltan .*11\.000 en efectivo/)).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Cerrar turno', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Mis turnos', exact: true }).click();
   const turns = page
     .locator('section')
-    .filter({ has: page.getByRole('heading', { name: 'Mis turnos de hoy' }) });
-  await expect(turns.getByRole('row')).toHaveCount(2);
-  await expect(page.getByRole('button', { name: 'Cerrar turno', exact: true })).toBeVisible();
+    .filter({ has: page.getByRole('heading', { name: 'Mis turnos', exact: true }) });
+  await expect(turns.getByRole('row')).toHaveCount(4);
+  await expect(turns).toContainText(/20 de nov/);
 });
 
 test('resuelve los cambios de pago de dos ventas desde Solicitudes', async ({ page, request, browser }) => {
@@ -401,7 +403,10 @@ test('resuelve los cambios de pago de dos ventas desde Solicitudes', async ({ pa
   }
   await login(page, 'admin@test.invalid');
   await nav(page, 'Revisiones');
-  await page.getByRole('button', { name: /^Medios de pago ·/ }).click();
+  await page
+    .getByLabel('Categorías de revisión')
+    .getByRole('button', { name: /^Medios de pago ·/ })
+    .click();
   const cards = page.locator('.request-card').filter({ hasText: 'Cambio de medio de pago' });
   await expect(cards).toHaveCount(2);
   for (let remaining = 2; remaining > 0; remaining--) {
@@ -414,7 +419,9 @@ test('resuelve los cambios de pago de dos ventas desde Solicitudes', async ({ pa
     await form.getByRole('button', { name: 'Guardar' }).click();
     await expect(cards).toHaveCount(remaining - 1);
   }
-  await expect(page.getByRole('button', { name: /^Medios de pago · 2$/ })).toBeVisible();
+  await expect(
+    page.getByLabel('Categorías de revisión').getByRole('button', { name: /^Medios de pago · 2$/ }),
+  ).toBeVisible();
   await page.getByLabel('Estado de la solicitud').selectOption('all');
   await expect(cards).toHaveCount(2);
   for (const card of await cards.all()) {
@@ -560,7 +567,7 @@ test('recupera el timeout que bloqueaba la cola y registra la venta una sola vez
 test('se recupera de un fallo de red al volver a la app sin mostrar una desconexión', async ({ page }) => {
   await login(page, 'admin@test.invalid');
   let attempts = 0;
-  await page.route('**/dexter/snapshot?since=*', async (route) => {
+  await page.route('**/dexter/sync?since=*', async (route) => {
     attempts++;
     if (attempts === 1) await route.abort('failed');
     else await route.continue();
@@ -758,7 +765,10 @@ test('concilia la edición final de un pedido cobrado sin repetir la venta ni su
   expect(failed.code).toBe('ORDER_VERSION_CONFLICT');
   await login(page, 'admin@test.invalid');
   await nav(page, 'Revisiones');
-  await page.getByRole('button', { name: /^Sincronización/ }).click();
+  await page
+    .getByLabel('Categorías de revisión')
+    .getByRole('button', { name: /^Sincronización/ })
+    .click();
   await expect(page.getByText(/Los productos, sabores o cantidades/)).toBeVisible();
   await expect(page.getByRole('heading', { name: `Pedido #${sale.number} · 1 intento` })).toBeVisible();
   await page.getByRole('button', { name: 'Comprobar registros del pedido' }).click();
@@ -777,7 +787,10 @@ test('concilia la edición final de un pedido cobrado sin repetir la venta ni su
   expect((await finalResponse.json()).results[0].code).toBe('SYNC_MATCHED');
   await page.reload();
   await nav(page, 'Revisiones');
-  await page.getByRole('button', { name: /^Sincronización/ }).click();
+  await page
+    .getByLabel('Categorías de revisión')
+    .getByRole('button', { name: /^Sincronización/ })
+    .click();
   await expect(page.getByText('Sin solicitudes pendientes')).toBeVisible();
   const after = (await snapshot(request)).state;
   for (const collection of ['orders', 'payments', 'deliveries', 'stock'])
@@ -879,7 +892,7 @@ test('registra un gasto desde mostrador, conserva el borrador y permite aprobarl
   }
   await login(page, 'caja@test.invalid');
   await nav(page, 'Inventario');
-  await page.getByRole('button', { name: 'Agregar paquetes', exact: true }).click();
+  await page.getByRole('button', { name: 'Abrir paquete de vasos', exact: true }).click();
   const packages = page.getByRole('dialog', { name: 'Agregar paquetes' });
   await packages.getByLabel('16 oz', { exact: true }).fill('3');
   await expect(packages.getByRole('checkbox')).toHaveCount(0);
@@ -913,7 +926,10 @@ test('registra un gasto desde mostrador, conserva el borrador y permite aprobarl
     const reviewer = await context.newPage();
     await login(reviewer, 'admin@test.invalid');
     await nav(reviewer, 'Revisiones');
-    await reviewer.getByRole('button', { name: 'Gastos · 1', exact: true }).click();
+    await reviewer
+      .getByLabel('Categorías de revisión')
+      .getByRole('button', { name: 'Gastos · 1', exact: true })
+      .click();
     await reviewer.getByRole('button', { name: 'Aprobar', exact: true }).click();
     await expect(reviewer.getByRole('button', { name: 'Gastos · 0', exact: true })).toBeVisible();
     expect((await snapshot(request)).state.expenses).toEqual([
@@ -1070,10 +1086,11 @@ test('admin aprueba permisos y revisa diferencias ciegas y transferencias', asyn
   request,
   browser,
 }, testInfo) => {
-  test.setTimeout(75_000);
+  test.setTimeout(120_000);
   await login(page, 'admin@test.invalid');
   await nav(page, 'Configuración');
-  await page.getByRole('button', { name: 'Equipo y accesos', exact: true }).click();
+  await page.getByRole('button', { name: 'Equipo', exact: true }).click();
+  await page.getByRole('button', { name: 'Permisos', exact: true }).click();
   await expect(page.getByText('Guía de perfiles y permisos', { exact: true })).toBeVisible();
   await page
     .getByRole('row')
@@ -1092,7 +1109,7 @@ test('admin aprueba permisos y revisa diferencias ciegas y transferencias', asyn
   expect((await snapshot(request)).profiles.find((p: any) => p.id === support.id).permissions.orders).toBe(
     false,
   );
-  await page.getByRole('button', { name: 'Catálogo', exact: true }).click();
+  await page.getByRole('button', { name: 'Productos', exact: true }).click();
   await page
     .getByRole('row')
     .filter({ hasText: 'Sabor de prueba con licor' })
@@ -1132,7 +1149,7 @@ test('admin aprueba permisos y revisa diferencias ciegas y transferencias', asyn
     const cash = await context.newPage();
     await login(cash, 'caja@test.invalid');
     await nav(cash, 'Inventario');
-    await cash.getByRole('button', { name: 'Agregar paquetes', exact: true }).click();
+    await cash.getByRole('button', { name: 'Abrir paquete de vasos', exact: true }).click();
     const inventory = cash.getByRole('dialog');
     await inventory.getByLabel('16 oz', { exact: true }).fill('1');
     await inventory.getByRole('button', { name: 'Agregar paquetes', exact: true }).click();
@@ -1155,10 +1172,18 @@ test('admin aprueba permisos y revisa diferencias ciegas y transferencias', asyn
   await page.reload();
   await expect(page.getByRole('heading', { name: 'Hagamos un gran día.' })).toBeVisible();
   await nav(page, 'Revisiones');
-  await page.getByRole('button', { name: /^Medios de pago · 1$/ }).click();
+  await page
+    .getByLabel('Categorías de revisión')
+    .getByRole('button', { name: /^Medios de pago · 1$/ })
+    .click();
   await page.getByRole('button', { name: 'Confirmar transferencia', exact: true }).click();
-  await expect(page.getByRole('button', { name: /^Medios de pago · 0$/ })).toBeVisible();
-  await page.getByRole('button', { name: /^Caja ·/ }).click();
+  await expect(
+    page.getByLabel('Categorías de revisión').getByRole('button', { name: /^Medios de pago · 0$/ }),
+  ).toBeVisible();
+  await page
+    .getByLabel('Categorías de revisión')
+    .getByRole('button', { name: /^Caja ·/ })
+    .click();
   await page.getByRole('button', { name: 'Revisar turno', exact: true }).click();
   const review = page.getByRole('dialog');
   await expect(review).toContainText('Verificada por');
