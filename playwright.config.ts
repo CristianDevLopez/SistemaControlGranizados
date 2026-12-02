@@ -11,7 +11,7 @@ export default defineConfig({
     {
       // Node 24/Linux puede abortar al optimizar el WASM de PGlite entre reinicios:
       // https://github.com/nodejs/node/issues/67556. Se limita al backend de pruebas.
-      command: 'node --no-wasm-tier-up node_modules/tsx/dist/cli.mjs tests/support/server.ts',
+      command: 'node --no-wasm-tier-up --import tsx tests/support/server.ts',
       url: 'http://127.0.0.1:5180/health',
       reuseExistingServer: !process.env.CI,
       timeout: 120000,
