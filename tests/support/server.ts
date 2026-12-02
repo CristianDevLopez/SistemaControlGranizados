@@ -154,7 +154,7 @@ createServer(async (req, res) => {
         ]);
         for (const [at, quantity, notes] of [
           [new Date(midnight - 1).toISOString(), 700, 'Merma anterior de prueba'],
-          [new Date(midnight).toISOString(), 100, 'Merma vigente de prueba'],
+          [new Date().toISOString(), 100, 'Merma vigente de prueba'],
         ] as const) {
           const id = crypto.randomUUID();
           await backend.db.query(

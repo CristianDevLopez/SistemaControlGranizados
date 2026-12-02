@@ -47,7 +47,7 @@ async function nav(page: Page, name: string) {
 test.beforeEach(async ({ request }) => {
   await request.post('http://127.0.0.1:5180/reset', { data: { v4: true } });
 });
-test('el admin configura dulces, busca todas las existencias y exporta un rango colombiano', async ({
+test('el admin configura dulces, consulta presentaciones, busca insumos y exporta un rango colombiano', async ({
   page,
   request,
 }) => {
@@ -68,8 +68,15 @@ test('el admin configura dulces, busca todas las existencias y exporta un rango 
   await execute(request, 'resolve_change', { requestId: proposal.id, approve: true }, other);
   await page.reload();
   await nav(page, 'Inventario');
-  await page.getByRole('textbox', { name: 'Buscar en todo el inventario' }).fill('caramelo');
-  await expect(page.getByRole('row').filter({ hasText: 'Caramelo de prueba' })).toBeVisible();
+  await page.getByRole('tab', { name: 'Dulces', exact: true }).click();
+  const presentations = page
+    .locator('.panel')
+    .filter({ has: page.getByRole('heading', { name: 'Presentaciones de dulces', exact: true }) });
+  await expect(presentations.locator('.list-row').filter({ hasText: 'Caramelo de prueba' })).toBeVisible();
+  await page.getByRole('tab', { name: 'Saldos', exact: true }).click();
+  await page.getByRole('tab', { name: 'Insumos', exact: true }).click();
+  await page.getByRole('textbox', { name: 'Buscar en todo el inventario' }).fill('pitillo');
+  await expect(page.getByRole('row').filter({ hasText: 'Pitillo cuchara' })).toBeVisible();
   await nav(page, 'Configuración');
   await page.getByRole('button', { name: 'Registros', exact: true }).click();
   await page.getByRole('button', { name: 'Exportación', exact: true }).click();
@@ -260,7 +267,7 @@ test('el arqueo global cuenta máquinas y paquetes, conserva el primer intento y
       .getByRole('button', { name: /^Inventario/ })
       .click();
     await expect(reviewer.getByText('Primer conteo a ciegas', { exact: true })).toBeVisible();
-    await reviewer.getByRole('button', { name: 'Aceptar explicación', exact: true }).click();
+    await reviewer.getByRole('button', { name: 'Aprobar…', exact: true }).click();
     const dialog = reviewer.getByRole('dialog');
     await dialog
       .getByRole('checkbox', { name: 'Elegir este arqueo como nueva referencia de inventario' })
@@ -272,7 +279,7 @@ test('el arqueo global cuenta máquinas y paquetes, conserva el primer intento y
     expect(final.settings[0].v5.activatedAt).toBeTruthy();
     expect(final.counts.filter((c: any) => c.global && !c.revisesId)).toHaveLength(2);
     await nav(reviewer, 'Inventario');
-    await reviewer.getByRole('button', { name: 'Abrir paquetes de dulces', exact: true }).click();
+    await reviewer.getByRole('button', { name: 'Abrir paquete de dulces', exact: true }).click();
     await reviewer.getByRole('dialog').getByRole('combobox').selectOption('supply:cintas');
     await reviewer.getByRole('dialog').getByRole('button', { name: 'Guardar', exact: true }).click();
     await expect(reviewer.getByRole('dialog')).toHaveCount(0);

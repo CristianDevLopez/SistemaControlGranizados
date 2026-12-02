@@ -133,8 +133,7 @@ test('la corrección de inventario pide el saldo definitivo y el cuadre aplica e
 }) => {
   await login(page, 'admin@test.invalid');
   await nav(page, 'Inventario');
-  await page.getByText('Saldos de inventario', { exact: true }).click();
-  await page.getByRole('button', { name: /Proponer corrección/ }).click();
+  await page.getByRole('button', { name: 'Proponer corrección de inventario', exact: true }).first().click();
   const dialog = page.getByRole('dialog');
   await dialog.getByLabel('Artículo', { exact: false }).selectOption('coronita');
   await dialog.getByLabel('Cantidad final en inventario').fill('15');
@@ -191,7 +190,7 @@ test('la corrección de inventario pide el saldo definitivo y el cuadre aplica e
   const input = page.getByLabel(`Corrección · Vasos · ${state.sizes[0].name}`, { exact: true });
   await input.fill('12');
   await page.getByRole('button', { name: 'Confirmar y ajustar inventario', exact: true }).click();
-  await expect(page.getByRole('status')).toHaveText('Cierre confirmado e inventario ajustado.');
+  await expect(page.locator('.toast[role="status"]')).toHaveText('Cierre confirmado e inventario ajustado.');
   ({ state } = await snapshot(request));
   const reviewed = state.counts.find((count: any) => count.id === state.shifts[0].closingReview.countId);
   expect(reviewed.items[article]).toBe(12);
@@ -766,7 +765,10 @@ test('concilia la edición final de un pedido cobrado sin repetir la venta ni su
   expect(failed.code).toBe('ORDER_VERSION_CONFLICT');
   await login(page, 'admin@test.invalid');
   await nav(page, 'Revisiones');
-  await page.getByRole('button', { name: /^Sincronización/ }).click();
+  await page
+    .getByLabel('Categorías de revisión')
+    .getByRole('button', { name: /^Sincronización/ })
+    .click();
   await expect(page.getByText(/Los productos, sabores o cantidades/)).toBeVisible();
   await expect(page.getByRole('heading', { name: `Pedido #${sale.number} · 1 intento` })).toBeVisible();
   await page.getByRole('button', { name: 'Comprobar registros del pedido' }).click();
@@ -785,7 +787,10 @@ test('concilia la edición final de un pedido cobrado sin repetir la venta ni su
   expect((await finalResponse.json()).results[0].code).toBe('SYNC_MATCHED');
   await page.reload();
   await nav(page, 'Revisiones');
-  await page.getByRole('button', { name: /^Sincronización/ }).click();
+  await page
+    .getByLabel('Categorías de revisión')
+    .getByRole('button', { name: /^Sincronización/ })
+    .click();
   await expect(page.getByText('Sin solicitudes pendientes')).toBeVisible();
   const after = (await snapshot(request)).state;
   for (const collection of ['orders', 'payments', 'deliveries', 'stock'])
@@ -887,7 +892,7 @@ test('registra un gasto desde mostrador, conserva el borrador y permite aprobarl
   }
   await login(page, 'caja@test.invalid');
   await nav(page, 'Inventario');
-  await page.getByRole('button', { name: 'Agregar paquetes', exact: true }).click();
+  await page.getByRole('button', { name: 'Abrir paquete de vasos', exact: true }).click();
   const packages = page.getByRole('dialog', { name: 'Agregar paquetes' });
   await packages.getByLabel('16 oz', { exact: true }).fill('3');
   await expect(packages.getByRole('checkbox')).toHaveCount(0);
@@ -921,7 +926,10 @@ test('registra un gasto desde mostrador, conserva el borrador y permite aprobarl
     const reviewer = await context.newPage();
     await login(reviewer, 'admin@test.invalid');
     await nav(reviewer, 'Revisiones');
-    await reviewer.getByRole('button', { name: 'Gastos · 1', exact: true }).click();
+    await reviewer
+      .getByLabel('Categorías de revisión')
+      .getByRole('button', { name: 'Gastos · 1', exact: true })
+      .click();
     await reviewer.getByRole('button', { name: 'Aprobar', exact: true }).click();
     await expect(reviewer.getByRole('button', { name: 'Gastos · 0', exact: true })).toBeVisible();
     expect((await snapshot(request)).state.expenses).toEqual([
@@ -1141,7 +1149,7 @@ test('admin aprueba permisos y revisa diferencias ciegas y transferencias', asyn
     const cash = await context.newPage();
     await login(cash, 'caja@test.invalid');
     await nav(cash, 'Inventario');
-    await cash.getByRole('button', { name: 'Agregar paquetes', exact: true }).click();
+    await cash.getByRole('button', { name: 'Abrir paquete de vasos', exact: true }).click();
     const inventory = cash.getByRole('dialog');
     await inventory.getByLabel('16 oz', { exact: true }).fill('1');
     await inventory.getByRole('button', { name: 'Agregar paquetes', exact: true }).click();
