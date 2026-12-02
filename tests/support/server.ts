@@ -1,3 +1,6 @@
+import { globalArticles } from '../../src/domain/v5-inventory.ts';
+import { operatingDay, cutoffMinutes, cutoffTime } from '../../src/domain/operating-day.ts';
+import { addDays } from '../../src/domain/business-date.ts';
 // Isolated loopback fixture server. This file is never included in a production build.
 import { createServer } from 'node:http';
 import { PgBackend } from './backend.ts';
@@ -5,10 +8,35 @@ import { createGateway } from '../../src/server/gateway.ts';
 import { admin, cashier, other, support, owner, ids, NOW } from './fixture.ts';
 import { businessDay } from '../../src/domain/business-date.ts';
 let backend = await PgBackend.create();
+let testNow: string | undefined;
 let pauseCommands = false;
 let pausedCommandAttempts = 0;
 const gateway = () =>
-  createGateway({ backend, allowedOrigins: ['http://127.0.0.1:5174'], now: () => new Date() });
+  createGateway({
+    backend,
+    allowedOrigins: ['http://127.0.0.1:5174'],
+    now: () => new Date(testNow ?? Date.now()),
+  });
+async function alignShiftClock(openedAt?: string) {
+  const settings = (await backend.load()).state.settings[0],
+    now = new Date(testNow ?? Date.now());
+  const day = operatingDay(settings, now),
+    minutes = cutoffMinutes(settings, now);
+  const opened = openedAt ?? new Date(day + 'T' + cutoffTime(minutes) + ':00-05:00').toISOString();
+  const businessDate = operatingDay(settings, opened);
+  await backend.db.query('update public.shifts set data=data||$1', [
+    {
+      openedAt: opened,
+      requestedAt: opened,
+      businessDate,
+      operationalCutoffMinutes: minutes,
+      operationalExpiresAt: new Date(
+        addDays(businessDate, 1) + 'T' + cutoffTime(minutes) + ':00-05:00',
+      ).toISOString(),
+    },
+  ]);
+}
+await alignShiftClock();
 createServer(async (req, res) => {
   try {
     const path = new URL(req.url ?? '/', 'http://127.0.0.1:5180').pathname;
@@ -48,10 +76,76 @@ createServer(async (req, res) => {
       await backend.db.close();
       backend = await PgBackend.create();
       const options = body.length ? JSON.parse(body.toString()) : {};
+      testNow = options.now;
+      await alignShiftClock(options.shiftOpenedAt);
       if (options.v4 === true)
         await backend.db.query('update public.settings set data=data||$1', [
           { v4Enabled: true, v4: { lossDays: 30, candyTolerance: 0.1, lowStockDays: 3 } },
         ]);
+      if (options.v63 === true) {
+        const loaded = await backend.load(),
+          state = loaded.state,
+          at = new Date(Date.now() - 3600000).toISOString(),
+          referenceId = crypto.randomUUID();
+        const third = {
+          id: '30000000-0000-4000-8000-000000000003',
+          name: 'Ojo de Diablo',
+          alcohol: true,
+          active: true,
+        };
+        state.flavors.push(third);
+        for (const flavor of state.flavors)
+          await backend.db.query(
+            'insert into public.flavors(id,data) values($1,$2) on conflict(id) do update set data=excluded.data',
+            [flavor.id, flavor],
+          );
+        state.settings[0].v4Enabled = true;
+        state.settings[0].bagOunces = 202.88;
+        state.settings[0].v5 = { activatedAt: at, referenceCountId: referenceId, bagLossOunces: 2.9 };
+        state.settings[0].rehearsalBaseline = { countId: referenceId, at, by: admin.id };
+        const items = Object.fromEntries(
+          globalArticles(state).map((a) => [
+            a.id,
+            a.id.startsWith('sealed_bag:')
+              ? 15
+              : a.id.startsWith('liquid:')
+                ? 270.51
+                : a.id.startsWith('package:')
+                  ? 10
+                  : a.id.startsWith('candy_pack:')
+                    ? 5
+                    : 0,
+          ]),
+        );
+        const count = {
+          id: referenceId,
+          kind: 'audit',
+          global: true,
+          at,
+          items,
+          notes: 'Referencia física ficticia aprobada',
+          by: cashier.id,
+          approvedAt: at,
+        };
+        await backend.db.query('update public.settings set data=$1', [state.settings[0]]);
+        await backend.db.query('insert into public.counts(id,data) values($1,$2)', [referenceId, count]);
+        if (options.noShift) await backend.db.exec('delete from public.shifts');
+        const requestId = crypto.randomUUID();
+        await backend.db.query('insert into public.requests(id,data) values($1,$2)', [
+          requestId,
+          {
+            id: requestId,
+            type: 'difference',
+            at,
+            by: cashier.id,
+            status: 'approved',
+            referenceId,
+            reviewedBy: admin.id,
+            reviewedAt: at,
+            notes: 'Referencia ficticia',
+          },
+        ]);
+      }
       if (options.v4LossReset === true) {
         const from = businessDay();
         const midnight = Date.parse(from + 'T00:00:00-05:00');
@@ -119,6 +213,12 @@ createServer(async (req, res) => {
         }
       }
       if (options.emptyCash === true) await backend.db.exec('delete from public.shifts');
+      res.writeHead(200, cors);
+      res.end('ok');
+      return;
+    }
+    if (path === '/test/time' && req.method === 'POST') {
+      testNow = JSON.parse(body.toString()).at;
       res.writeHead(200, cors);
       res.end('ok');
       return;

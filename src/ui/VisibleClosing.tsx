@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import type { BlindClosingPreview, Shift } from '../domain/types.ts';
 import { api } from '../lib/api.ts';
-import { parseMoney } from '../lib/money.ts';
+import { parseMoney, moneyText } from '../lib/money.ts';
 import { useApp } from '../lib/store.tsx';
 import { AddPackages } from './AddPackages.tsx';
 import { CandyCountInput } from './CandyCountInput.tsx';
@@ -69,7 +69,9 @@ export function VisibleClosing({ shift, onClose }: { shift: Shift; onClose: () =
     draft[name] ??
     (name === 'notes'
       ? (firstValues?.notes ?? '')
-      : String((name === 'cash' ? firstValues?.cash : firstValues?.items[name]) ?? ''));
+      : name === 'cash'
+        ? moneyText(firstValues?.cash)
+        : String(firstValues?.items[name] ?? ''));
   const counted = (id: string, monetary: boolean) =>
     monetary
       ? parseMoney(entry(id))

@@ -1,6 +1,15 @@
+import { assertNewOrderTime, configureCutoff, stampBusinessDates } from './operating-day.ts';
+import { prepareReportedLoss } from './reported-loss.ts';
+import { tankReading } from './tank-levels.ts';
 import { businessDay } from './business-date.ts';
 import { compareRecordedOrder, matchingSyncRequests, markSyncMatched } from './sync-reconciliation.ts';
-import { presentations, packageArticle } from './v5-inventory.ts';
+import {
+  presentations,
+  packageArticle,
+  reconcileSealedBags,
+  machines,
+  captureMorningReadings,
+} from './v5-inventory.ts';
 import { supplies } from './supplies.ts';
 import { applyV4, finishV4, activateScheduledCatalog } from './v4-runtime.ts';
 import { candies, expenseCategories, verificationText } from './v4-catalog.ts';
@@ -253,6 +262,8 @@ export function compensatedInventory(state: State, count: Count, article: string
 
 export function shiftCountArticles(state: State, shift: Shift, kind: 'opening' | 'closing') {
   const depth = shift.blindOpening?.depth;
+  if (kind === 'opening' && shift.blindOpening?.selection)
+    return physicalArticles(state).filter((a) => shift.blindOpening!.selection!.items.includes(a.id));
   if (kind === 'closing') {
     if (shift.closingCountMode === 'cash') return [];
     if (shift.closingCountMode === 'full') return physicalArticles(state);
@@ -472,7 +483,21 @@ export function closingSupplyOptions(state: State) {
 export function visibleClosingArticles(state: State, shift: Shift) {
   return articles(state).filter(
     ({ id }) =>
-      !id.startsWith('liquid:') && (isAutomaticClosingArticle(id) || shift.closingSupplies?.includes(id)),
+      !id.startsWith('liquid:') &&
+      (isAutomaticClosingArticle(id) ||
+        (state.settings[0].v5?.activatedAt && id.startsWith('candy_pack:')) ||
+        (id === 'coronita' &&
+          state.orders.some(
+            (order) =>
+              order.shiftId === shift.id &&
+              isSale(order) &&
+              order.lines.some(
+                (line) =>
+                  state.sizes.find((size) => size.id === line.sizeId)?.beers &&
+                  hasAlcohol(line, state.flavors),
+              ),
+          )) ||
+        shift.closingSupplies?.includes(id)),
   );
 }
 
@@ -874,6 +899,7 @@ export function applyCommand(
 ): { state: State; result: Result } {
   const result = applyChangeApproval(original, command, actor, receivedAt, access, applyCommandCore);
   finishV4(original, result.state, command, actor, receivedAt);
+  stampBusinessDates(original, result.state);
   return result;
 }
 
@@ -1076,6 +1102,8 @@ function applyCommandCore(
       shift.blindOpening!.items = (selection ?? []) as string[];
       return;
     }
+    if (scheduled && !scheduled.global)
+      shift.blindOpening!.selection = { cash: scheduled.cash, items: [...scheduled.items], payments: [] };
     if (scheduled?.global) shift.v5GlobalStatus = 'counting';
 
     if (scheduled?.mode === 'full') shift.blindOpening!.depth = 'deep';
@@ -1098,7 +1126,7 @@ function applyCommandCore(
 
     const items = physicalArticles(state)
       .map((x) => x.id)
-      .filter((key) => key !== 'copita' && (scheduled.mode === 'full' || scheduled.items.includes(key)));
+      .filter((key) => key !== 'copita' && scheduled.items.includes(key));
     const payments = blind
       ? []
       : scheduled.payments.filter((key) =>
@@ -1178,6 +1206,7 @@ function applyCommandCore(
     const count: Count = {
       id: makeId('count'),
       kind,
+      ...(kind === 'opening' ? { morningReadings: captureMorningReadings(state, p.morningReadings) } : {}),
       shiftId: shift.id,
       by: actor.id,
       at: command.at,
@@ -1206,6 +1235,7 @@ function applyCommandCore(
         ),
       ];
     }
+    count.openingVoidEventIds = [...new Set(state.stock.filter((m) => m.openingId).map((m) => m.eventId))];
     state.counts.push(count);
     ref = count.id;
     return count;
@@ -1603,6 +1633,7 @@ function applyCommandCore(
     case 'configure': {
       admin(actor);
       const before = catalogBefore();
+      if (p.operatingCutoff !== undefined) configureCutoff(settings, p, command.id, actor.id, receivedAt);
       settings.businessName = text(p.businessName ?? settings.businessName, 'Nombre', 80);
       for (const key of ['cashLimit', 'expenseLimit'] as const)
         if (p[key] !== undefined) settings[key] = money(p[key], key, true);
@@ -1694,8 +1725,8 @@ function applyCommandCore(
           'FORBIDDEN',
         );
       assert(
-        !state.shifts.some((x) => ['open', 'requested', 'provisional'].includes(x.status)),
-        'Ya existe un turno abierto, solicitado o pendiente de sincronizar.',
+        !state.shifts.some((x) => ['open', 'provisional'].includes(x.status)),
+        'Ya existe un turno abierto o pendiente de sincronizar.',
       );
       assert(
         !state.shifts.some(
@@ -1727,6 +1758,11 @@ function applyCommandCore(
       };
       state.shifts.push(shift);
       if (directOpening) {
+        for (const other of state.shifts)
+          if (other.id !== shift.id && other.status === 'requested') {
+            other.status = 'rejected';
+            other.rejectionNotes = 'Se autorizó otra solicitud de turno para este local.';
+          }
         assignReturnedCash(state, shift);
         configureOpeningCount(shift, p.openingItems);
       }
@@ -1739,6 +1775,18 @@ function applyCommandCore(
         state.shifts.find((x) => x.id === p.shiftId && x.status === 'requested'),
         'Turno solicitado',
       );
+      assert(
+        !state.shifts.some(
+          (other) => other.id !== shift.id && ['open', 'provisional'].includes(other.status),
+        ),
+        'Ya existe un turno abierto o pendiente de sincronizar.',
+      );
+      for (const other of state.shifts) {
+        if (other.id !== shift.id && other.status === 'requested') {
+          other.status = 'rejected';
+          other.rejectionNotes = 'Se autorizó otra solicitud de turno para este local.';
+        }
+      }
       const expected = openingExpectedCash(state);
       shift.base = expected ?? money(p.base ?? 0, 'Base', true);
       shift.authorizedBy = offline ? actor.offlineAdminId : actor.id;
@@ -1758,7 +1806,56 @@ function applyCommandCore(
       break;
     }
     case 'start_audit': {
+      if (p.activateScheduled === true) {
+        const scheduled = settings.scheduledSurpriseAudit;
+        if (!scheduled || scheduled.id !== p.scheduleId) {
+          message = 'La programación ya fue atendida.';
+          break;
+        }
+        assert(
+          Date.parse(receivedAt) >= Date.parse(scheduled.at),
+          'El arqueo aún no está programado para esta hora.',
+        );
+        const shift = state.shifts.find((s) => s.status === 'open');
+        assert(
+          shift && !settings.auditId && !shiftBlocksSales(shift),
+          'El arqueo programado espera un turno disponible.',
+        );
+        startAudit(shift, scheduled.selection, scheduled.by);
+        delete settings.scheduledSurpriseAudit;
+        message = 'Arqueo sorpresa programado iniciado.';
+        ref = settings.auditId;
+        break;
+      }
       admin(actor);
+      if (p.scheduleId !== undefined) {
+        assert(
+          settings.scheduledSurpriseAudit?.id === p.scheduleId,
+          'La programación cambió o ya fue iniciada.',
+        );
+        if (p.cancel === true) {
+          delete settings.scheduledSurpriseAudit;
+          message = 'Programación cancelada.';
+          break;
+        }
+      }
+      if (p.scheduledAt) {
+        const at = Date.parse(p.scheduledAt);
+        assert(Number.isFinite(at) && at > Date.parse(receivedAt), 'Selecciona una fecha y hora futuras.');
+        assert(
+          !settings.scheduledSurpriseAudit || settings.scheduledSurpriseAudit.id === p.scheduleId,
+          'Ya hay un arqueo sorpresa programado.',
+        );
+        const items = physicalArticles(state).map((a) => a.id);
+        settings.scheduledSurpriseAudit = {
+          id: command.id,
+          at: new Date(at).toISOString(),
+          by: actor.id,
+          selection: { cash: true, items, payments: [] },
+        };
+        message = 'Arqueo sorpresa programado.';
+        break;
+      }
       assert(p.when === undefined || p.when === 'next_opening', 'Momento de arqueo inválido.');
       const scheduled = p.when === 'next_opening';
       if (scheduled && p.cancel === true) {
@@ -1789,7 +1886,9 @@ function applyCommandCore(
         shift?.cashierId === actor.id ? closingPaymentMethods(state, shift.id).map((x) => x.id) : [];
       const items =
         mode === 'full'
-          ? allowedItems
+          ? scheduled && p.global !== true
+            ? allowedItems.filter((id) => !id.startsWith('supply:') && !id.startsWith('candy_pack:'))
+            : allowedItems
           : mode === 'custom'
             ? selected(p.items ?? [], allowedItems, 'Artículos')
             : [];
@@ -1880,6 +1979,7 @@ function applyCommandCore(
           expected.expectedCash,
           p.blind === true ? attempt : undefined,
         );
+        notify('mermas', `Conteo de cierre enviado · ${actor.name} · conteo ${attempt}.`);
         count.visibleClosing = true;
         shift.visibleClosing = true;
         count.expectedPayments = expected.expectedPayments;
@@ -1929,7 +2029,11 @@ function applyCommandCore(
         shift,
         kind,
         shiftCountArticles(state, shift, kind),
-        kind === 'opening' ? shift.base : cashExpected(state, shift.id),
+        kind === 'opening'
+          ? shift.blindOpening?.selection?.cash === false
+            ? undefined
+            : shift.base
+          : cashExpected(state, shift.id),
         attempt,
       );
       if (shift.blindOpening?.depth) {
@@ -1987,12 +2091,12 @@ function applyCommandCore(
           finishOrders(shift);
         }
       }
-      if (kind === 'closing' || status === 'review')
+      if (kind === 'closing' || kind === 'opening')
         notify(
           'mermas',
           kind === 'closing'
             ? `Cierre enviado · ${actor.name} · ${outstanding ? 'con diferencias' : 'sin diferencias'} · conteo ${attempt}.`
-            : `El turno de ${actor.name} requiere revisión de apertura.`,
+            : `Apertura enviada · ${actor.name} · ${outstanding ? 'con diferencias' : 'sin diferencias'} · conteo ${attempt}.`,
         );
       break;
     }
@@ -2002,6 +2106,12 @@ function applyCommandCore(
         state.shifts.find((x) => x.id === p.shiftId && !x.closingArchive),
         'Turno',
       );
+      assert(shift.cashierId !== actor.id, 'Otro administrador debe revisar tu turno.', 'FORBIDDEN');
+      if (p.resolution !== undefined)
+        assert(
+          ['previous_shortage', 'count_error'].includes(p.resolution),
+          'Selecciona cómo se resuelve la diferencia.',
+        );
       const opening = required(shift.blindOpening, 'Apertura en revisión');
       assert(
         opening.status === 'review' || opening.status === 'authorized',
@@ -2009,15 +2119,24 @@ function applyCommandCore(
       );
       const action = p.action;
       assert(
-        action === 'authorize' ||
-          action === 'request_audit' ||
-          action === 'resolve' ||
-          action === 'approve_count',
+        action === 'authorize' || action === 'request_audit' || action === 'approve_count',
         'Acción inválida.',
       );
       const notes = p.notes == null || p.notes === '' ? undefined : text(p.notes, 'Nota', 1500);
       if (action === 'approve_count') {
-        assert(opening.status === 'review' && shift.status === 'open', 'La apertura ya fue revisada.');
+        const originalCount = state.counts.find(
+          (c) => c.id === (opening.auditCountIds?.at(-1) ?? shift.openingCountId),
+        );
+        if (originalCount && countHasDifferences(originalCount))
+          assert(
+            ['previous_shortage', 'count_error'].includes(p.resolution) && notes,
+            'Selecciona Faltante del turno anterior o Error de conteo y escribe una nota.',
+          );
+        assert(
+          ['review', 'authorized'].includes(opening.status) &&
+            ['open', 'closed', 'provisional'].includes(shift.status),
+          'La apertura ya fue revisada.',
+        );
         const count = required(
           state.counts.find((item) => item.id === (opening.auditCountIds?.at(-1) ?? shift.openingCountId)),
           'Conteo de apertura',
@@ -2035,7 +2154,13 @@ function applyCommandCore(
         const prior = state.counts.find(
           (item) => item.id === (previous?.closingReview?.countId ?? previous?.closingCountId),
         );
-        const balances = stockBalances(state);
+        const correctionCount = { ...count, items: { ...count.items } };
+        for (const key of Object.keys(correctionCount.items)) {
+          const value = p.items?.[key] ?? p[key];
+          if (value != null) correctionCount.items[key] = quantity(value, key, 1000000, true);
+        }
+        const sealedDeltas = reconcileSealedBags({ state, command, actor, at: receivedAt }, correctionCount);
+        const balances = count.expectedItems ?? stockBalances(state, count.cutoffAt ?? count.at);
         const attributed: Record<string, number> = {};
         const uncovered: Record<string, { difference: number; lastFullCountAt?: string }> = {};
         const lastFullCount = state.counts
@@ -2060,9 +2185,11 @@ function applyCommandCore(
           );
           const adjustment =
             (inventoryUpdated.has(key) && value == null ? (balances[key] ?? 0) : corrected) -
-            (balances[key] ?? 0);
+            (balances[key] ?? 0) -
+            (sealedDeltas[key] ?? 0);
           if (adjustment) movement(key, adjustment, 'audit_adjustment', count.id, key, receivedAt);
           if (!adjustment) continue;
+          if (p.resolution === 'count_error') continue;
           if (prior && Object.hasOwn(prior.items, key)) attributed[key] = adjustment;
           else
             uncovered[key] = {
@@ -2070,19 +2197,72 @@ function applyCommandCore(
               lastFullCountAt: lastFullCount?.cutoffAt ?? lastFullCount?.at,
             };
         }
+        if (p.reconcileTo && p.resolution !== 'count_error')
+          for (const [article, mermaId] of Object.entries(p.reconcileTo)) {
+            const delta = (correctionCount.items[article] ?? 0) - (count.expectedItems?.[article] ?? 0);
+            const target = state.requests.find((r) => r.id === mermaId && r.merma?.article === article);
+            assert(
+              delta > 0 && target?.merma && ['open', 'partial'].includes(target.merma.state),
+              'Selecciona una pérdida abierta del mismo artículo.',
+            );
+            const remaining =
+              target.merma.quantity - target.merma.recoveries.reduce((n, r) => n + r.quantity, 0);
+            const qty = Math.min(delta, remaining);
+            assert(qty > 0, 'La pérdida ya fue recuperada.');
+            applyV4({
+              state,
+              actor,
+              at: receivedAt,
+              command: {
+                ...command,
+                type: 'v4',
+                payload: {
+                  action: 'reconcile',
+                  mermaId,
+                  kind: 'product',
+                  quantity: qty,
+                  surplusCountId: count.id,
+                  notes: notes ?? 'Sobrante de apertura',
+                },
+              },
+            });
+          }
+        let verifiedCount = count;
+        if (p.resolution === 'count_error') {
+          assert(notes, 'Escribe el motivo de la corrección.');
+          const correctedCash = p.cash == null ? count.cash : money(p.cash, 'Efectivo corregido', true);
+          verifiedCount = {
+            ...count,
+            id: makeId('corrected-opening'),
+            revisesId: count.id,
+            kind: 'audit',
+            blindAttempt: undefined,
+            by: actor.id,
+            at: receivedAt,
+            items: { ...correctionCount.items },
+            expectedItems: { ...correctionCount.items },
+            differences: Object.fromEntries(Object.keys(correctionCount.items).map((key) => [key, 0])),
+            cash: correctedCash,
+            expectedCash: correctedCash,
+            difference: 0,
+            notes,
+          };
+          state.counts.push(verifiedCount);
+        }
         if (previous?.closingReview && prior) {
           (previous.closingReview.openingChecks ??= []).push({
             countId: count.id,
             differences: attributed,
-            cash: count.difference,
+            cash: p.resolution === 'count_error' ? 0 : count.difference,
           });
           if (previous.id === shift.reconcileClosingId)
-            previous.closingReview.inventoryVerification = { status: 'verified', countId: count.id };
+            previous.closingReview.inventoryVerification = { status: 'verified', countId: verifiedCount.id };
         }
         if (Object.keys(uncovered).length) {
           (shift.operationsReview ??= {}).openingDifferences = { countId: count.id, items: uncovered };
         }
-        if (count.cash !== undefined) shift.base = count.cash;
+        if (count.cash !== undefined)
+          shift.base = p.cash == null ? count.cash : money(p.cash, 'Efectivo corregido', true);
         shift.openedAt ??= command.at;
         shift.authorizedBy = actor.id;
         opening.status = 'reviewed';
@@ -2100,9 +2280,7 @@ function applyCommandCore(
       }
       if (action === 'authorize') {
         assert(shift.status === 'open' && opening.status === 'review', 'La apertura ya fue autorizada.');
-        assert(!shift.reconcileClosingId, 'Aprueba primero el arqueo completo de apertura.');
         const counted = state.counts.find((count) => count.id === shift.openingCountId)?.cash;
-        if (counted !== undefined) shift.base = counted;
         opening.status = 'authorized';
         shift.openedAt ??= command.at;
         shift.authorizedBy = actor.id;
@@ -2248,6 +2426,9 @@ function applyCommandCore(
       const count: Count = {
         id: makeId('count'),
         kind: recordedKind,
+        ...(recordedKind === 'opening'
+          ? { morningReadings: captureMorningReadings(state, p.morningReadings) }
+          : {}),
         shiftId: shift.id,
         by: actor.id,
         at: command.at,
@@ -2280,6 +2461,7 @@ function applyCommandCore(
           count.paymentDifferences[key] = amount - count.expectedPayments[key];
         }
       }
+      count.openingVoidEventIds = [...new Set(state.stock.filter((m) => m.openingId).map((m) => m.eventId))];
       state.counts.push(count);
       ref = count.id;
       if (recordedKind === 'opening') {
@@ -2509,6 +2691,9 @@ function applyCommandCore(
             ]),
           ),
         };
+        count.openingVoidEventIds = [
+          ...new Set(state.stock.filter((m) => m.openingId).map((m) => m.eventId)),
+        ];
         state.counts.push(count);
       }
       flow.versions.push({
@@ -2796,6 +2981,7 @@ function applyCommandCore(
     }
     case 'create_order': {
       const shift = operating();
+      assertNewOrderTime(state, shift, p.origin === 'paper' && p.originalAt ? p.originalAt : command.at);
       const pricing = sourcePricing();
       const customerName = p.customerName === undefined ? '' : orderCustomerName(p.customerName);
       const lines = buildLines(p.lines, pricing);
@@ -2902,6 +3088,7 @@ function applyCommandCore(
         checkVersion(order);
         assert(order.status === 'open', 'El pedido ya se cerró.');
       } else {
+        assertNewOrderTime(state, shift, command.at);
         order = {
           id: p.orderId ? id(p.orderId) : makeId('order'),
           number: makeId('order').slice(0, 8).toUpperCase(),
@@ -3007,6 +3194,7 @@ function applyCommandCore(
       );
       assert(!shiftBlocksSales(shift), 'Completa el conteo del turno antes de registrar ventas.');
       const originalAt = text(p.originalAt, 'Hora original', 40);
+      assertNewOrderTime(state, shift, originalAt);
       assert(Number.isFinite(Date.parse(originalAt)) && originalAt <= receivedAt, 'Hora original inválida.');
       assert(
         originalAt >= (shift.openedAt ?? shift.requestedAt) &&
@@ -3599,6 +3787,35 @@ function applyCommandCore(
       break;
     }
     case 'report_damage': {
+      if (p.loss) {
+        const shift = state.shifts.find((s) => s.status === 'open');
+        assert(
+          actor.role === 'admin' || shift?.cashierId === actor.id,
+          'Solo el responsable del turno abierto o un admin puede reportar pérdidas.',
+          'FORBIDDEN',
+        );
+        const loss = prepareReportedLoss(state, p.loss, command.at);
+        if (loss.evidenceId) evidence(loss.evidenceId);
+        ref = makeId('reported-loss');
+        state.requests.push({
+          id: ref,
+          type: 'damage',
+          by: actor.id,
+          at: command.at,
+          status: 'pending',
+          article: Object.keys(loss.components)[0],
+          quantity: loss.components[Object.keys(loss.components)[0]],
+          notes: loss.reason + ' · ' + loss.description + ' · ' + loss.notes,
+          evidenceId: loss.evidenceId,
+          referenceId: shift?.id,
+          reportedLoss: loss,
+        });
+        notify(
+          'mermas',
+          `${loss.description} · ${loss.reason} · ${loss.from}–${loss.until}. Pendiente de aprobación.`,
+        );
+        break;
+      }
       assert(actor.online || actor.primary, 'El apoyo requiere conexión.');
       const article = text(p.article, 'Artículo', 100);
       assert(!article.startsWith('supply:'), 'Registra la diferencia de este insumo mediante un conteo.');
@@ -3726,7 +3943,12 @@ function applyCommandCore(
         order.status = p.approve === true ? 'voided' : 'paid';
         order.version++;
       }
-      if (request.type === 'damage' && p.approve === true)
+      if (request.reportedLoss) {
+        assert(request.by !== actor.id, 'Otro administrador debe aprobar tu reporte.', 'FORBIDDEN');
+        if (p.approve === true)
+          for (const [article, n] of Object.entries(request.reportedLoss.components))
+            movement(article, -n, 'reported_loss', request.id, article, receivedAt);
+      } else if (request.type === 'damage' && p.approve === true)
         movement(request.article!, -request.quantity!, 'approved_damage', request.id);
       if (request.type === 'courtesy_excess')
         assert(request.by !== actor.id, 'Otra persona debe autorizar el exceso de cortesías.');
@@ -3902,6 +4124,10 @@ function applyCommandCore(
           articles(state).some((x) => x.id === article),
           'Artículo desconocido.',
         );
+        assert(
+          !settings.v4Enabled || !candies(state).some((c) => c.id === article),
+          'La compra de dulces debe registrarse por paquetes cerrados.',
+        );
         const count = quantity(v.quantity);
         assert(
           !settings.v4Enabled || article.startsWith('liquid:') || Number.isInteger(count),
@@ -3942,7 +4168,7 @@ function applyCommandCore(
           id: makeId('purchase-expense'),
           by: actor.id,
           at: command.at,
-          category: 'Insumos',
+          category: p.category == null ? 'Insumos' : text(p.category, 'Categoría de compra', 100),
           amount,
           source,
           locationId: source === 'treasury' ? p.locationId : undefined,
@@ -3953,6 +4179,13 @@ function applyCommandCore(
           shipmentId: ref,
           evidenceId: photo,
         };
+        if (settings.v4Enabled && p.category != null) {
+          const category = expenseCategories(state).find(
+            (c) => c.name === p.category && c.active !== false && c.group === 'Mercancía e insumos',
+          );
+          assert(category, 'Selecciona una categoría de mercancía e insumos.');
+          exp.classification = structuredClone(category);
+        }
         state.expenses.push(exp);
         state.shipments.at(-1)!.expenseId = exp.id;
         notify('gastos', `Compra registrada · $${amount}.`);
@@ -4097,7 +4330,18 @@ function applyCommandCore(
           const suffix = !batch && index === 0 ? '' : `:${sizeId}:${index}`;
           const packageId = makeId(`package${suffix}`);
           ref ??= packageId;
-          state.packages.push({ id: packageId, sizeId, units, openedAt: at, shiftId, by: actor.id });
+          state.packages.push({
+            id: packageId,
+            sizeId,
+            units,
+            openedAt: at,
+            shiftId,
+            by: actor.id,
+            openingEffect: {
+              eventId: command.id,
+              components: { ['package:' + sizeId]: -1, ['cup:' + sizeId]: units },
+            },
+          });
           movement(`package:${sizeId}`, -1, 'open_package', packageId, `package${suffix}`, at);
           movement(`cup:${sizeId}`, units, 'open_package', packageId, `cups${suffix}`, at);
         }
@@ -4106,6 +4350,18 @@ function applyCommandCore(
     }
     case 'open_bag': {
       const { shiftId, at } = inventoryOpening();
+      const machine =
+        machines(state).find((m) => m.id === p.machineId && m.flavorId === p.flavorId) ??
+        machines(state).find((m) => m.flavorId === p.flavorId);
+      if (p.machineId !== undefined)
+        assert(machine?.id === p.machineId, 'El tanque no corresponde al sabor.');
+      const reading = machine ? tankReading(machine, p.machineZone) : undefined;
+      if (p.machineZone !== undefined) assert(reading, 'Selecciona una zona de nivel válida.');
+      if (p.schemaVersion === 6)
+        assert(
+          !!reading || ['below_minimum', 'above_minimum', 'near_half'].includes(p.levelBefore),
+          'Indica cómo está el tanque antes de echar la bolsa.',
+        );
       const flavor = required(
         state.flavors.find((x) => x.id === p.flavorId),
         'Sabor',
@@ -4117,6 +4373,13 @@ function applyCommandCore(
         .filter((x) => !x.voidedAt && x.flavorId === flavor.id)
         .sort((a, b) => Date.parse(a.openedAt) - Date.parse(b.openedAt));
       const next = bags.find((x) => Date.parse(x.openedAt) > Date.parse(at));
+      const priorBags = bags
+        .filter(
+          (b) =>
+            Date.parse(b.openedAt) <= Date.parse(at) &&
+            (!b.exhaustedAt || Date.parse(b.exhaustedAt) > Date.parse(at)),
+        )
+        .map((b) => ({ id: b.id, exhaustedAt: b.exhaustedAt }));
       for (const bag of bags) {
         if (Date.parse(bag.openedAt) > Date.parse(at)) break;
         if (!bag.exhaustedAt || Date.parse(bag.exhaustedAt) > Date.parse(at)) bag.exhaustedAt = at;
@@ -4125,6 +4388,20 @@ function applyCommandCore(
       state.bags.push({
         id: ref,
         flavorId: flavor.id,
+        source: 'manual',
+        openingEffect: {
+          eventId: command.id,
+          components: { ['sealed_bag:' + flavor.id]: -1, ['liquid:' + flavor.id]: ounces },
+          priorBags,
+        },
+        tankReading: reading,
+        levelBefore: reading
+          ? reading.belowMinimum
+            ? 'below_minimum'
+            : 'above_minimum'
+          : ['below_minimum', 'above_minimum', 'near_half'].includes(p.levelBefore)
+            ? p.levelBefore
+            : 'unknown',
         ounces,
         openedAt: at,
         shiftId,
@@ -4155,6 +4432,17 @@ function applyCommandCore(
         cashier(actor, state, shift.id);
       else admin(actor);
       const category = text(p.category, 'Categoría', 60);
+      if (settings.v4Enabled)
+        assert(
+          expenseCategories(state).some(
+            (c) =>
+              c.name === category &&
+              c.active !== false &&
+              c.group !== 'Mercancía e insumos' &&
+              (actor.role === 'admin' || !c.adminOnly),
+          ),
+          'Selecciona una categoría activa. La mercancía se registra desde Compras y envíos.',
+        );
       if (source === 'cash') {
         assert(
           settings.v4Enabled

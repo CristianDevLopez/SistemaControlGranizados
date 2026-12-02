@@ -129,10 +129,11 @@ test('conserva el nombre editado al agregar, quitar productos y adiciones y sinc
 test('el administrador consulta exportación y avisos desde Configuración', async ({ page }) => {
   await enter(page, true);
   await nav(page, 'Configuración');
-  await page.getByRole('button', { name: 'Exportación, avisos y auditoría', exact: true }).click();
-  await page.locator('summary').filter({ hasText: 'Exportación, avisos y auditoría' }).click();
+  await page.getByRole('button', { name: 'Registros', exact: true }).click();
+  await page.getByRole('button', { name: 'Auditoría', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Avisos a administradores' })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Rastro de auditoría' })).toBeVisible();
+  await page.getByRole('button', { name: 'Exportación', exact: true }).click();
   const download = page.waitForEvent('download');
   await page.getByRole('button', { name: 'Exportar información', exact: true }).click();
   expect((await download).suggestedFilename()).toMatch(/^dexter-exportacion-.*\.zip$/);

@@ -1,3 +1,5 @@
+import { operatingDay, recordBusinessDate, OPERATING_DAY_LABEL } from '../domain/operating-day.ts';
+import { PerformanceReport } from './PerformanceReport.tsx';
 import { useState } from 'react';
 import { articles } from '../domain/engine.ts';
 import { businessDay, periodStart } from '../domain/business-date.ts';
@@ -7,6 +9,7 @@ import { useApp } from '../lib/store.tsx';
 import { Badge, Empty, FieldsForm, Modal, Panel, Stat, date, money, type Field } from './components.tsx';
 import { EvidenceButton } from './EvidenceButton.tsx';
 import { LiquidFortnightReport } from './LiquidFortnightReport.tsx';
+import { LiquidAlerts } from './LiquidAlerts.tsx';
 
 export function V4Mermas() {
   const app = useApp(),
@@ -16,6 +19,14 @@ export function V4Mermas() {
     [period, setPeriod] = useState('month'),
     [article, setArticle] = useState('');
   const [historical, setHistorical] = useState(false);
+  const [dateFrom, setDateFrom] = useState(''),
+    [dateTo, setDateTo] = useState('');
+  const inSelectedDays = (r: Request) => {
+    const day = recordBusinessDate(state, r);
+    return dateFrom || dateTo
+      ? (!dateFrom || day >= dateFrom) && (!dateTo || day <= dateTo)
+      : historical || day >= cutoff;
+  };
   const from = lossTrackingFrom(state);
   const [selected, setSelected] = useState<Request>(),
     [kind, setKind] = useState('product');
@@ -46,12 +57,13 @@ export function V4Mermas() {
         return remaining > 0 && recent ? [{ countId: c.id, articleId, remaining, recent }] : [];
       }),
     );
-  const cutoff = periodStart(businessDay(), period);
+  const cutoff = periodStart(operatingDay(state.settings[0]), period);
   const entries = state.requests.filter(
     (r) =>
       r.merma &&
       !r.merma.superseded &&
-      (historical ? !currentMerma(state, r) : currentMerma(state, r) && businessDay(r.at) >= cutoff) &&
+      (historical ? !currentMerma(state, r) : currentMerma(state, r)) &&
+      inSelectedDays(r) &&
       (type === 'Todas' || r.merma.type === type) &&
       (!article || r.merma.article === article) &&
       (status === 'all' ||
@@ -133,10 +145,75 @@ export function V4Mermas() {
   ];
   return (
     <div className="page-stack">
+      <p>{OPERATING_DAY_LABEL}</p>
+      <div className="form-grid">
+        <label>
+          Desde
+          <input
+            aria-label="Desde (día operativo)"
+            type="date"
+            value={dateFrom}
+            onChange={(e) => setDateFrom(e.target.value)}
+          />
+        </label>
+        <label>
+          Hasta
+          <input
+            aria-label="Hasta (día operativo)"
+            type="date"
+            value={dateTo}
+            onChange={(e) => setDateTo(e.target.value)}
+          />
+        </label>
+      </div>
+      <LiquidAlerts />
+      <PerformanceReport />
+      <Panel title="Correcciones de bolsas y paquetes">
+        <p>Estas correcciones no cuentan como pérdidas.</p>
+        <div className="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Fecha</th>
+                <th>Corrección</th>
+                <th>Artículo</th>
+                <th>Cantidad</th>
+              </tr>
+            </thead>
+            <tbody>
+              {state.stock
+                .filter(
+                  (m) =>
+                    ((m.reason === 'open_bag' || m.reason === 'open_candy') &&
+                      state.bags.some((b) => b.source === 'count' && b.openedAt === m.at)) ||
+                    ['open_bag_void', 'open_candy_void', 'open_package_void'].includes(m.reason),
+                )
+                .filter(
+                  (m) =>
+                    m.article.startsWith('sealed_bag:') ||
+                    m.article.startsWith('candy_pack:') ||
+                    m.article.startsWith('package:'),
+                )
+                .map((m) => (
+                  <tr key={m.id}>
+                    <td>{date(m.at)}</td>
+                    <td>
+                      {m.article.startsWith('candy_pack:')
+                        ? 'Corrección de paquetes'
+                        : 'Corrección de bolsas'}
+                    </td>
+                    <td>{articles(state).find((a) => a.id === m.article)?.name}</td>
+                    <td>{m.quantity}</td>
+                  </tr>
+                ))}
+            </tbody>
+          </table>
+        </div>
+      </Panel>
       {from && (
         <div className="notice info">
           <p>
-            El conteo de mermas empieza el {from.split('-').reverse().join('/')} (hora de Colombia). El
+            El registro de pérdidas empieza el {from.split('-').reverse().join('/')} (hora de Colombia). El
             historial anterior se conserva por separado.
           </p>
           <button className="button secondary" onClick={() => setHistorical(!historical)}>
@@ -146,14 +223,14 @@ export function V4Mermas() {
       )}
       {historical && <h2>Historial anterior al reinicio · solo consulta</h2>}
       <div className="stats-grid">
-        <Stat label="Mermas del período" value={money(total)} />
+        <Stat label="Pérdidas del período" value={money(total)} />
         <Stat label="Recuperado" value={money(recovered)} />
         <Stat label="Pérdida neta" value={money(total - recovered)} />
         <Stat label="Abiertas" value={String(open)} />
       </div>
       {entries.some((r) => r.merma!.costMissing) && (
         <p className="notice warning">
-          Hay mermas con costos históricos pendientes. Los importes incluyen solo los componentes con costo
+          Hay pérdidas con costos históricos pendientes. Los importes incluyen solo los componentes con costo
           registrado.
         </p>
       )}
@@ -170,12 +247,12 @@ export function V4Mermas() {
                 setSurplus(hint.countId);
               }}
             >
-              Vincular a la merma
+              Vincular a la pérdida
             </button>
           </div>
         ))}
       <div className="tabs">
-        {['Todas', 'Cierre', 'Efectivo', 'Transporte', 'Daños', 'Dulces'].map((value) => (
+        {['Todas', 'Cierre', 'Efectivo', 'Transporte', 'Daños', 'Dulces', 'Reportadas'].map((value) => (
           <button key={value} className={type === value ? 'active' : ''} onClick={() => setType(value)}>
             {value}
           </button>
@@ -195,10 +272,14 @@ export function V4Mermas() {
       </div>
       <div className="table-toolbar">
         <select
-          aria-label="Período de mermas"
+          aria-label="Período de pérdidas y recuperaciones"
           disabled={historical}
           value={period}
-          onChange={(e) => setPeriod(e.target.value)}
+          onChange={(e) => {
+            setPeriod(e.target.value);
+            setDateFrom('');
+            setDateTo('');
+          }}
         >
           {[
             ['day', 'Día'],
@@ -255,7 +336,7 @@ export function V4Mermas() {
                 {money(merma.saleValue * merma.quantity)} · {merma.type}
               </p>
               <p>
-                {date(r.at)} · {profiles.find((p) => p.id === r.by)?.name} ·{' '}
+                {date(r.at)} ·{' '}
                 {merma.shiftId
                   ? 'Turno ' + merma.shiftId.slice(0, 8)
                   : 'Registro ' + merma.sourceId.slice(0, 8)}
@@ -273,9 +354,19 @@ export function V4Mermas() {
               </button>
               <details>
                 <summary>Historia completa</summary>
+                {merma.reportedLossId &&
+                  (() => {
+                    const loss = state.requests.find((x) => x.id === merma.reportedLossId)?.reportedLoss;
+                    return loss ? (
+                      <p>
+                        {loss.reason} · {date(loss.from)}–{date(loss.until)} · {loss.notes}{' '}
+                        {loss.evidenceId && <EvidenceButton id={loss.evidenceId} />}
+                      </p>
+                    ) : null;
+                  })()}
                 {merma.history.map((h, i) => (
                   <p key={i}>
-                    {date(h.at)} · {profiles.find((p) => p.id === h.by)?.name ?? h.by} · {h.notes}
+                    {date(h.at)} · {h.notes}
                   </p>
                 ))}
                 {merma.recoveries.map((h) => (
@@ -289,7 +380,7 @@ export function V4Mermas() {
           );
         })
       ) : (
-        <Empty title="Sin mermas en este filtro" />
+        <Empty title="Sin pérdidas en este filtro" />
       )}
       {!historical && (type === 'Todas' || type === 'Transporte') && (
         <Panel title="Recepciones por revisar">
@@ -339,7 +430,7 @@ export function V4Mermas() {
         </Panel>
       )}
       {selected && (
-        <Modal title="Conciliar merma" onClose={() => setSelected(undefined)}>
+        <Modal title="Conciliar pérdida" onClose={() => setSelected(undefined)}>
           <label className="field">
             Acción
             <select value={kind} onChange={(e) => setKind(e.target.value)}>

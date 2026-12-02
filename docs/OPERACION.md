@@ -9,6 +9,60 @@
 
 ## Vercel
 
+### 1 de diciembre · Dexter v6.3 anulaciones, inventario y arqueos
+
+Publicada la entrega conjunta V63-01 a V63-06. Las bolsas y paquetes pueden solicitar anulación por unidad, con motivo y aprobación de otro administrador conectado. Se revierten las cantidades originales y se conservan apertura, responsables, conteos y movimientos. Inventario incorpora cuatro acciones explicadas, aperturas del turno y pestañas administrativas persistentes. Caja agrupa arqueos y cierre; los arqueos programados permiten editar/quitar y la apertura personalizada pide exclusivamente los artículos seleccionados. La revisión global compara contado, esperado y diferencia antes de aprobar o rechazar. Ver [validación y operación v6.3](V63-VALIDACION.md).
+
+Web `dpl_gNJuey411r9wWhvdND6AAbYwGU8h`, bundle `/assets/index-CI7uHlLJ.js`, función `dexter` versión **58**. La migración compatible `20261202011850_dexter_v63_opening_voids` está aplicada. Telegram sigue **apagado**, con `dexter-v4-minute` inactivo. Las huellas de las 12 colecciones del negocio resultaron idénticas antes de la migración y después de publicar. Las tres aperturas del incidente permanecen sin anular y elegibles al finalizar la comprobación; sus responsables deben solicitar y aprobar las correcciones. Los cuatro avisos ya cerrados conservaron su estado.
+
+Pasaron **494 pruebas en 67 archivos**, **15 casos nuevos de navegador** en escritorio/iPhone/Android y **30 regresiones de operación**, incluidas sincronización entre equipos, timeout y actualización PWA con pendientes. La primera ronda conjunta tuvo cuatro fallos de espera en los nuevos ensayos móviles; se corrigieron sus ayudas de navegación y los 15 casos completos aprobaron al repetir. TypeScript, compilación, Deno, formato y comprobación de diferencias correctos. El primer candidato de publicación omitía dependencias de compilación en `tests`; se completó la copia y el candidato final compiló y se verificó antes de promoverlo.
+
+Se verificaron candidato, dominio público, PWA, salud, CORS, bloqueo anónimo y acceso público sin errores de navegador ni desbordamiento en tres dispositivos. Los **37 módulos TypeScript** descargados del servidor publicado coinciden byte por byte con la fuente congelada. Se retiró el bypass temporal de verificación y se comprobó que quedan cero. Los asesores de seguridad conservan únicamente las dos advertencias anteriores de configuración de Auth.
+
+Fuente congelada y manifiesto SHA-256 en `.local/v63-release` y `.local/v63-release-manifest.json`; servidor anterior en `.local/v63-server-before`, publicado en `.local/v63-server-published`. Para recuperar la web anterior, `npx vercel rollback dpl_6uyknWSD62EZVufxbmRUwiNZ2gbj --yes --scope crisdevlopez`. Para recuperar la función anterior, desplegar desde `.local/v63-server-before` y repetir `scripts/verify-release.ps1`. La migración conserva compatibilidad con ambas versiones; no retirar el arreglo de permisos de Telegram.
+
+### 1 de diciembre · Telegram desactivado por solicitud del titular
+
+A las 20:08 de Colombia se registró el comando `776494a4-6121-4a70-8eda-cada3929f2f7` (`v4/configure`) de Cristian López, con `telegram.enabled=false`. Se verificaron el interruptor persistido, `dexter-v4-minute` inactivo, cero locales en `telegram_branches`, contexto desactivado y colas de envíos/resoluciones vacías. Se conservan grupos, reglas, histórico y configuración; no se modificó inventario ni dinero. La desactivación no demuestra por sí sola la causa del consumo anterior.
+
+El primer intento desde la app falló por `permission denied for table job`. Se aplicó la migración compatible `20261202010434_dexter_telegram_scheduler_permissions`: el disparador usa `cron.alter_job` en vez de escribir directamente en el catálogo protegido de pg_cron. Once pruebas aprobadas, incluida una reproducción con rol sin UPDATE al catálogo. En ese momento la web y la función permanecieron en v6.2; posteriormente se publicó v6.3 manteniendo el apagado. Evidencia privada: `.local/telegram-off-verification.json`.
+
+### 1 de diciembre · Dexter v6.2 día operativo
+
+Publicados V62-01 a V62-04: día operativo de Colombia con corte inicial 06:00, reportes y CSV por día operativo, vencimiento de turnos con cobro de pendientes y configuración del corte con aprobación independiente. El resumen de Telegram queda a las **06:00 del día siguiente**, incluyendo la madrugada y marcando el resultado parcial si sigue abierto un turno. Ver [validación v6.2](V62-VALIDACION.md).
+
+Web `dpl_6uyknWSD62EZVufxbmRUwiNZ2gbj`, bundle `/assets/index-BcJ-1QNI.js`, función **57**. Aplicada la migración compatible `20261201202108_dexter_v62_operating_day`, con respaldo privado de los registros anteriores y conservación de fechas reales. Pasaron **474 pruebas**, TypeScript, compilación, Deno, formato y **45 casos de navegador** en escritorio, iPhone y Android. Candidato, dominio público, PWA y API verificados; acceso público comprobado en los tres perfiles. Los **36 módulos** descargados del servidor coinciden con la fuente fija `.local/v62-release`. Bypass temporal retirado; cero entradas comprobadas.
+
+Las huellas de negocio coinciden antes y después en 12 colecciones, incluidos 707 pedidos, 559 pagos, 20 turnos, 61 conteos y 3173 movimientos. Se preservó el turno que se abrió durante el desarrollo. No se activó inventario ni se crearon arqueos o aprobaciones. Los asesores de seguridad no variaron. Recuperación: web anterior `dpl_HpPMAFcqWbL65MmU7qxkUxg75yF9` y función **56** en `.local/v62-server-before`; conservar movimientos posteriores al reparar metadatos.
+
+### 1 de diciembre · Dexter v6.1 completa
+
+Publicados los 13 requisitos restantes, con trazabilidad completa V61-00 a V61-16 en [validación v6.1](V61-VALIDACION.md). Web `dpl_HpPMAFcqWbL65MmU7qxkUxg75yF9`, bundle `/assets/index-D1eIJz6x.js`, función **56**. Pasaron **464 pruebas** en 62 archivos, TypeScript, Deno, compilación, formato y **87 casos distintos de navegador** en escritorio, iPhone y Android, con revalidaciones de los casos corregidos. Incluyen PWA con pendientes, venta entre equipos, reintentos, permisos, tanques/rayas, lectura matutina, pérdidas y cierres. El acceso de la web pública también se comprobó en los tres perfiles, sin errores JavaScript ni desbordamiento horizontal.
+
+Se aplicaron `20261201184658_dexter_v61_reported_loss_approval` y `20261201193632_dexter_v61_scheduled_audit_activation`: validan aprobación independiente de pérdidas y activación por el cajero de una programación administrativa ya vencida. La segunda conserva la reserva al administrador de los arqueos manuales. Ambas mantienen los clientes y la cola anteriores.
+
+Candidato, dominio público, PWA y API verificados. Los **35 archivos TypeScript** descargados del servidor coinciden con la copia fija `.local/v61-rest-release`; bypass temporal retirado y cero entradas comprobadas. Los asesores de seguridad no variaron. Huellas intactas: 707 pedidos, 557 pagos, 968 entregas, 19 turnos, 59 conteos, 7 gastos, 3173 movimientos y configuración.
+
+No se activó inventario ni se crearon conteos o aprobaciones del negocio. Los diez tanques de 12 L se proponen juntos desde Configuración → Inventario → Tanques; las rayas reales se cargarán después de medirlas. El arqueo físico y las aprobaciones siguen a cargo de sus responsables. Un arqueo sorpresa programado se activa desde un cliente conectado cuando llega la hora y hay un turno disponible.
+
+Recuperación: web anterior `dpl_FhimN3WTBzXhh4dP3rVWXB4SDzDo`; servidor anterior **55** en `.local/v61-rest-server-before`. Las migraciones conservan compatibilidad con ambos. Las correcciones del negocio se revierten mediante nuevos movimientos registrados. Evidencia y definiciones SQL anteriores en [validación v6.1](V61-VALIDACION.md).
+
+### 1 de diciembre · v6.1 conciliación y privacidad
+
+Publicados V61-02, V61-03 y V61-04, junto al hotfix V61-00: web `dpl_FhimN3WTBzXhh4dP3rVWXB4SDzDo`, bundle `/assets/index-Cn8_7KF8.js`, función **55**. Pasaron 443 pruebas, TypeScript, Deno, compilación y 24 casos de navegador (escritorio/iPhone/Android), incluida PWA con pendientes, timeout sin duplicación y venta entre equipos. Candidato, dominio público, PWA y API verificados; 31 módulos del servidor coinciden con la fuente; bypass temporal retirado. Sin migraciones ni movimientos de negocio. Esta entrega fue parcial; la entrega final se documenta en [seguimiento v6.1](V61-VALIDACION.md).
+
+### 1 de diciembre · hotfix v6.1 de gastos
+
+Publicado V61-00: `dpl_8NsxdLfrSRwhQgMkDgcc7J3ML6PY`, bundle `/assets/index-Tvbn0FMA.js`. Pasaron TypeScript, compilación, 439 pruebas y seis casos de navegador en escritorio, iPhone y Android. Candidato, dominio público, PWA y API verificados; bypass retirado y comprobado. Sin migraciones ni cambios de inventario. Ver [seguimiento v6.1](V61-VALIDACION.md).
+
+### 1 de diciembre · Dexter v6
+
+Publicados los requisitos V6-01 a V6-41; ver [validación y prueba del cliente](V6-VALIDACION.md). Producción final: `dpl_G6n2J2KrQCYUYAUkM7Kr2JNFus7D`, bundle `/assets/index-DuyS95Vj.js`, función `dexter` **54**. Se aplicaron las migraciones compatibles `20261201011330_dexter_v6_sync` y `20261201061917_dexter_staff_pin_change`. Pasaron 438 pruebas automatizadas, TypeScript, Deno, compilación y pruebas de navegador en escritorio, iPhone y Android, incluidos PWA con pendientes, ventas entre equipos y reintentos sin duplicados. Candidato, dominio público, PWA, API y 31 módulos descargados del servidor verificados. Bypass temporales retirados y comprobados.
+
+Se conservaron las huellas de pedidos, pagos, entregas, turnos, conteos, gastos, inventario y configuración. Las recetas solicitadas, las categorías nuevas y la reclasificación de Claudia/Frolix quedaron como tres propuestas reales de Cristian López en **Revisiones → Otros admins**, cada una pendiente de otro administrador. La publicación no activa la referencia física: `v5.activatedAt` sigue vacío hasta que se realice y apruebe el arqueo global. Copia anterior del servidor: `.local/v6-before-20261201`; copia publicada verificada: `.local/v6-published-20261201`; fuente final: `.local/v6-release-final-20261201`. Web previa al inicio: `dpl_GSb1oNtunrSVszAPXfquhyALC3Au`.
+
+La sincronización protocolo 6 consulta deltas por revisión y conserva comandos antiguos y la cola offline. La auditoría y las versiones antiguas de parámetros se cargan por páginas al abrir sus pantallas. En el ensayo aislado de 10.000 registros, una respuesta sin cambios pesó 1.215 bytes y la actualización tras una venta 8.110 bytes frente a 5.617.270 del estado completo (JSON sin comprimir; no consumo facturado). El conector no permitió leer los logs de producción; queda pendiente la observación operativa de tiempos de espera y consumo real.
+
 ### 30 de noviembre · conciliación de sincronización
 
 Publicados la función `dexter` **53** y el despliegue `dpl_DbmRZ1oVM56aqjZde26dCKPotgdf`, bundle `/assets/index-B99pEmpr.js`. Se verificaron candidato, dominio público, PWA, salud y los **31 archivos descargados** del servidor; coinciden con el código validado. El bypass temporal se retiró y verificó. No se aplicaron migraciones.
@@ -165,7 +219,7 @@ La función `dexter_superadmin` reclama la reserva y crea el perfil en una trans
 
 En **Turno y caja → Iniciar caja**, un admin con conexión indica la base inicial y confirma. El turno queda abierto y autorizado por ese mismo usuario; a continuación se presenta el conteo de apertura. Si existe un saldo físico anterior, se utiliza ese saldo en lugar de reemplazarlo con una base nueva.
 
-Esto también funciona desde Superadministrador y desde su vista Administrador, sin registrar una caja física. El admin puede cobrar, contar y cerrar su propio turno conectado, incluso tras volver a ingresar con su cuenta. Las operaciones conservan el usuario y la sesión real que las hizo. Solo puede existir un turno abierto, solicitado o provisional a la vez **por local**; un admin no pasa a ser cajero del turno de otra persona por tener ese rol. Ver [locales y mensualidades](MULTILOCALES.md) para selección, solicitudes y gestión del desarrollador.
+Esto también funciona desde Superadministrador y desde su vista Administrador, sin registrar una caja física. El admin puede cobrar, contar y cerrar su propio turno conectado, incluso tras volver a ingresar con su cuenta. Las operaciones conservan el usuario y la sesión real que las hizo. Puede haber varias solicitudes de turno pendientes; al autorizar una se rechazan las demás con motivo. Solo puede existir un turno abierto o provisional a la vez **por local**; un admin no pasa a ser cajero del turno de otra persona por tener ese rol. Ver [locales y mensualidades](MULTILOCALES.md) para selección, solicitudes y gestión del desarrollador.
 
 El encargado sigue solicitando apertura desde el equipo principal para que un admin la autorice. La contingencia offline conserva el registro del equipo principal y la autorización presencial existente; abrir directamente como admin requiere conexión.
 
@@ -194,7 +248,7 @@ La respuesta a la solicitud es genérica, exista o no la cuenta. Se manejan lím
 
 ## Telegram
 
-El bot y Dexter’s · Admins ya están configurados. En **Configuración → Avisos de Telegram** se editan grupos, destinos por tipo y hora colombiana del resumen, y se prueba el envío. **Configuración → Exportación, avisos y auditoría** muestra estados y reintentos; Hoy destaca los fallidos. Cada ciclo se detiene tras cinco fallos y requiere reintento manual. El servidor reserva intervalos por grupo, guarda los identificadores y edita el aviso al resolver el caso, con respuesta sin sonido. Los enviados se retiran a los 90 días; los fallidos conservan el error sin el token. Las aprobaciones se realizan dentro de Dexter.
+El bot y Dexter’s · Admins ya están configurados. En **Configuración → Avisos → Telegram** se editan grupos, destinos por tipo y hora colombiana del resumen, y se prueba el envío. **Configuración → Registros → Auditoría** muestra estados y reintentos; Hoy destaca los fallidos. Cada ciclo se detiene tras cinco fallos y requiere reintento manual. El servidor reserva intervalos por grupo, guarda los identificadores y edita el aviso al resolver el caso, con respuesta sin sonido. Los enviados se retiran a los 90 días; los fallidos conservan el error sin el token. Las aprobaciones se realizan dentro de Dexter.
 
 Para renovar la credencial privada del programador y reinstalar el cron, ejecutar `python scripts/setup-v4-scheduler.py` con la CLI autenticada en el proyecto. No hace falta acceder al token del bot.
 

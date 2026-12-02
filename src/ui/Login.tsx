@@ -17,6 +17,85 @@ function consumeActivationToken() {
   if (token) window.history.replaceState(null, '', window.location.pathname + window.location.search);
   return token ?? '';
 }
+export function PinChange() {
+  const app = useApp();
+  const [pin, setPin] = useState('');
+  const [confirmation, setConfirmation] = useState('');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const submit = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!/^\d{6}$/.test(pin)) return setError('Usa un PIN nuevo de seis dígitos.');
+    if (pin !== confirmation) return setError('Los PIN no coinciden.');
+    setBusy(true);
+    setError('');
+    try {
+      await api('users/change-pin', { pin });
+      if (app.data) await cacheLocalPin(pin, app.data.actor.id);
+      await app.load();
+      app.toast('PIN actualizado. Ya puedes usar Dexter.');
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="login-page">
+      <div className="login-intro">
+        <img src="/LogoDexterTaraza.jpeg" alt="" />
+        <span className="eyebrow">DEXTER’S GRANIZADOS · TARAZÁ</span>
+        <h1>Actualiza tu PIN.</h1>
+        <p>Este cambio protege tu acceso personal en la tableta compartida.</p>
+      </div>
+      <section className="login-card">
+        <div className="login-icon">
+          <ShieldCheck size={26} />
+        </div>
+        <h2>Cambia tu PIN para continuar</h2>
+        <p>El administrador te asignó un PIN temporal. Nadie más verá el nuevo PIN.</p>
+        <form className="login-form" onSubmit={submit}>
+          <label>
+            PIN nuevo
+            <input
+              name="pin"
+              type="password"
+              inputMode="numeric"
+              pattern="[0-9]{6}"
+              maxLength={6}
+              autoComplete="new-password"
+              value={pin}
+              onChange={(event) => setPin(event.target.value.replace(/\D/g, '').slice(0, 6))}
+              required
+            />
+          </label>
+          <label>
+            Repite el PIN nuevo
+            <input
+              name="confirmation"
+              type="password"
+              inputMode="numeric"
+              pattern="[0-9]{6}"
+              maxLength={6}
+              autoComplete="new-password"
+              value={confirmation}
+              onChange={(event) => setConfirmation(event.target.value.replace(/\D/g, '').slice(0, 6))}
+              required
+            />
+          </label>
+          {error && (
+            <div className="form-error" role="alert">
+              {error}
+            </div>
+          )}
+          <button className="button primary full" disabled={busy} type="submit">
+            {busy ? 'Guardando…' : 'Guardar PIN y entrar'}
+          </button>
+        </form>
+      </section>
+    </div>
+  );
+}
 export function Login({ onRecover }: { onRecover: () => void }) {
   const app = useApp();
   const [activation, setActivation] = useState(consumeActivationToken);

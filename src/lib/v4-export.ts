@@ -1,3 +1,4 @@
+import { recordBusinessDate, shiftBusinessDate } from '../domain/operating-day.ts';
 import { businessDay, rangeError } from '../domain/business-date.ts';
 import { hasAlcohol, lineFlavorIds } from '../domain/flavors.ts';
 import { isSale, salePayments } from '../domain/payment-methods.ts';
@@ -60,8 +61,8 @@ export function exportRange(state: State, range?: ExportRange): State {
     'packages',
     'bags',
   ] as const) {
-    const rows = (state[key] as unknown as Record<string, unknown>[]).filter((row) =>
-      inside((row.paidAt ?? row.at ?? row.openedAt ?? row.createdAt) as string | undefined),
+    const rows = (state[key] as unknown as Record<string, unknown>[]).filter(
+      (row) => recordBusinessDate(state, row) >= range.from && recordBusinessDate(state, row) <= range.to,
     );
     Object.assign(selected, { [key]: rows });
   }
@@ -83,13 +84,21 @@ export function exportRange(state: State, range?: ExportRange): State {
     ...selected.counts.flatMap((c) => (c.shiftId ? [c.shiftId] : [])),
     ...selected.expenses.flatMap((e) => (e.shiftId ? [e.shiftId] : [])),
   ]);
-  selected.shifts = state.shifts.filter((s) => inside(s.openedAt ?? s.requestedAt) || shifts.has(s.id));
+  selected.shifts = state.shifts.filter(
+    (s) =>
+      (shiftBusinessDate(state, s) >= range.from && shiftBusinessDate(state, s) <= range.to) ||
+      shifts.has(s.id),
+  );
   return selected;
 }
 export function salesDetail(state: State, range?: ExportRange) {
   const inside = (at: string) => !range || (businessDay(at) >= range.from && businessDay(at) <= range.to);
   return state.orders
-    .filter((o) => isSale(o) && inside(o.paidAt!))
+    .filter(
+      (o) =>
+        isSale(o) &&
+        (!range || (recordBusinessDate(state, o) >= range.from && recordBusinessDate(state, o) <= range.to)),
+    )
     .flatMap((order) => {
       const count = order.lines.reduce((n, l) => n + l.quantity, 0),
         lineSum = order.lines.reduce((n, l) => n + lineTotal(l), 0);
@@ -164,6 +173,7 @@ export function salesDetail(state: State, range?: ExportRange) {
             ? cup + liquidCost + beer * (line.recipe?.beers ?? size?.beers ?? 0) + candyCost
             : null;
           return {
+            businessDate: recordBusinessDate(state, order),
             fecha_hora_colombia: colombiaDate(order.paidAt!),
             fecha_hora_utc: order.paidAt,
             numero_pedido: order.number,
@@ -216,6 +226,7 @@ export function v4ExportRows(state: State, range?: ExportRange) {
       .filter((r) => r.merma && !r.merma.superseded)
       .map((r) => ({
         id: r.id,
+        businessDate: recordBusinessDate(state, r),
         fecha_utc: r.at,
         fecha_colombia: colombiaDate(r.at),
         ...r.merma,
@@ -232,6 +243,7 @@ export function v4ExportRows(state: State, range?: ExportRange) {
     ),
     gastos_clasificados: selected.expenses.map((e) => ({
       ...localDates(e as unknown as Record<string, unknown>),
+      businessDate: recordBusinessDate(state, e),
       grupo: e.classification?.group,
       categoria: e.classification?.name ?? e.category,
       costo_o_gasto: e.classification?.nature,

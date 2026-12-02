@@ -312,8 +312,8 @@ it('la venta Bomba explica el vaso y el efectivo y su rechazo revierte también 
     admin,
   ).state;
   expect(s.shifts[0].v4Reviews?.at(-1)?.count).toMatchObject({ difference: 0, differences: { [cup]: 0 } });
-  expect(s.orders.at(-1)).toMatchObject({ addedAtClosing: true, lines: [{ bomba: true }] });
-  expect(stockBalances(s)['supply:minichicles']).toBe(-1);
+  expect(s.orders.at(-1)).toBeUndefined();
+  expect(stockBalances(s)).toEqual(baseline);
   s = run(
     s,
     'v4',
@@ -321,7 +321,7 @@ it('la venta Bomba explica el vaso y el efectivo y su rechazo revierte también 
     other,
   ).state;
   expect(stockBalances(s)[cup]).toBe(baseline[cup]);
-  expect(stockBalances(s)['supply:minichicles']).toBe(0);
+  expect(stockBalances(s)['supply:minichicles']).toBe(baseline['supply:minichicles']);
 });
 it('recupera un vaso ya contado sin sumar inventario dos veces y devuelve sus componentes', () => {
   let s = ready();

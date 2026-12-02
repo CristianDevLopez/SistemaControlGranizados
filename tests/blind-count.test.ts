@@ -99,10 +99,12 @@ it('pausa la apertura tras el recuento y notifica, hasta que un admin autoriza o
   expect(() => order(initial)).toThrow(/ventas están en pausa/);
   const first = run(initial, 'submit_blind_count', payload);
   expect(first.result.code).toBe('COUNT_RECOUNT');
-  expect(first.state.notifications).toHaveLength(0);
+  expect(first.state.notifications).toHaveLength(1);
+  expect(first.state.notifications[0].text).toMatch(/conteo 1/);
   const second = run(first.state, 'submit_blind_count', { ...payload, attempt: 2 });
   expect(second.result.code).toBe('COUNT_REVIEW');
-  expect(second.state.notifications).toMatchObject([{ channel: 'mermas', status: 'pending' }]);
+  expect(second.state.notifications).toHaveLength(2);
+  expect(second.state.notifications[1]).toMatchObject({ channel: 'mermas', status: 'pending' });
   expect(() => order(second.state)).toThrow(/ventas están en pausa/);
 
   const authorized = run(

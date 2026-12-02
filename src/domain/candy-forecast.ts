@@ -27,13 +27,18 @@ export function inventoryForecast(
           'open_supply',
           'open_package',
           'open_bag',
+          'open_bag_void',
+          'open_candy_void',
+          'open_package_void',
           ...(state.settings[0].v5?.activatedAt ? ['open_candy', 'audit_adjustment'] : []),
         ].includes(m.reason) &&
-        m.quantity < 0 &&
+        (['open_bag_void', 'open_candy_void', 'open_package_void'].includes(m.reason)
+          ? m.quantity > 0
+          : m.quantity < 0) &&
         Date.parse(m.at) >=
           Math.max(today - 28 * 86400000, Date.parse(state.settings[0].v5?.activatedAt ?? '1970-01-01')),
     );
-    const total = -recent.reduce((n, m) => n + m.quantity, 0);
+    const total = Math.max(0, -recent.reduce((n, m) => n + m.quantity, 0));
     const observed = recent.length
       ? Math.min(
           28,

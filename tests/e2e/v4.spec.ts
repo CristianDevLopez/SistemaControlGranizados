@@ -53,7 +53,8 @@ test('el admin configura dulces, busca todas las existencias y exporta un rango 
 }) => {
   await login(page);
   await nav(page, 'Configuración');
-  await page.getByRole('button', { name: 'Dulces y categorías', exact: true }).click();
+  await page.locator('.main-content').getByRole('button', { name: 'Inventario', exact: true }).click();
+  await page.getByRole('button', { name: 'Dulces (presentaciones)', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Dulces', exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Agregar dulce', exact: true }).click();
   const form = page.getByRole('dialog').filter({ has: page.getByRole('heading', { name: 'Agregar dulce' }) });
@@ -70,8 +71,8 @@ test('el admin configura dulces, busca todas las existencias y exporta un rango 
   await page.getByRole('textbox', { name: 'Buscar en todo el inventario' }).fill('caramelo');
   await expect(page.getByRole('row').filter({ hasText: 'Caramelo de prueba' })).toBeVisible();
   await nav(page, 'Configuración');
-  await page.getByRole('button', { name: 'Exportación, avisos y auditoría', exact: true }).click();
-  await page.locator('summary').filter({ hasText: 'Exportación, avisos y auditoría' }).click();
+  await page.getByRole('button', { name: 'Registros', exact: true }).click();
+  await page.getByRole('button', { name: 'Exportación', exact: true }).click();
   await page.getByLabel('Desde (Colombia)').fill('2026-10-01');
   await page.getByLabel('Hasta (Colombia)').fill('2026-11-28');
   const download = page.waitForEvent('download');
@@ -122,10 +123,10 @@ test('la pista explica la apertura y deja la propuesta para otro administrador',
 test('Mermas muestra las cuatro cifras y Telegram permite editar el destino', async ({ page }) => {
   await login(page);
   await nav(page, 'Revisiones');
-  await page.getByRole('button', { name: 'Mermas', exact: true }).click();
+  await page.getByRole('button', { name: 'Pérdidas y recuperaciones', exact: true }).click();
   await expect(page.getByText('Pérdida neta', { exact: true })).toBeVisible();
   await nav(page, 'Configuración');
-  await page.getByRole('button', { name: 'Avisos de Telegram', exact: true }).click();
+  await page.getByRole('button', { name: 'Avisos', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Enviar mensaje de prueba', exact: true })).toBeVisible();
   await page.screenshot({
     path: '.local/v4-telegram-' + String(page.viewportSize()?.width) + '.png',
@@ -137,8 +138,8 @@ test('el reinicio de mermas separa el historial del conteo vigente', async ({ pa
   await request.post('http://127.0.0.1:5180/reset', { data: { v4: true, v4LossReset: true } });
   await login(page);
   await nav(page, 'Revisiones');
-  await page.getByRole('button', { name: 'Mermas', exact: true }).click();
-  const total = page.locator('.stat').filter({ hasText: 'Mermas del período' });
+  await page.getByRole('button', { name: 'Pérdidas y recuperaciones', exact: true }).click();
+  const total = page.locator('.stat').filter({ hasText: 'Pérdidas del período' });
   await expect(total).toContainText('100');
   await expect(total).not.toContainText('700');
   await expect(page.getByRole('button', { name: 'Conciliar', exact: true })).toHaveCount(1);
@@ -152,7 +153,7 @@ test('el reinicio de mermas separa el historial del conteo vigente', async ({ pa
   await page.reload();
   await expect(page.getByRole('heading', { name: 'Hagamos un gran día.' })).toBeVisible();
   await nav(page, 'Revisiones');
-  await page.getByRole('button', { name: 'Mermas', exact: true }).click();
+  await page.getByRole('button', { name: 'Pérdidas y recuperaciones', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Ver historial anterior al reinicio' })).toBeVisible();
   await expect(total).toContainText('100');
 });
@@ -271,7 +272,7 @@ test('el arqueo global cuenta máquinas y paquetes, conserva el primer intento y
     expect(final.settings[0].v5.activatedAt).toBeTruthy();
     expect(final.counts.filter((c: any) => c.global && !c.revisesId)).toHaveLength(2);
     await nav(reviewer, 'Inventario');
-    await reviewer.getByRole('button', { name: 'Abrir paquete de dulce', exact: true }).click();
+    await reviewer.getByRole('button', { name: 'Abrir paquetes de dulces', exact: true }).click();
     await reviewer.getByRole('dialog').getByRole('combobox').selectOption('supply:cintas');
     await reviewer.getByRole('dialog').getByRole('button', { name: 'Guardar', exact: true }).click();
     await expect(reviewer.getByRole('dialog')).toHaveCount(0);

@@ -77,30 +77,35 @@ describe('dashboard administrativo', () => {
       refunds: 4000,
     });
   });
-  it('incluye el día completo de Colombia sin arrastrar ventas del día siguiente', () => {
+  it('incluye el día operativo completo y conserva las horas reales', () => {
     const state = fixture();
     state.orders = [
-      '2026-10-23T04:59:59.999Z',
-      '2026-10-23T05:00:00.000Z',
-      '2026-10-24T04:59:59.999Z',
-      '2026-10-24T05:00:00.000Z',
-    ].map((paidAt) => sale({ paidAt }));
+      '2026-10-23T10:59:59.999Z',
+      '2026-10-23T11:00:00.000Z',
+      '2026-10-24T10:59:59.999Z',
+      '2026-10-24T11:00:00.000Z',
+    ].map((paidAt, i) =>
+      sale({ paidAt, businessDate: i === 0 ? '2026-10-22' : i === 3 ? '2026-10-24' : '2026-10-23' }),
+    );
     const data = dashboardData(state, filter);
     expect(data.tickets).toBe(2);
-    expect(data.hours[0].tickets).toBe(1);
-    expect(data.hours[23].tickets).toBe(1);
+    expect(data.hours[6].tickets).toBe(1);
+    expect(data.hours[5].tickets).toBe(1);
     expect(businessDay('2026-11-01T04:59:59Z')).toBe('2026-10-31');
   });
-  it('registra un reembolso por su fecha efectiva, aunque la venta sea de otro periodo', () => {
+  it('el reembolso conserva el día operativo del turno y su hora real queda intacta', () => {
     const state = fixture();
+    state.shifts[0].openedAt = '2026-10-22T14:00:00Z';
+    state.shifts[0].requestedAt = state.shifts[0].openedAt;
     state.orders = [sale({ id: 'order', status: 'voided', paidAt: '2026-10-22T16:00:00Z' })];
     state.payments = [payment({ at: '2026-10-22T16:00:00Z' }), payment({ type: 'refund', amount: -14000 })];
     expect(dashboardData(state, filter)).toMatchObject({
       amount: 0,
       tickets: 0,
       methods: [{ key: 'cash', amount: 0 }],
-      refunds: 14000,
+      refunds: 0,
     });
+    expect(dashboardData(state, { ...filter, from: '2026-10-22', to: '2026-10-22' }).refunds).toBe(14000);
   });
   it('filtra ventas, pagos y gastos por turno y conserva turnos vacíos', () => {
     const state = fixture();
@@ -199,7 +204,7 @@ describe('dashboard administrativo', () => {
   });
   it('rellena días sin ventas y compara con un intervalo anterior de igual duración', () => {
     const state = fixture();
-    state.orders = [sale({ paidAt: '2026-10-20T16:00:00Z' }), sale()];
+    state.orders = [sale({ paidAt: '2026-10-20T16:00:00Z', businessDate: '2026-10-20' }), sale()];
     const data = dashboardData(state, { ...filter, from: '2026-10-22', to: '2026-10-24' });
     expect(data.series.map((p) => p.tickets)).toEqual([0, 1, 0]);
     expect(data).toMatchObject({

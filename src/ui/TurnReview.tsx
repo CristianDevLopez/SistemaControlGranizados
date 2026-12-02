@@ -1,3 +1,6 @@
+import { OpeningVoidReview } from './OpeningVoids.tsx';
+import { GlobalCountExpected } from './V5Inventory.tsx';
+import { operatingDay, shiftBusinessDate, OPERATING_DAY_LABEL } from '../domain/operating-day.ts';
 import { V4Closing } from './V4Closing.tsx';
 import { orderedFlavors } from '../domain/flavors.ts';
 import { useState } from 'react';
@@ -62,7 +65,7 @@ export function TurnReview({ shiftId, onClose }: { shiftId?: string; onClose?: (
   const [history, setHistory] = useState('pending');
   const [error, setError] = useState('');
   const [period, setPeriod] = useState('all');
-  const [day, setDay] = useState(businessDay());
+  const [day, setDay] = useState(operatingDay(state.settings[0]));
   const [kind, setKind] = useState('all');
   const [status, setStatus] = useState('all');
   const [approvalCount, setApprovalCount] = useState<Count | null>(null);
@@ -95,8 +98,7 @@ export function TurnReview({ shiftId, onClose }: { shiftId?: string; onClose?: (
           : [];
       if (
         !dates.length ||
-        (period !== 'all' &&
-          !dates.some((at) => periodStart(businessDay(at), period) === periodStart(day, period)))
+        (period !== 'all' && periodStart(shiftBusinessDate(state, row), period) !== periodStart(day, period))
       )
         return false;
       if (status === 'review') return reviewIsPending(state, row);
@@ -152,7 +154,11 @@ export function TurnReview({ shiftId, onClose }: { shiftId?: string; onClose?: (
     (item) => item.id === (priorShift?.closingReview?.countId ?? priorShift?.closingCountId),
   );
   const openingCount = state.counts.find(
-    (item) => item.id === (shift?.blindOpening?.auditCountIds?.at(-1) ?? shift?.openingCountId),
+    (item) =>
+      item.id ===
+      (shift?.blindOpening?.auditCountIds?.at(-1) ??
+        shift?.openingCountId ??
+        shift?.blindOpening?.countIds?.at(-1)),
   );
   const updatedOpeningItems = openingCount
     ? approvedInventoryUpdatesSince(state, openingCount)
@@ -286,6 +292,7 @@ export function TurnReview({ shiftId, onClose }: { shiftId?: string; onClose?: (
             }
           >
             <div className="table-toolbar">
+              <p>{OPERATING_DAY_LABEL}</p>
               <label>
                 Período{' '}
                 <select value={period} onChange={(e) => setPeriod(e.target.value)}>
@@ -600,13 +607,18 @@ export function TurnReview({ shiftId, onClose }: { shiftId?: string; onClose?: (
                   .filter(
                     (request) =>
                       (archived || !inRehearsalPeriod(state, request.at)) &&
-                      ((request.type === 'shift_explanation' && request.referenceId === shift.id) ||
+                      ((request.openingVoid &&
+                        [...state.bags, ...state.packages].some(
+                          (b) => b.id === request.openingVoid!.openingId && b.shiftId === shift.id,
+                        )) ||
+                        (request.type === 'shift_explanation' && request.referenceId === shift.id) ||
                         (request.type === 'payment_change' &&
                           orders.some((order) => order.id === request.referenceId)) ||
                         (request.type === 'difference' &&
                           counts.some((count) => count.id === request.referenceId))),
                   )
                   .map((request) => {
+                    if (request.openingVoid) return <OpeningVoidReview key={request.id} request={request} />;
                     const payment = currentPayments(state.payments).find(
                       (item) => item.orderId === request.referenceId && item.amount > 0,
                     );
@@ -621,25 +633,33 @@ export function TurnReview({ shiftId, onClose }: { shiftId?: string; onClose?: (
                           {' · '}
                           {request.notes}
                         </p>
+                        {state.counts
+                          .filter((c) => c.global && c.id === request.referenceId)
+                          .map((c) => (
+                            <GlobalCountExpected key={c.id} countId={c.id} />
+                          ))}
                         {request.response && (
                           <p>
                             {request.response.notes} · {date(request.response.at)}
                           </p>
                         )}
                         {request.resolutionNotes && <p>{request.resolutionNotes}</p>}
-                        {!archived && request.type === 'difference' && request.status === 'pending' && (
-                          <button
-                            className="button small secondary"
-                            onClick={() =>
-                              void run('resolve_request', {
-                                requestId: request.id,
-                                approve: true,
-                              })
-                            }
-                          >
-                            Aceptar explicación · No mueve inventario ni plata
-                          </button>
-                        )}
+                        {!archived &&
+                          request.type === 'difference' &&
+                          !state.counts.some((c) => c.global && c.id === request.referenceId) &&
+                          request.status === 'pending' && (
+                            <button
+                              className="button small secondary"
+                              onClick={() =>
+                                void run('resolve_request', {
+                                  requestId: request.id,
+                                  approve: true,
+                                })
+                              }
+                            >
+                              Aceptar explicación · No mueve inventario ni plata
+                            </button>
+                          )}
                         {canReviewPayments &&
                           request.type === 'payment_change' &&
                           request.status === 'pending' && (
@@ -827,7 +847,7 @@ export function TurnReview({ shiftId, onClose }: { shiftId?: string; onClose?: (
               </details>
               {!archived && (
                 <div className="button-row">
-                  {openingReview === 'review' && (
+                  {['review', 'authorized'].includes(openingReview ?? '') && (
                     <>
                       {priorCount && (
                         <div className="notice info">
@@ -852,6 +872,23 @@ export function TurnReview({ shiftId, onClose }: { shiftId?: string; onClose?: (
                               title: 'Aprobar conteo de apertura',
                               command: 'review_blind_opening',
                               fields: [
+                                {
+                                  name: 'resolution',
+                                  label: 'Qué ocurrió',
+                                  type: 'select',
+                                  required: true,
+                                  options: [
+                                    { value: 'previous_shortage', label: 'Faltó desde el turno anterior' },
+                                    { value: 'count_error', label: 'El conteo de apertura estaba mal' },
+                                  ],
+                                },
+                                {
+                                  name: 'cash',
+                                  label: 'Efectivo realmente contado',
+                                  type: 'money',
+                                  value: openingCount.cash,
+                                  required: true,
+                                },
                                 ...Object.entries(openingCount.items)
                                   .filter(([key]) => !isLegacyCoolerArticle(key))
                                   .map(([key, value]): Field => ({
@@ -867,7 +904,32 @@ export function TurnReview({ shiftId, onClose }: { shiftId?: string; onClose?: (
                                     step: '1',
                                     required: !updatedOpeningItems.has(key),
                                   })),
-                                { ...note, required: false },
+                                ...Object.entries(openingCount.differences ?? {})
+                                  .filter(([, n]) => n > 0)
+                                  .map(([article]): Field => ({
+                                    name: 'reconcile:' + article,
+                                    label:
+                                      'Cruzar sobrante de ' +
+                                      (openingCount.itemLabels?.[article] ?? article) +
+                                      ' con pérdida abierta (opcional)',
+                                    type: 'select',
+                                    options: state.requests
+                                      .filter(
+                                        (r) =>
+                                          r.merma?.article === article &&
+                                          ['open', 'partial'].includes(r.merma.state),
+                                      )
+                                      .map((r) => ({
+                                        value: r.id,
+                                        label:
+                                          date(r.at) +
+                                          ' · ' +
+                                          (r.merma!.quantity -
+                                            r.merma!.recoveries.reduce((n, x) => n + x.quantity, 0)) +
+                                          ' pendiente',
+                                      })),
+                                  })),
+                                { ...note, required: true },
                               ],
                               payload: { shiftId: shift.id, action: 'approve_count' },
                             })
@@ -877,8 +939,8 @@ export function TurnReview({ shiftId, onClose }: { shiftId?: string; onClose?: (
                         </button>
                       )}
                       <button
+                        hidden={openingReview === 'authorized'}
                         className="button secondary"
-                        disabled={!!shift.reconcileClosingId}
                         onClick={() =>
                           void run('review_blind_opening', { shiftId: shift.id, action: 'authorize' })
                         }
@@ -903,21 +965,6 @@ export function TurnReview({ shiftId, onClose }: { shiftId?: string; onClose?: (
                         Pedir arqueo de apertura · No mueve inventario ni plata
                       </button>
                     </>
-                  )}
-                  {openingReview === 'authorized' && (
-                    <button
-                      className="button secondary"
-                      onClick={() =>
-                        setAction({
-                          title: 'Revisar diferencia de apertura',
-                          command: 'review_blind_opening',
-                          fields: [note],
-                          payload: { shiftId: shift.id, action: 'resolve' },
-                        })
-                      }
-                    >
-                      Cerrar revisión de apertura · No mueve inventario ni plata
-                    </button>
                   )}
                   {legacyOpeningNeedsReview(state, shift) && (
                     <button
@@ -1046,6 +1093,12 @@ export function TurnReview({ shiftId, onClose }: { shiftId?: string; onClose?: (
             fields={action.fields}
             onCancel={() => setAction(null)}
             onSubmit={async (values) => {
+              if (action.command === 'review_blind_opening')
+                values.reconcileTo = Object.fromEntries(
+                  Object.entries(values)
+                    .filter(([k, v]) => k.startsWith('reconcile:') && v)
+                    .map(([k, v]) => [k.slice(10), v]),
+                );
               const payload = { ...action.payload, ...values };
               if (typeof payload.method === 'string' && payload.method.startsWith('transfer:')) {
                 payload.accountId = payload.method.slice('transfer:'.length);

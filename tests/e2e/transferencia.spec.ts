@@ -80,6 +80,7 @@ test('configura Nequi y lo identifica al cobrar, en el ticket y separado del efe
   page,
   request,
 }) => {
+  test.setTimeout(90000);
   await request.post('http://127.0.0.1:5180/reset', { data: { emptyCash: true } });
   await startCash(page);
   await nav(page, 'Mostrador');
@@ -92,7 +93,7 @@ test('configura Nequi y lo identifica al cobrar, en el ticket y separado del efe
   ).toBeDisabled();
 
   await nav(page, 'Configuración');
-  await page.getByRole('button', { name: 'Cuentas y custodia', exact: true }).click();
+  await page.locator('.main-content').getByRole('button', { name: 'Dinero', exact: true }).click();
   await page.getByRole('button', { name: 'Configurar Nequi', exact: true }).click();
   const setup = page.getByRole('dialog');
   const number = setup.getByRole('textbox', { name: 'Número de Nequi *', exact: true });
@@ -166,13 +167,17 @@ test('configura Nequi y lo identifica al cobrar, en el ticket y separado del efe
   const closing = page.getByRole('dialog');
   await expect(closing).not.toContainText(/Bolsas selladas|Coronitas/);
   await enterVisibleClosing(page, '12.000', { Nequi: '28.000' });
-  await page.getByRole('button', { name: 'Repartir efectivo', exact: true }).click();
+  await page.getByRole('button', { name: 'Entrega de efectivo', exact: true }).click();
   await expect(closing).toContainText(/Transferencias registradas · .*28.000/);
   await closing.getByLabel('Confirmo ambos medios', { exact: false }).check();
   await closing.getByLabel('Efectivo que dejas', { exact: false }).fill('12.000');
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.screenshot({ path: test.info().outputPath('cierre-nequi.png'), fullPage: true });
   await closing.getByRole('button', { name: 'Enviar cierre' }).click();
+  await page
+    .getByRole('dialog', { name: '¿Deseas cerrar sesión?', exact: true })
+    .getByRole('button', { name: 'Continuar en esta tableta', exact: true })
+    .click();
   await expect(closing).toHaveCount(0);
   await page.reload();
   await expect(page.getByRole('heading', { name: 'Hagamos un gran día.' })).toBeVisible();

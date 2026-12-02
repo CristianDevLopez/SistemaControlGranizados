@@ -1,3 +1,4 @@
+import { mergeSnapshot, type DeltaSnapshot } from './incremental-sync.ts';
 import {
   createContext,
   useCallback,
@@ -225,6 +226,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     },
     [],
   );
+  const confirmedSnapshot = useRef<Snapshot | null>(null);
   const remember = useCallback(async (value: Snapshot) => {
     if (!value.actor.superAdmin) {
       preview.current = null;
@@ -242,6 +244,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setPreviewRole(null);
     setViewRole(null);
     current.current = null;
+    confirmedSnapshot.current = null;
     setData(null);
     setOutbox([]);
     setPhotosPending(0);
@@ -293,6 +296,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       if (!received) await ensureBranch();
       const result = received ?? (await snapshot());
       if ('unchanged' in result) return;
+      confirmedSnapshot.current = result;
       const entries = (await db.outbox.toArray())
         .filter((x) => belongsToBranch(x, result))
         .sort((a, b) => a.sequence - b.sequence);
@@ -364,9 +368,40 @@ export function AppProvider({ children }: { children: ReactNode }) {
   );
   const refresh = useCallback(
     async (full: boolean) => {
-      const result = await snapshot(full ? undefined : current.current?.revision);
+      const base = confirmedSnapshot.current;
+      const response = base
+        ? await api<
+            | DeltaSnapshot
+            | Snapshot
+            | {
+                unchanged: true;
+                actor: Snapshot['actor'];
+                revision: number;
+                serverAt: string;
+                access?: Snapshot['access'];
+                branch?: Snapshot['branch'];
+              }
+          >('sync?since=' + base.revision)
+        : await snapshot();
+      let result: Awaited<ReturnType<typeof snapshot>>;
+      if ('delta' in response) {
+        try {
+          result = mergeSnapshot(base!, response);
+        } catch {
+          result = await snapshot();
+        }
+      } else result = response;
       if (!('unchanged' in result)) {
         await load(result);
+        return;
+      }
+      if (
+        current.current &&
+        (result.actor.id !== current.current.actor.id ||
+          result.actor.role !== current.current.actor.role ||
+          result.actor.branchId !== current.current.actor.branchId)
+      ) {
+        await load();
         return;
       }
       if (result.access && current.current) {
@@ -544,7 +579,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
           const isOnline = online && navigator.onLine;
           const requiresOnline =
             options.onlineOnly ||
-            ONLINE_TYPES.has(type) ||
+            (ONLINE_TYPES.has(type) && !(type === 'v4' && payload.action === 'request_opening_void')) ||
+            (type === 'v4' && payload.action === 'review_opening_void') ||
             ((type === 'open_bag' || type === 'open_package') && payload.correction === true) ||
             (type === 'count' && payload.preview !== undefined) ||
             (type === 'request_shift' && snapshot.actor.role === 'admin' && isOnline) ||

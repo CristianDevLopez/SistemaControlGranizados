@@ -4,18 +4,19 @@ import { candies } from '../domain/v4-catalog.ts';
 import { inventoryForecast } from '../domain/candy-forecast.ts';
 import { useApp } from '../lib/store.tsx';
 import { FieldsForm, Modal, Panel, date } from './components.tsx';
-export function V4Stock({ onCorrect }: { onCorrect: () => void }) {
+export function V4Stock({ onCorrect, group }: { onCorrect: () => void; group?: string }) {
   const app = useApp(),
     { state } = app.data!;
   const [query, setQuery] = useState(''),
-    [category, setCategory] = useState('all'),
+    [category, setCategory] = useState(group ?? 'all'),
     [count, setCount] = useState<string>(),
     [units, setUnits] = useState(false);
   const balances = stockBalances(state),
     candyIds = new Set(candies(state).map((c) => c.id));
   const matches = (id: string) =>
     category === 'all' ||
-    (category === 'cups' && (id.startsWith('cup:') || id.startsWith('package:'))) ||
+    (category === 'cups' &&
+      (id.startsWith('cup:') || id.startsWith('package:') || ['nevera', 'coronita'].includes(id))) ||
     (category === 'liquid' && id.startsWith('liquid:')) ||
     (category === 'bags' && id.startsWith('sealed_bag:')) ||
     (category === 'coolers' && ['nevera', 'coronita'].includes(id)) ||
@@ -54,21 +55,23 @@ export function V4Stock({ onCorrect }: { onCorrect: () => void }) {
         value={query}
         onChange={(e) => setQuery(e.target.value)}
       />
-      <div className="tabs">
-        {[
-          ['all', 'Todos'],
-          ['cups', 'Vasos'],
-          ['liquid', 'Líquido'],
-          ['bags', 'Bolsas selladas'],
-          ['coolers', 'Neveras y coronitas'],
-          ['supplies', 'Insumos'],
-          ['candies', 'Dulces'],
-        ].map(([id, label]) => (
-          <button key={id} className={category === id ? 'active' : ''} onClick={() => setCategory(id)}>
-            {label}
-          </button>
-        ))}
-      </div>
+      {!group && (
+        <div className="tabs">
+          {[
+            ['all', 'Todos'],
+            ['cups', 'Vasos'],
+            ['liquid', 'Líquido'],
+            ['bags', 'Bolsas selladas'],
+            ['coolers', 'Neveras y coronitas'],
+            ['supplies', 'Insumos'],
+            ['candies', 'Dulces'],
+          ].map(([id, label]) => (
+            <button key={id} className={category === id ? 'active' : ''} onClick={() => setCategory(id)}>
+              {label}
+            </button>
+          ))}
+        </div>
+      )}
       <div className="table-wrap">
         <table>
           <thead>
@@ -93,7 +96,14 @@ export function V4Stock({ onCorrect }: { onCorrect: () => void }) {
               return (
                 <tr key={a.id}>
                   <th>{a.name}</th>
-                  <td className={(balances[a.id] ?? 0) < 0 ? 'form-error' : undefined}>
+                  <td
+                    className={
+                      (balances[a.id] ?? 0) < 0 &&
+                      (!candyIds.has(a.id) || state.settings[0].v5?.candyAlertsEnabled === true)
+                        ? 'form-error'
+                        : undefined
+                    }
+                  >
                     {Number((balances[a.id] ?? 0).toFixed(3))}
                     {a.id.startsWith('liquid:') && <small>Estimado</small>}
                   </td>

@@ -152,6 +152,28 @@ it('la receta programada se activa y persiste con una venta acotada sin tareas d
   const at = '2026-10-24T15:00:00Z';
   const future = createGateway({ backend, allowedOrigins: [], now: () => new Date(at) });
   const updated = (await backend.load()).state;
+  const newShiftId = crypto.randomUUID();
+  const oldShift = (await backend.load()).state.shifts.find((s) => s.status === 'open')!;
+  await backend.db.query('update public.shifts set data=data||$1 where id=$2', [
+    { status: 'closed', closedAt: at },
+    oldShift.id,
+  ]);
+  await backend.db.query('insert into public.shifts(id,branch_id,data)values($1,$2,$3)', [
+    newShiftId,
+    (await backend.platform(admin.id, 'access')).legacyBranchId,
+    {
+      ...oldShift,
+      id: newShiftId,
+      status: 'open',
+      openedAt: at,
+      requestedAt: at,
+      closedAt: undefined,
+      businessDate: undefined,
+      operationalCutoffMinutes: undefined,
+      operationalExpiresAt: undefined,
+    },
+  ]);
+  await backend.db.exec('update private.branch_runtime set revision=revision+1');
   const response = await future(
     new Request('http://localhost/dexter/commands', {
       method: 'POST',
@@ -167,7 +189,7 @@ it('la receta programada se activa y persiste con una venta acotada sin tareas d
             'create_order',
             { lines: [{ flavorId: ids.flavor, sizeId: updated.sizes[0].id, quantity: 1 }] },
             cashier,
-            { at, configVersion: updated.settings[0].version },
+            { at, shiftId: newShiftId, configVersion: updated.settings[0].version },
           ),
         ],
       }),

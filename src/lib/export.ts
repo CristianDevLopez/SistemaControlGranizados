@@ -1,3 +1,6 @@
+import { recordBusinessDate } from '../domain/operating-day.ts';
+import { businessDay } from '../domain/business-date.ts';
+import { candyPerformance, liquidIntervals } from '../domain/performance-report.ts';
 import { exportRange, localDates, v4ExportRows, type ExportRange } from './v4-export.ts';
 import { strToU8, zipSync } from 'fflate';
 import type { State } from '../domain/types.ts';
@@ -104,6 +107,9 @@ const schema: Record<string, string[]> = {
     'closingReview',
   ],
   counts: [
+    'openBagLevels',
+    'machineLevels',
+    'machineCapacities',
     'id',
     'kind',
     'shiftId',
@@ -269,7 +275,18 @@ const schema: Record<string, string[]> = {
   ],
   notifications: ['id', 'channel', 'text', 'at', 'status', 'attempts', 'lastError'],
   packages: ['id', 'sizeId', 'units', 'openedAt', 'shiftId', 'by', 'closedAt', 'priorDifference'],
-  bags: ['id', 'flavorId', 'ounces', 'openedAt', 'shiftId', 'by', 'exhaustedAt'],
+  bags: [
+    'levelBefore',
+    'source',
+    'voidedAt',
+    'id',
+    'flavorId',
+    'ounces',
+    'openedAt',
+    'shiftId',
+    'by',
+    'exhaustedAt',
+  ],
   attachments: ['id', 'by', 'mime', 'size', 'name', 'createdAt', 'status', 'path', 'sha256'],
   outages: ['id', 'deviceId', 'from', 'until'],
   order_lines: [
@@ -307,12 +324,34 @@ export function exportZip(
 ): Uint8Array {
   const files: Record<string, Uint8Array> = {},
     dictionary: Record<string, unknown>[] = [];
+  input = {
+    ...input,
+    state: {
+      ...input.state,
+      ...Object.fromEntries(
+        ['shifts', 'orders', 'payments', 'expenses', 'requests', 'counts'].map((key) => [
+          key,
+          (input.state[key as keyof State] as object[]).map((row) => ({
+            ...row,
+            businessDate: recordBusinessDate(input.state, row),
+          })),
+        ]),
+      ),
+    },
+  };
   const fullState = input.state;
   input = { ...input, state: exportRange(fullState, range) };
   for (const [key, value] of Object.entries(input.state)) {
     const rows = value as unknown as Record<string, unknown>[];
     const dated = rows.map(localDates);
-    files[`${key}.csv`] = strToU8(csv(dated, schema[key]));
+    files[`${key}.csv`] = strToU8(
+      csv(
+        dated,
+        ['shifts', 'orders', 'payments', 'expenses', 'requests', 'counts'].includes(key)
+          ? [...(schema[key] ?? []), 'businessDate']
+          : schema[key],
+      ),
+    );
     for (const field of new Set(dated.flatMap(Object.keys).filter((k) => k.endsWith('Colombia'))))
       dictionary.push({
         archivo: key + '.csv',
@@ -328,8 +367,10 @@ export function exportZip(
   );
   files['tastings.csv'] = strToU8(
     csv(
-      input.state.orders.flatMap((o) => o.tastings.map((t) => ({ orderId: o.id, ...t }))),
-      schema.tastings,
+      input.state.orders.flatMap((o) =>
+        o.tastings.map((t) => ({ orderId: o.id, ...t, businessDate: o.businessDate })),
+      ),
+      [...schema.tastings, 'businessDate'],
     ),
   );
   files['profiles.csv'] = strToU8(csv(input.profiles as Record<string, unknown>[], schema.profiles));
@@ -356,6 +397,54 @@ export function exportZip(
                         ? 'Composición histórica: onzas, vasos y coronitas en JSON'
                         : 'Campo de la entidad; objetos y listas se representan como JSON',
       });
+  files['lecturas_tanques.csv'] = strToU8(
+    csv(
+      input.state.counts.flatMap((c) =>
+        [...(c.tankReadings ?? []), ...(c.morningReadings?.tanks ?? [])].map((r) => ({
+          conteo: c.id,
+          fecha: c.at,
+          tanque: r.machineId,
+          sabor: input.state.flavors.find((f) => f.id === r.flavorId)?.name,
+          zona: r.zoneId,
+          litros: r.liters,
+          onzas: r.ounces,
+          version_rayas: r.marksVersion,
+          capacidad_litros: r.capacityLiters,
+          resto_bolsa: c.morningReadings?.openBagLevels[r.flavorId] ?? c.openBagLevels?.[r.flavorId],
+          resto_bolsa_oz: c.morningReadings?.openBagOunces?.[r.flavorId],
+        })),
+      ),
+    ),
+  );
+  files['perdidas_reportadas.csv'] = strToU8(
+    csv(
+      input.state.requests
+        .filter((r) => r.reportedLoss)
+        .map((r) => ({
+          reporte: r.id,
+          businessDate: r.businessDate,
+          estado: r.status,
+          fecha: r.at,
+          ...r.reportedLoss,
+        })),
+    ),
+  );
+  files['merma_sin_explicacion.csv'] = strToU8(
+    csv(
+      liquidIntervals(fullState)
+        .filter((i) => !range || (i.businessDate >= range.from && i.businessDate <= range.to))
+        .map((i) => ({ ...i, sabor: input.state.flavors.find((f) => f.id === i.flavorId)?.name })),
+    ),
+  );
+  files['rendimiento_dulces.csv'] = strToU8(
+    csv(
+      candyPerformance(fullState).flatMap((p) =>
+        p.intervals
+          .filter((i) => !range || (i.businessDate >= range.from && i.businessDate <= range.to))
+          .map((i) => ({ presentacion: p.name, ...i })),
+      ),
+    ),
+  );
   for (const [key, rows] of Object.entries(v4ExportRows(fullState, range))) {
     files[key + '.csv'] = strToU8(
       csv(

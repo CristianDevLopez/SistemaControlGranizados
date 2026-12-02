@@ -18,12 +18,22 @@ it('estima la duración en unidades cerradas y no descuenta los insumos al vende
   );
   const open = (at: string) =>
     applyCommand(state, cmd('open_supply', { article }, cashier, { at }), cashier, at).state;
+  // Arrange the operating shift of this fixture before its first sale.
+  state.shifts[0].openedAt = monday;
+  state.shifts[0].requestedAt = monday;
+  delete state.shifts[0].businessDate;
+  delete state.shifts[0].operationalExpiresAt;
+  delete state.shifts[0].operationalCutoffMinutes;
   state = open(monday);
+  const pending: string[] = [];
   for (let index = 0; index < 3; index++) {
     const sale = order(state, 100);
     state = sale.state;
+    pending.push(sale.order.id);
+  }
+  for (const orderId of pending) {
     const at = '2026-11-17T17:00:00.000Z';
-    state = applyCommand(state, cmd('pay', { orderId: sale.order.id }, cashier, { at }), cashier, at).state;
+    state = applyCommand(state, cmd('pay', { orderId }, cashier, { at }), cashier, at).state;
   }
   expect(stockBalances(state)[article]).toBe(4);
   state = open(thursday);

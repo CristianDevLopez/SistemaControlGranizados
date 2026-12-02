@@ -1,3 +1,6 @@
+import { CashActions } from './CashActions.tsx';
+import { operatingDay, shiftBusinessDate } from '../domain/operating-day.ts';
+import { MorningReadings, morningReadingsFromForm } from './TankReadings.tsx';
 import { GlobalCountDialog } from './V5Inventory.tsx';
 import { turnMoneyCards } from '../domain/employee-view.ts';
 import { businessDay } from '../domain/business-date.ts';
@@ -11,10 +14,12 @@ import {
   shiftCountArticles,
   countArticles,
   countPaymentMethods,
+  paymentsByMethod,
   cashExpected,
   closingSupplyOptions,
   closingNeedsRecount,
 } from '../domain/engine.ts';
+import { isSale } from '../domain/payment-methods.ts';
 import { hasPermission, isShiftCashier, shiftBlocksSales } from '../domain/access.ts';
 import { inRehearsalPeriod } from '../domain/closing-archive.ts';
 import { transferAccountName } from './payment-labels.ts';
@@ -136,6 +141,7 @@ export function CountDialog({
             }
             await app.run(kind === 'audit' ? 'finish_audit' : 'count', {
               kind,
+              ...(kind === 'opening' ? { morningReadings: morningReadingsFromForm(form) } : {}),
               shiftId: shift.id,
               ...(kind === 'closing' ? { closingCountMode: shift.closingCountMode } : {}),
               ...(kind === 'audit' ? { auditId: state.settings[0].auditId } : {}),
@@ -206,6 +212,7 @@ export function CountDialog({
                 </label>
               );
             })}
+            {kind === 'opening' && !shift.blindOpening?.selection && <MorningReadings />}
             <div className="count-list">
               {list.map((x) => (
                 <label key={x.id}>
@@ -352,11 +359,19 @@ function OpeningCountDialog({
   const list = (
     kind === 'opening' ? shiftCountArticles(state, shift, kind) : blindCountArticles(state)
   ).filter((a) => !request || request.items.includes(a.id));
-  const cash = request?.cash !== false || (kind === 'audit' && !list.length);
+  const cash =
+    kind === 'opening' && shift.blindOpening?.selection
+      ? shift.blindOpening.selection.cash
+      : request?.cash !== false || (kind === 'audit' && !list.length);
   const attempt = kind === 'opening' && shift.blindOpening?.status === 'recount' ? 2 : 1;
   const [expectedOpening, setExpectedOpening] = useState<{ cash: number; items: Record<string, number> }>();
+  const firstOpening = state.counts.find((c) => c.id === shift.blindOpening?.countIds?.[0]);
+  const [openingDraft, setOpeningDraft] = useState<Record<string, number>>(() => ({
+    ...firstOpening?.items,
+    cash: firstOpening?.cash ?? 0,
+  }));
   useEffect(() => {
-    if (attempt !== 2) return;
+    if (attempt !== 2 || shift.blindOpening?.selection) return;
     let active = true;
     api<{ cash: number; items: Record<string, number> }>('opening-preview', { shiftId: shift.id })
       .then((value) => {
@@ -400,6 +415,7 @@ function OpeningCountDialog({
           const data = new FormData(event.currentTarget);
           const payload = {
             shiftId: shift.id,
+            ...(kind === 'opening' ? { morningReadings: morningReadingsFromForm(data) } : {}),
             cash: cash ? parseMoney(data.get('cash')) : undefined,
             items: Object.fromEntries(list.map((a) => [a.id, Number(data.get(a.id))])),
           };
@@ -440,6 +456,7 @@ function OpeningCountDialog({
           }
         }}
       >
+        {kind === 'opening' && !shift.blindOpening?.selection && <MorningReadings />}
         {checklist.map((task, index) => (
           <label className="check-inline" key={index}>
             <input name={`check:${index}`} type="checkbox" required />
@@ -447,15 +464,35 @@ function OpeningCountDialog({
           </label>
         ))}
         {cash && (
-          <label className="field">
+          <label
+            className={
+              expectedOpening && openingDraft.cash !== expectedOpening.cash ? 'field count-mismatch' : 'field'
+            }
+          >
             <span>Efectivo contado *</span>
-            <MoneyInput name="cash" required />
+            <MoneyInput
+              onChange={(_, amount) => setOpeningDraft((v) => ({ ...v, cash: amount ?? 0 }))}
+              name="cash"
+              defaultValue={
+                attempt === 2
+                  ? state.counts.find((c) => c.id === shift.blindOpening?.countIds?.[0])?.cash
+                  : undefined
+              }
+              required
+            />
             {expectedOpening && <small>Debería haber {money(expectedOpening.cash)}</small>}
           </label>
         )}
         <div className="count-list">
           {list.map((article) => (
-            <label key={article.id}>
+            <label
+              key={article.id}
+              className={
+                expectedOpening && openingDraft[article.id] !== (expectedOpening.items[article.id] ?? 0)
+                  ? 'count-mismatch'
+                  : undefined
+              }
+            >
               <span>
                 {article.name}
                 {expectedOpening && <small>Debería haber {expectedOpening.items[article.id] ?? 0}</small>}
@@ -471,6 +508,12 @@ function OpeningCountDialog({
               </span>
               <input
                 aria-label={article.name}
+                onChange={(e) => setOpeningDraft((v) => ({ ...v, [article.id]: Number(e.target.value) }))}
+                defaultValue={
+                  attempt === 2
+                    ? state.counts.find((c) => c.id === shift.blindOpening?.countIds?.[0])?.items[article.id]
+                    : undefined
+                }
                 name={article.id}
                 type="number"
                 min="0"
@@ -501,6 +544,8 @@ function OpeningCountDialog({
 }
 
 function employeeShiftStatus(shift: Shift) {
+  if (shift.blindOpening?.status === 'recount' || shift.blindClosing?.status === 'recount')
+    return 'En recuento';
   const opening = shift.blindOpening?.status;
   if (
     opening === 'review' ||
@@ -537,10 +582,8 @@ function EmployeeCash() {
   const app = useApp();
   const { state, actor } = app.data!;
   const shifts = state.shifts.filter((s) => s.cashierId === actor.id);
-  const today = businessDay();
-  const todayShifts = shifts.filter(
-    (shift) => businessDay(shift.closedAt ?? shift.openedAt ?? shift.requestedAt) === today,
-  );
+  const today = operatingDay(state.settings[0]);
+  const todayShifts = shifts.filter((shift) => shiftBusinessDate(state, shift) === today);
   const active = shifts.find((s) => ['open', 'requested', 'provisional'].includes(s.status));
   const opening = active?.blindOpening?.status;
   const recount = !!active && closingNeedsRecount(active);
@@ -548,6 +591,7 @@ function EmployeeCash() {
   const owns = hasPermission(actor, 'shifts') && isShiftCashier(actor, active);
   const canStart = actor.primary && actor.role !== 'apoyo' && hasPermission(actor, 'shifts');
   const [count, setCount] = useState<EmployeeCountKind | null>(null);
+  const [employeeTab, setEmployeeTab] = useState<'current' | 'history'>('current');
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState('');
   const [handoff, setHandoff] = useState<string | null>(null);
@@ -594,212 +638,274 @@ function EmployeeCash() {
           {error}
         </div>
       )}
-      {active && (
-        <Panel title="Turno actual" action={<RegisterCashExpense key={active.id} shift={active} />}>
-          <div className="shift-summary">
-            <div className="large-icon">
-              <Wallet size={26} />
-            </div>
-            <div>
-              <h3>{actor.name}</h3>
-              <p>{date(active.openedAt ?? active.requestedAt)}</p>
-            </div>
-            <Badge
-              tone={active.status === 'open' && !shiftBlocksSales(active) && !auditId ? 'green' : 'orange'}
-            >
-              {opening === 'review'
-                ? 'En revisión'
-                : shiftBlocksSales(active) || auditId
-                  ? 'Conteo pendiente'
-                  : stateNames[active.status]}
-            </Badge>
-          </div>
-          {active.status === 'requested' && (
-            <p className="notice info">Apertura pendiente de autorización de un administrador.</p>
-          )}
-          {active.status === 'open' && opening === 'pending' && (
-            <p className="notice info">Apertura autorizada. Presenta el conteo para empezar a vender.</p>
-          )}
-          {opening === 'review' && (
-            <p className="notice warning">
-              Las ventas están en pausa mientras un administrador revisa la apertura.
-            </p>
-          )}
-
-          {active.status === 'open' && owns && (
-            <div className="button-row">
-              {opening === 'audit' ? (
-                <button
-                  className="button primary"
-                  disabled={!app.online}
-                  onClick={() => setCount('opening_audit')}
+      {opening === 'recount' && (
+        <p className="notice warning" role="status">
+          Algo no coincide. Este será tu segundo conteo.
+        </p>
+      )}
+      {opening === 'matched' && (
+        <p className="notice success" role="status">
+          Tu conteo coincidió. Ya puedes vender.
+        </p>
+      )}
+      {opening === 'review' && (
+        <p className="notice warning" role="status">
+          Apertura enviada a revisión.
+        </p>
+      )}
+      <div className="tabs" aria-label="Secciones de mi turno">
+        <button
+          className={employeeTab === 'current' ? 'active' : ''}
+          onClick={() => setEmployeeTab('current')}
+        >
+          Turno actual
+        </button>
+        <button
+          className={employeeTab === 'history' ? 'active' : ''}
+          onClick={() => setEmployeeTab('history')}
+        >
+          Mis turnos
+        </button>
+      </div>
+      {employeeTab === 'current' && (
+        <>
+          <OwnClosing day={today} />
+          {active && (
+            <Panel title="Turno actual" action={<RegisterCashExpense key={active.id} shift={active} />}>
+              <div className="shift-summary">
+                <div className="large-icon">
+                  <Wallet size={26} />
+                </div>
+                <div>
+                  <h3>{actor.name}</h3>
+                  <p>{date(active.openedAt ?? active.requestedAt)}</p>
+                </div>
+                <Badge
+                  tone={
+                    active.status === 'open' && !shiftBlocksSales(active) && !auditId ? 'green' : 'orange'
+                  }
                 >
-                  Presentar arqueo de apertura
-                </button>
-              ) : auditId ? (
-                <button className="button primary" disabled={!app.online} onClick={() => setCount('audit')}>
-                  Presentar arqueo
-                </button>
-              ) : (
-                <>
-                  {(opening === 'pending' ||
-                    opening === 'recount' ||
-                    (!opening && !active.openingCountId && !recount)) && (
+                  {opening === 'review'
+                    ? 'En revisión'
+                    : shiftBlocksSales(active) || auditId
+                      ? opening === 'recount' || active.blindClosing?.status === 'recount'
+                        ? 'En recuento'
+                        : 'Conteo pendiente'
+                      : stateNames[active.status]}
+                </Badge>
+              </div>
+              {active.status === 'requested' && (
+                <p className="notice info">Apertura pendiente de autorización de un administrador.</p>
+              )}
+              {active.status === 'open' && opening === 'pending' && (
+                <p className="notice info">Apertura autorizada. Presenta el conteo para empezar a vender.</p>
+              )}
+              {opening === 'matched' && (
+                <p className="notice success">Tu conteo coincidió. Ya puedes vender.</p>
+              )}
+              {opening === 'recount' && (
+                <p className="notice warning">Hubo diferencias con lo que debería haber. Vuelve a contar.</p>
+              )}
+              {opening === 'review' && (
+                <p className="notice warning">
+                  Las ventas están en pausa mientras un administrador revisa la apertura.
+                </p>
+              )}
+
+              {active.status === 'open' && owns && (
+                <div className="button-row">
+                  {opening === 'audit' ? (
                     <button
                       className="button primary"
                       disabled={!app.online}
-                      onClick={() => setCount('opening')}
+                      onClick={() => setCount('opening_audit')}
                     >
-                      {opening === 'recount' ? 'Volver a contar la apertura' : 'Contar apertura'}
+                      Presentar arqueo de apertura
                     </button>
-                  )}
-                  {(!shiftBlocksSales(active) || recount || active.v4ClosingStarted) && (
+                  ) : auditId ? (
                     <button
                       className="button primary"
                       disabled={!app.online}
-                      onClick={async () => {
-                        if (state.settings[0].v4Enabled)
-                          await app.run('v4', { action: 'start_closing', shiftId: active.id });
-                        setCount('closing');
+                      onClick={() => setCount('audit')}
+                    >
+                      Presentar arqueo
+                    </button>
+                  ) : (
+                    <>
+                      {(opening === 'pending' ||
+                        opening === 'recount' ||
+                        (!opening && !active.openingCountId && !recount)) && (
+                        <button
+                          className="button primary"
+                          disabled={!app.online}
+                          onClick={() => setCount('opening')}
+                        >
+                          {opening === 'recount' ? 'Volver a contar la apertura' : 'Contar apertura'}
+                        </button>
+                      )}
+                      {(!shiftBlocksSales(active) || recount || active.v4ClosingStarted) && (
+                        <button
+                          className="button primary"
+                          disabled={!app.online}
+                          onClick={async () => {
+                            if (state.settings[0].v4Enabled)
+                              await app.run('v4', { action: 'start_closing', shiftId: active.id });
+                            setCount('closing');
+                          }}
+                        >
+                          {recount ? 'Este será tu segundo conteo' : 'Cerrar turno'}
+                        </button>
+                      )}
+                    </>
+                  )}
+                </div>
+              )}
+            </Panel>
+          )}
+          {active?.status === 'open' && (
+            <TurnMoney cards={state.ownTurnSummary?.find((item) => item.shiftId === active.id)?.cards} />
+          )}
+          {canHandoff && (destinations.length > 0 || !!state.cashHandoffs?.length) && (
+            <Panel
+              title="Entregas de efectivo desde caja"
+              action={
+                destinations.length > 0 && (
+                  <button
+                    className="button small secondary"
+                    disabled={!app.online}
+                    onClick={() => {
+                      setHandoffDestination('');
+                      setHandoff('new');
+                    }}
+                  >
+                    Registrar traslado
+                  </button>
+                )
+              }
+            >
+              {state.cashHandoffs?.map((item) => (
+                <div className="notice info" key={item.id}>
+                  <span>
+                    {destinations.find((destination) => destination.id === item.to)?.name ??
+                      'Destino registrado'}{' '}
+                    · {money(item.amount)} ·{' '}
+                    {item.status === 'in_transit'
+                      ? 'Ejecutado · pendiente de recepción'
+                      : stateNames[item.status]}
+                  </span>
+                  {item.status === 'requested' && (
+                    <button
+                      className="button small secondary"
+                      disabled={!app.online}
+                      onClick={() => {
+                        setHandoffDestination(item.to);
+                        setHandoff(item.id);
                       }}
                     >
-                      {recount ? 'Volver a contar el cierre' : 'Cerrar turno'}
+                      Registrar entrega
                     </button>
                   )}
-                </>
-              )}
+                </div>
+              ))}
+            </Panel>
+          )}
+          {handoff && canHandoff && (
+            <Modal title="Registrar entrega de efectivo" onClose={() => setHandoff(null)}>
+              <FieldsForm
+                fields={[
+                  ...(handoff === 'new'
+                    ? ([
+                        {
+                          name: 'to',
+                          label: 'Destino',
+                          type: 'select',
+                          required: true,
+                          options: destinations.map(({ id, name }) => ({ value: id, label: name })),
+                        },
+                        { name: 'amount', label: 'Monto', type: 'money', required: true },
+                        { name: 'notes', label: 'Concepto', required: true },
+                      ] satisfies Field[])
+                    : []),
+                  {
+                    name: 'delivered',
+                    label: 'Confirmo que entregué el efectivo',
+                    type: 'checkbox',
+                    required: true,
+                  },
+                  {
+                    name: 'evidenceId',
+                    label: 'Comprobante',
+                    type: 'photo',
+                    required: destinations.some(
+                      (item) => item.id === (pendingHandoff?.to ?? handoffDestination) && item.needsEvidence,
+                    ),
+                  },
+                ]}
+                submit="Registrar entrega"
+                onCancel={() => setHandoff(null)}
+                onValuesChange={(values) => {
+                  if (handoff === 'new') setHandoffDestination(values.to);
+                }}
+                onSubmit={async ({ delivered, ...values }) => {
+                  const result = await app.run(
+                    'execute_transfer',
+                    handoff === 'new'
+                      ? { ...values, shiftId: active.id }
+                      : { transferId: handoff, evidenceId: values.evidenceId },
+                  );
+                  app.toast(result.message);
+                  setHandoff(null);
+                }}
+              />
+            </Modal>
+          )}
+        </>
+      )}
+      {employeeTab === 'history' && (
+        <Panel title="Mis turnos">
+          {shifts.length ? (
+            <div className="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Inicio</th>
+                    <th>Cierre</th>
+                    <th>Estado</th>
+                    <th>Ventas del turno</th>
+                    <th>Notas y correcciones</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {[...shifts]
+                    .sort((a, b) => b.requestedAt.localeCompare(a.requestedAt))
+                    .map((shift) => {
+                      const summary = state.ownTurnSummary?.find((row) => row.shiftId === shift.id);
+                      return (
+                        <tr key={shift.id}>
+                          <td>{date(shift.openedAt ?? shift.requestedAt)}</td>
+                          <td>{date(shift.closedAt)}</td>
+                          <td>
+                            {shift.status === 'rejected'
+                              ? 'Solicitud rechazada'
+                              : (employeeShiftStatus(shift) ?? stateNames[shift.status])}
+                          </td>
+                          <td>
+                            {shift.status === 'closed' && summary
+                              ? money(summary.payments.reduce((sum, p) => sum + p.amount, 0))
+                              : 'Sin resumen cerrado'}
+                          </td>
+                          <td>{shift.rejectionNotes ?? shift.closingReview?.notes ?? 'Sin notas'}</td>
+                        </tr>
+                      );
+                    })}
+                </tbody>
+              </table>
             </div>
+          ) : (
+            <Empty title="Aún no hay turnos registrados" />
           )}
         </Panel>
       )}
-      {active?.status === 'open' && (
-        <TurnMoney cards={state.ownTurnSummary?.find((item) => item.shiftId === active.id)?.cards} />
-      )}
-      {canHandoff && (destinations.length > 0 || !!state.cashHandoffs?.length) && (
-        <Panel
-          title="Entregas de efectivo desde caja"
-          action={
-            destinations.length > 0 && (
-              <button
-                className="button small secondary"
-                disabled={!app.online}
-                onClick={() => {
-                  setHandoffDestination('');
-                  setHandoff('new');
-                }}
-              >
-                Registrar traslado
-              </button>
-            )
-          }
-        >
-          {state.cashHandoffs?.map((item) => (
-            <div className="notice info" key={item.id}>
-              <span>
-                {destinations.find((destination) => destination.id === item.to)?.name ?? 'Destino registrado'}{' '}
-                · {money(item.amount)} ·{' '}
-                {item.status === 'in_transit'
-                  ? 'Ejecutado · pendiente de recepción'
-                  : stateNames[item.status]}
-              </span>
-              {item.status === 'requested' && (
-                <button
-                  className="button small secondary"
-                  disabled={!app.online}
-                  onClick={() => {
-                    setHandoffDestination(item.to);
-                    setHandoff(item.id);
-                  }}
-                >
-                  Registrar entrega
-                </button>
-              )}
-            </div>
-          ))}
-        </Panel>
-      )}
-      {handoff && canHandoff && (
-        <Modal title="Registrar entrega de efectivo" onClose={() => setHandoff(null)}>
-          <FieldsForm
-            fields={[
-              ...(handoff === 'new'
-                ? ([
-                    {
-                      name: 'to',
-                      label: 'Destino',
-                      type: 'select',
-                      required: true,
-                      options: destinations.map(({ id, name }) => ({ value: id, label: name })),
-                    },
-                    { name: 'amount', label: 'Monto', type: 'money', required: true },
-                    { name: 'notes', label: 'Concepto', required: true },
-                  ] satisfies Field[])
-                : []),
-              {
-                name: 'delivered',
-                label: 'Confirmo que entregué el efectivo',
-                type: 'checkbox',
-                required: true,
-              },
-              {
-                name: 'evidenceId',
-                label: 'Comprobante',
-                type: 'photo',
-                required: destinations.some(
-                  (item) => item.id === (pendingHandoff?.to ?? handoffDestination) && item.needsEvidence,
-                ),
-              },
-            ]}
-            submit="Registrar entrega"
-            onCancel={() => setHandoff(null)}
-            onValuesChange={(values) => {
-              if (handoff === 'new') setHandoffDestination(values.to);
-            }}
-            onSubmit={async ({ delivered, ...values }) => {
-              const result = await app.run(
-                'execute_transfer',
-                handoff === 'new'
-                  ? { ...values, shiftId: active.id }
-                  : { transferId: handoff, evidenceId: values.evidenceId },
-              );
-              app.toast(result.message);
-              setHandoff(null);
-            }}
-          />
-        </Modal>
-      )}
-      <OwnClosing day={today} />
-      <Panel title="Mis turnos de hoy">
-        {todayShifts.some(employeeShiftStatus) ? (
-          <div className="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>Inicio</th>
-                  <th>Cierre</th>
-                  <th>Estado</th>
-                </tr>
-              </thead>
-              <tbody>
-                {todayShifts
-                  .sort((a, b) => b.requestedAt.localeCompare(a.requestedAt))
-                  .map((shift) => {
-                    const status = employeeShiftStatus(shift);
-                    return status ? (
-                      <tr key={shift.id}>
-                        <td>{date(shift.openedAt ?? shift.requestedAt)}</td>
-                        <td>{date(shift.closedAt)}</td>
-                        <td>{status}</td>
-                      </tr>
-                    ) : null;
-                  })}
-              </tbody>
-            </table>
-          </div>
-        ) : (
-          <Empty title="Aún no hay turnos registrados hoy" />
-        )}
-      </Panel>
       {count && active?.status === 'open' && owns && (
         <BlindCountDialog
           key={`${count}:${opening}:${active.blindClosing?.status}:${active.closingCountMode}`}
@@ -863,6 +969,7 @@ function AdminCash() {
     active?.status === 'open' &&
     (!active.blindOpening || ['matched', 'authorized', 'reviewed'].includes(active.blindOpening.status));
   const [count, setCount] = useState<EmployeeCountKind | null>(null),
+    [cashTab, setCashTab] = useState<'current' | 'actions' | 'history'>('current'),
     [auditSetup, setAuditSetup] = useState<'current' | 'next_opening' | null>(null),
     [form, setForm] = useState<{
       title: string;
@@ -922,171 +1029,162 @@ function AdminCash() {
           {error}
         </div>
       )}
-      <Panel
-        title="Turno actual"
-        action={
-          admin && (
+      <div className="tabs" aria-label="Secciones de turno y caja">
+        {[
+          ['current', 'Turno actual'],
+          ['actions', 'Acciones'],
+          ['history', 'Historial de turnos'],
+        ]
+          .filter(([key]) => admin || key !== 'actions')
+          .map(([key, label]) => (
             <button
-              className="button secondary"
-              disabled={!app.online}
-              onClick={() => setAuditSetup('next_opening')}
+              key={key}
+              className={cashTab === key ? 'active' : ''}
+              onClick={() => setCashTab(key as 'current' | 'actions' | 'history')}
             >
-              {nextOpeningAudit ? 'Editar arqueo de apertura' : 'Programar arqueo de apertura'}
+              {label}
             </button>
-          )
-        }
-      >
-        {admin && nextOpeningAudit && <p className="notice info">Arqueo programado para apertura</p>}
-        {active ? (
-          <>
-            <div className="shift-summary">
-              <div className="large-icon">
-                <Wallet size={26} />
-              </div>
-              <div>
-                <h3>{profiles.find((x) => x.id === active.cashierId)?.name}</h3>
-                <p>{date(active.openedAt ?? active.requestedAt)}</p>
-              </div>
-              <Badge tone={active.status === 'open' ? 'green' : 'orange'}>{stateNames[active.status]}</Badge>
-            </div>
-            <div className="button-row">
-              {active.status === 'requested' && admin && (
-                <button
-                  className="button primary"
-                  onClick={() =>
-                    setForm({
-                      title: 'Autorizar turno',
-                      type: 'authorize_shift',
-                      extra: { shiftId: active.id },
-                      fields: [
-                        {
-                          name: 'base',
-                          label: 'Base inicial (se utilizará el saldo físico anterior cuando exista)',
-                          type: 'money',
-                          value: 0,
-                          min: 0,
-                          required: true,
-                        },
-                        openingItemsField(state),
-                      ],
-                    })
-                  }
-                >
-                  <ShieldCheck size={17} />
-                  Autorizar apertura
-                </button>
+          ))}
+      </div>
+      {cashTab === 'actions' && admin && <CashActions />}
+      {cashTab === 'current' && (
+        <Panel title="Turno actual">
+          {cashTab === 'current' && admin && nextOpeningAudit && (
+            <p className="notice info">Arqueo programado para apertura</p>
+          )}
+          {active ? (
+            <>
+              {cashTab === 'current' && (
+                <div className="shift-summary">
+                  <div className="large-icon">
+                    <Wallet size={26} />
+                  </div>
+                  <div>
+                    <h3>{profiles.find((x) => x.id === active.cashierId)?.name}</h3>
+                    <p>{date(active.openedAt ?? active.requestedAt)}</p>
+                  </div>
+                  <Badge tone={active.status === 'open' ? 'green' : 'orange'}>
+                    {stateNames[active.status]}
+                  </Badge>
+                </div>
               )}
-              {active.status === 'requested' && !active.blindOpening?.depth && !app.online && owns && (
-                <OfflineOpening shiftId={active.id} />
-              )}
-              {active.status === 'open' && owns && !auditId && active.blindOpening?.status === 'audit' && (
-                <button className="button primary" onClick={() => setCount('opening_audit')}>
-                  Presentar arqueo de apertura
-                </button>
-              )}
-              {active.status === 'open' && owns && !auditId && (
-                <>
-                  {!active.openingCountId &&
-                    !['review', 'audit'].includes(active.blindOpening?.status ?? '') && (
-                      <button className="button secondary" onClick={() => setCount('opening')}>
-                        <ClipboardCheck size={17} />
-                        {active.blindOpening?.status === 'recount'
-                          ? 'Volver a contar la apertura'
-                          : 'Contar apertura'}
-                      </button>
-                    )}
-                  {(!shiftBlocksSales(active) || recount || active.v4ClosingStarted) && (
-                    <button
-                      className="button primary"
-                      onClick={async () => {
-                        if (state.settings[0].v4Enabled)
-                          await app.run('v4', { action: 'start_closing', shiftId: active.id });
-                        setCount('closing');
-                      }}
-                    >
-                      {recount ? 'Volver a contar el cierre' : 'Cerrar y contar caja'}
+              <div className="button-row">
+                {cashTab === 'current' && active.status === 'requested' && admin && (
+                  <button
+                    className="button primary"
+                    onClick={() =>
+                      setForm({
+                        title: 'Autorizar turno',
+                        type: 'authorize_shift',
+                        extra: { shiftId: active.id },
+                        fields: [
+                          {
+                            name: 'base',
+                            label: 'Base inicial (se utilizará el saldo físico anterior cuando exista)',
+                            type: 'money',
+                            value: 0,
+                            min: 0,
+                            required: true,
+                          },
+                          openingItemsField(state),
+                        ],
+                      })
+                    }
+                  >
+                    <ShieldCheck size={17} />
+                    Autorizar apertura
+                  </button>
+                )}
+                {active.status === 'requested' && !active.blindOpening?.depth && !app.online && owns && (
+                  <OfflineOpening shiftId={active.id} />
+                )}
+                {cashTab === 'current' &&
+                  active.status === 'open' &&
+                  owns &&
+                  !auditId &&
+                  active.blindOpening?.status === 'audit' && (
+                    <button className="button primary" onClick={() => setCount('opening_audit')}>
+                      Presentar arqueo de apertura
                     </button>
                   )}
+                {cashTab === 'current' && active.status === 'open' && owns && !auditId && (
+                  <>
+                    {!active.openingCountId &&
+                      !['review', 'audit'].includes(active.blindOpening?.status ?? '') && (
+                        <button className="button secondary" onClick={() => setCount('opening')}>
+                          <ClipboardCheck size={17} />
+                          {active.blindOpening?.status === 'recount'
+                            ? 'Volver a contar la apertura'
+                            : 'Contar apertura'}
+                        </button>
+                      )}
+                    {(!shiftBlocksSales(active) || recount || active.v4ClosingStarted) && (
+                      <button
+                        className="button primary"
+                        onClick={async () => {
+                          if (state.settings[0].v4Enabled)
+                            await app.run('v4', { action: 'start_closing', shiftId: active.id });
+                          setCount('closing');
+                        }}
+                      >
+                        {recount || active.blindClosing?.countIds?.length
+                          ? 'Este será tu segundo conteo'
+                          : 'Cerrar y contar caja'}
+                      </button>
+                    )}
+                  </>
+                )}
+                {cashTab === 'current' && auditId && owns && (
+                  <button className="button primary" disabled={!app.online} onClick={() => setCount('audit')}>
+                    {openingAudit ? 'Presentar arqueo de apertura' : 'Presentar arqueo y reanudar'}
+                  </button>
+                )}
+              </div>
+
+              {cashTab === 'current' && auditId && (
+                <div className="notice warning">
+                  {openingAudit ? 'Arqueo de apertura pendiente.' : 'Arqueo sorpresa en curso.'}{' '}
+                  {owns
+                    ? 'Ingresa los conteos solicitados por el administrador.'
+                    : 'El responsable del turno debe presentar el conteo solicitado.'}
+                </div>
+              )}
+              {cashTab === 'current' &&
+                active.status === 'open' &&
+                !active.openingCountId &&
+                !openingAudit && (
+                  <div className="notice warning">
+                    {active.blindOpening?.status === 'recount'
+                      ? 'Hubo diferencias con lo que debería haber. Vuelve a contar.'
+                      : 'Conteo de apertura pendiente.'}
+                  </div>
+                )}
+              {cashTab === 'current' && showTotals && (
+                <>
+                  <div className="stats-grid">
+                    <Stat label="Efectivo esperado" value={money(cashExpected(state, active.id))} />
+                    <Stat label="Base del turno" value={money(active.base)} />
+                  </div>
                 </>
               )}
-              {active.status === 'open' && admin && !auditId && !shiftBlocksSales(active) && (
-                <button
-                  className="button secondary"
-                  disabled={!app.online}
-                  onClick={() => setAuditSetup('current')}
-                >
-                  <ClipboardCheck size={17} />
-                  Iniciar arqueo sorpresa
-                </button>
-              )}
-              {active.status === 'open' && !active.blindClosing && !active.closingCountId && (
-                <button
-                  className="button secondary"
-                  disabled={!app.online}
-                  onClick={() =>
-                    setForm({
-                      title: 'Insumos para contar al cierre',
-                      type: 'review_shift',
-                      extra: { shiftId: active.id, action: 'set_closing_supplies' },
-                      fields: [
-                        {
-                          name: 'items',
-                          label: 'Insumos',
-                          type: 'multiselect',
-                          value: active.closingSupplies ?? [],
-                          options: closingSupplyOptions(state).map(({ id, name, unit }) => ({
-                            value: id,
-                            label: `${name} (${unit})`,
-                          })),
-                        },
-                      ],
-                    })
-                  }
-                >
-                  Elegir insumos para el cierre
-                </button>
-              )}
-              {auditId && owns && (
-                <button className="button primary" disabled={!app.online} onClick={() => setCount('audit')}>
-                  {openingAudit ? 'Presentar arqueo de apertura' : 'Presentar arqueo y reanudar'}
-                </button>
-              )}
-              <RegisterCashExpense key={active.id} shift={active} />
-            </div>
-
-            {auditId && (
-              <div className="notice warning">
-                {openingAudit ? 'Arqueo de apertura pendiente.' : 'Arqueo sorpresa en curso.'}{' '}
-                {owns
-                  ? 'Ingresa los conteos solicitados por el administrador.'
-                  : 'El responsable del turno debe presentar el conteo solicitado.'}
-              </div>
-            )}
-            {active.status === 'open' && !active.openingCountId && !openingAudit && (
-              <div className="notice warning">Conteo de apertura pendiente.</div>
-            )}
-            {showTotals && (
-              <>
-                <div className="stats-grid">
-                  <Stat label="Efectivo esperado" value={money(cashExpected(state, active.id))} />
-                  <Stat label="Base del turno" value={money(active.base)} />
-                </div>
-              </>
-            )}
-          </>
-        ) : (
-          <Empty
-            title="Sin turno abierto"
-            description={
-              admin
-                ? 'Puedes iniciar tu propia caja directamente, sin autorización de otro admin. Después registra el conteo de apertura.'
-                : 'El encargado solicita la apertura y un admin la autoriza.'
-            }
-          />
-        )}
-      </Panel>
-      {admin && active?.status === 'open' && <TurnMoney cards={turnMoneyCards(state, active)} />}
-      <OwnClosing />
+            </>
+          ) : (
+            <Empty
+              title="Sin turno abierto"
+              description={
+                admin
+                  ? 'Puedes iniciar tu propia caja directamente, sin autorización de otro admin. Después registra el conteo de apertura.'
+                  : 'El encargado solicita la apertura y un admin la autoriza.'
+              }
+            />
+          )}
+        </Panel>
+      )}
+      {cashTab === 'history' && <AdminCashHistory />}
+      {cashTab === 'current' && <OwnClosing />}
+      {cashTab === 'current' && admin && active?.status === 'open' && (
+        <TurnMoney cards={turnMoneyCards(state, active)} />
+      )}
       {count &&
         active &&
         (count === 'audit' ? auditId && owns : !auditId) &&
@@ -1123,7 +1221,13 @@ function AdminCash() {
             fields={form.fields}
             onCancel={() => setForm(null)}
             onSubmit={async (values) => {
-              const result = await app.run(form.type, { ...form.extra, ...values });
+              const result = await app.run(form.type, {
+                ...form.extra,
+                ...values,
+                ...(values.scheduledAt
+                  ? { scheduledAt: new Date(values.scheduledAt + '-05:00').toISOString() }
+                  : {}),
+              });
               app.toast(form.type === 'review_shift' ? result.message : 'Registro guardado.');
               setForm(null);
               if (form.type === 'request_shift' && admin) setCount('opening');
@@ -1134,6 +1238,145 @@ function AdminCash() {
     </div>
   );
 }
+function AdminCashHistory() {
+  const { state, profiles } = useApp().data!;
+  const [from, setFrom] = useState(''),
+    [to, setTo] = useState(''),
+    [status, setStatus] = useState('all');
+  const shifts = state.shifts
+    .filter((shift) => !['open', 'requested'].includes(shift.status))
+    .filter((shift) => {
+      const day = shiftBusinessDate(state, shift);
+      return (
+        (!from || day >= from) &&
+        (!to || day <= to) &&
+        (status === 'all' ||
+          (status === 'pending' && ['pending', 'returned'].includes(shift.closingReview?.status ?? '')) ||
+          (status === 'approved' && shift.closingReview?.status === 'approved') ||
+          (status === 'rejected' && shift.status === 'rejected'))
+      );
+    })
+    .sort((a, b) => (b.closedAt ?? b.requestedAt).localeCompare(a.closedAt ?? a.requestedAt));
+  return (
+    <>
+      <Panel title="Historial de turnos">
+        <div className="form-grid">
+          <label className="field">
+            Desde
+            <input type="date" value={from} onChange={(e) => setFrom(e.target.value)} />
+          </label>
+          <label className="field">
+            Hasta
+            <input type="date" value={to} onChange={(e) => setTo(e.target.value)} />
+          </label>
+          <label className="field">
+            Estado
+            <select value={status} onChange={(e) => setStatus(e.target.value)}>
+              <option value="all">Todos</option>
+              <option value="pending">Pendientes de revisión</option>
+              <option value="approved">Confirmados</option>
+              <option value="rejected">Solicitudes rechazadas</option>
+            </select>
+          </label>
+        </div>
+        {shifts.length ? (
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Turno</th>
+                  <th>Ventas</th>
+                  <th>Efectivo</th>
+                  <th>Diferencias</th>
+                  <th>Correcciones y notas</th>
+                </tr>
+              </thead>
+              <tbody>
+                {shifts.map((shift) => {
+                  const count = state.counts.find(
+                    (item) => item.id === (shift.closingReview?.countId ?? shift.closingCountId),
+                  );
+                  const sales = state.orders
+                    .filter((order) => order.shiftId === shift.id && isSale(order))
+                    .reduce((total, order) => total + order.total, 0);
+                  const payments = paymentsByMethod(state, shift.id);
+                  const correction = shift.cashCorrections?.at(-1);
+                  const cashDifference =
+                    correction && correction.at > (count?.at ?? '')
+                      ? correction.difference
+                      : (count?.difference ?? 0);
+                  const itemDifferences = Object.entries(count?.differences ?? {}).filter(
+                    ([, value]) => value !== 0,
+                  );
+                  const paymentDifferences = Object.entries(count?.paymentDifferences ?? {}).filter(
+                    ([, value]) => value !== 0,
+                  );
+                  return (
+                    <tr key={shift.id}>
+                      <td>
+                        <strong>{profiles.find((profile) => profile.id === shift.cashierId)?.name}</strong>
+                        <small>
+                          {date(shift.closedAt ?? shift.requestedAt)} · {stateNames[shift.status]}
+                        </small>
+                      </td>
+                      <td>{money(sales)}</td>
+                      <td>{money(payments.cash)}</td>
+                      <td>
+                        {cashDifference !== 0 && <div>Efectivo: {money(cashDifference)}</div>}
+                        {itemDifferences.map(([key, value]) => (
+                          <div key={key}>
+                            {count?.itemLabels?.[key] ?? 'Artículo'}:{' '}
+                            {value.toLocaleString('es-CO', { maximumFractionDigits: 2 })}
+                          </div>
+                        ))}
+                        {paymentDifferences.map(([key, value]) => (
+                          <div key={key}>
+                            {count?.paymentLabels?.[key] ?? 'Cuenta'}: {money(value)}
+                          </div>
+                        ))}
+                        {!cashDifference &&
+                          !itemDifferences.length &&
+                          !paymentDifferences.length &&
+                          (count ? 'Cuadró' : 'Sin conteo')}
+                      </td>
+                      <td>
+                        {shift.rejectionNotes ??
+                          shift.closingReview?.notes ??
+                          shift.operationsReview?.resolution?.notes ??
+                          '—'}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <Empty title="Aún no hay turnos cerrados" />
+        )}
+      </Panel>
+      <Panel title="Inventario en revisiones de cierre">
+        {shifts.flatMap((shift) =>
+          (shift.v4Reviews ?? []).map((review) => (
+            <details key={review.id}>
+              <summary>
+                {date(review.at)} · {profiles.find((profile) => profile.id === review.by)?.name ?? 'Admin'} ·{' '}
+                {review.status === 'approved'
+                  ? 'Aprobada'
+                  : review.status === 'rejected'
+                    ? 'Rechazada'
+                    : 'Pendiente'}
+              </summary>
+              <p>{review.notes}</p>
+              <a href={'#review?registro=' + shift.id}>Consultar revisión completa del turno</a>
+            </details>
+          )),
+        )}
+      </Panel>
+    </>
+  );
+}
+
 function OfflineOpening({ shiftId }: { shiftId: string }) {
   const app = useApp(),
     [open, setOpen] = useState(false),

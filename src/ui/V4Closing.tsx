@@ -22,6 +22,7 @@ export function V4Closing({ count }: { count: Count }) {
     [error, setError] = useState(''),
     [busy, setBusy] = useState(false);
   const [form, setForm] = useState<{ kind: string; title: string; fields: Field[] }>();
+  const [posteriorArticle, setPosteriorArticle] = useState('');
   const [previewId] = useState(() => crypto.randomUUID());
   const latest = shift.v4Reviews?.at(-1);
   const names = new Map(articles(state).map((a) => [a.id, a.name]));
@@ -76,6 +77,13 @@ export function V4Closing({ count }: { count: Count }) {
     ) ??
     employee;
   const second = attempts[1];
+  const unchangedMatch =
+    !display.difference &&
+    Object.values(display.differences ?? {}).every((n) => n === 0) &&
+    Object.values(display.paymentDifferences ?? {}).every((n) => n === 0) &&
+    corrections.every((c) => c.kind === 'note') &&
+    Object.entries(items).every(([key, value]) => value === '' || Number(value) === employee.items[key]) &&
+    (cash === '' || parseMoney(cash) === employee.cash);
   const matched = (c: Count) => !c.difference && Object.values(c.differences ?? {}).every((n) => n === 0);
   const correctionLabels: Record<string, string> = {
     opening_add: 'Apertura agregada en el cierre',
@@ -122,7 +130,7 @@ export function V4Closing({ count }: { count: Count }) {
     try {
       await app.run('v4', {
         ...payload,
-        notes,
+        notes: notes || (unchangedMatch ? 'Conteo confirmado sin diferencias.' : ''),
         adjust,
         expectedPreview: { cash: display.expectedCash, items: display.expectedItems },
       });
@@ -541,18 +549,20 @@ export function V4Closing({ count }: { count: Count }) {
           <div className="button-row">
             <button
               className="button primary"
-              disabled={busy || !notes.trim() || !!previewError}
+              disabled={busy || (!unchangedMatch && !notes.trim()) || !!previewError}
               onClick={() => void submit(true)}
             >
-              Confirmar y ajustar inventario
+              {unchangedMatch ? 'Confirmar' : 'Confirmar y ajustar inventario'}
             </button>
-            <button
-              className="button secondary"
-              disabled={busy || !notes.trim() || !!previewError}
-              onClick={() => void submit(false)}
-            >
-              Confirmar sin ajustar inventario
-            </button>
+            {!unchangedMatch && (
+              <button
+                className="button secondary"
+                disabled={busy || (!unchangedMatch && !notes.trim()) || !!previewError}
+                onClick={() => void submit(false)}
+              >
+                Confirmar sin ajustar inventario
+              </button>
+            )}
           </div>
           <p>
             Sin ajustar inventario, las diferencias quedan por verificar en el próximo arqueo de apertura.
@@ -724,7 +734,12 @@ export function V4Closing({ count }: { count: Count }) {
       {form && (
         <Modal title={form.title} onClose={() => setForm(undefined)}>
           <FieldsForm
-            fields={form.fields}
+            fields={form.fields.map((f) =>
+              form.kind === 'posterior' && f.name === 'delta' && posteriorArticle === 'cash'
+                ? { ...f, type: 'money', allowNegative: true }
+                : f,
+            )}
+            onValuesChange={(v) => setPosteriorArticle(v.article ?? '')}
             onSubmit={async (values) => {
               if (form.kind === 'posterior')
                 await app.run('v4', {

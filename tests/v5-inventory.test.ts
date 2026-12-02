@@ -74,7 +74,7 @@ it('la referencia global conserva los dos originales y aplica el saldo una sola 
   expect(s.counts.slice(0, 2).map((c) => c.items)).toEqual(original);
   expect(stockBalances(s)[packageArticle('supply:cintas')]).toBe(6);
   expect(stockBalances(s)['supply:cintas']).toBe(0);
-  expect(stockBalances(s)['liquid:' + ids.flavor]).toBeCloseTo(202.88, 2);
+  expect(stockBalances(s)['liquid:' + ids.flavor]).toBeCloseTo(12 * 0.5 * 33.8140227, 2);
   expect(s.shifts[0].v5GlobalStatus).toBe('approved');
 });
 it('nadie aprueba su propio arqueo ni modifica uno ya aprobado', () => {
@@ -89,7 +89,7 @@ it('nadie aprueba su propio arqueo ni modifica uno ya aprobado', () => {
   s = run(s, 'v4', p, admin).state;
   expect(() => run(s, 'v4', p, other)).toThrow(/pendiente/);
 });
-it('abrir el siguiente paquete registra rendimiento y merma sin contar el abierto', () => {
+it('abrir el siguiente paquete suma contenido sin inventar rendimiento ni merma', () => {
   let s = ready();
   s.settings[0].v5 = {
     presentations: [
@@ -109,9 +109,10 @@ it('abrir el siguiente paquete registra rendimiento y merma sin contar el abiert
   s = run(created.state, 'pay', { orderId: created.order.id, deliver: true }).state;
   expect(stockBalances(s)['supply:cintas']).toBe(5);
   s = run(s, 'v4', { action: 'open_candy', presentationId: 'cintas', shiftId: ids.shift }, cashier).state;
-  expect(s.bags[0].candyLot).toMatchObject({ sold: 20, loss: 5 });
-  expect(s.requests.find((r) => r.merma?.type === 'Dulces')?.merma?.quantity).toBe(5);
-  expect(stockBalances(s)['supply:cintas']).toBe(25);
+  expect(s.bags[0].candyLot).not.toHaveProperty('sold');
+  expect(s.bags[0].candyLot).not.toHaveProperty('loss');
+  expect(s.requests.find((r) => r.merma?.type === 'Dulces')).toBeUndefined();
+  expect(stockBalances(s)['supply:cintas']).toBe(30);
   expect(stockBalances(s)[packageArticle('cintas')]).toBe(0);
 });
 it('minichicles se abren con 35,27 oz y conservan las dosis iniciales', () => {
@@ -239,10 +240,26 @@ it('la receta aprobada para una fecha cambia al llegar ese día sin reescribir v
   ).state;
   expect(candyRecipe(s, s.sizes[0].id)['supply:cintas']).toBe(1);
   const at = '2026-10-24T15:00:00Z';
+  const oldShift = s.shifts.find((shift) => shift.status === 'open')!;
+  oldShift.status = 'closed';
+  oldShift.closedAt = at;
+  const newShiftId = crypto.randomUUID();
+  s.shifts.push({
+    ...oldShift,
+    id: newShiftId,
+    status: 'open',
+    openedAt: at,
+    requestedAt: at,
+    closedAt: undefined,
+    businessDate: undefined,
+    operationalCutoffMinutes: undefined,
+    operationalExpiresAt: undefined,
+  });
   const created = applyCommand(
     s,
     cmd('create_order', { lines: [{ sizeId: s.sizes[0].id, flavorId: ids.flavor, quantity: 1 }] }, cashier, {
       at,
+      shiftId: newShiftId,
       configVersion: s.settings[0].version,
     }),
     cashier,
@@ -252,6 +269,7 @@ it('la receta aprobada para una fecha cambia al llegar ese día sin reescribir v
     created.state,
     cmd('pay', { orderId: created.result.referenceId, deliver: true }, cashier, {
       at,
+      shiftId: newShiftId,
       configVersion: created.state.settings[0].version,
     }),
     cashier,
@@ -262,7 +280,7 @@ it('la receta aprobada para una fecha cambia al llegar ese día sin reescribir v
   expect(s.settings[0].v5?.scheduledCatalog).toHaveLength(0);
   expect(s.audit.filter((a) => a.action === 'catalog_effective')).toHaveLength(1);
 });
-it('el rendimiento anormal exige tres lotes anteriores y el interruptor explícito', () => {
+it('las aperturas consecutivas no generan falsas alertas de merma de dulces', () => {
   let s = activate(ready(), 10);
   for (let i = 0; i < 3; i++)
     s.bags.push({
@@ -290,5 +308,5 @@ it('el rendimiento anormal exige tres lotes anteriores y el interruptor explíci
   expect(silent.notifications.some((n) => n.type === 'rendimiento_dulces')).toBe(false);
   s.settings[0].v5!.candyAlertsEnabled = true;
   s = run(s, 'v4', { action: 'open_candy', presentationId: 'supply:cintas', shiftId: ids.shift }).state;
-  expect(s.notifications.some((n) => n.type === 'rendimiento_dulces')).toBe(true);
+  expect(s.notifications.some((n) => n.type === 'rendimiento_dulces')).toBe(false);
 });

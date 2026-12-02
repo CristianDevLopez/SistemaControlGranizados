@@ -1,0 +1,220 @@
+import { test, expect, type Page, type APIRequestContext } from '@playwright/test';
+import { admin, other, ids, cmd } from '../support/fixture.ts';
+import type { CommandType } from '../../src/domain/types.ts';
+const gateway = 'http://127.0.0.1:5180/dexter';
+const headers = {
+  authorization: 'Bearer ' + admin.id,
+  'x-device-id': admin.deviceId,
+  'x-device-token': 'test-device-token',
+};
+async function snapshot(request: APIRequestContext) {
+  return (await request.get(gateway + '/snapshot', { headers })).json();
+}
+async function execute(
+  request: APIRequestContext,
+  type: CommandType,
+  payload: Record<string, unknown>,
+  actor = admin,
+) {
+  const s = await snapshot(request);
+  const body = await (
+    await request.post(gateway + '/commands', {
+      headers: { ...headers, authorization: 'Bearer ' + actor.id, 'x-device-id': actor.deviceId },
+      data: {
+        commands: [
+          cmd(type, payload, actor, {
+            at: new Date().toISOString(),
+            branchId: s.branch.id,
+            configVersion: s.state.settings[0].version,
+          }),
+        ],
+      },
+    })
+  ).json();
+  expect(body.results[0].status, JSON.stringify(body)).toBe('accepted');
+  return body.results[0];
+}
+async function login(page: Page) {
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Administrador', exact: true }).click();
+  await page.getByLabel('Correo electrónico').fill('admin@test.invalid');
+  await page.getByLabel('Contraseña', { exact: true }).fill('test-password-only');
+  await page.getByRole('button', { name: 'Continuar', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Hagamos un gran día.' })).toBeVisible();
+}
+async function nav(page: Page, name: string) {
+  await expect(page.locator('.app-shell')).toBeVisible();
+  const menu = page.getByRole('button', { name: 'Abrir menú', exact: true });
+  if (await menu.isVisible()) {
+    await menu.click();
+    await expect(page.locator('.sidebar')).toHaveClass(/mobile-open/);
+  }
+  await page.getByRole('navigation').getByRole('button', { name, exact: true }).click();
+}
+async function approve(request: APIRequestContext, result: { referenceId: string }) {
+  await execute(request, 'resolve_change', { requestId: result.referenceId, approve: true }, other);
+}
+test.beforeEach(async ({ request }) => {
+  await request.post('http://127.0.0.1:5180/reset', { data: { v4: true } });
+});
+test('configuración por áreas: tabla de tanques, rayas y propuesta independiente', async ({
+  page,
+  request,
+}) => {
+  test.setTimeout(90000);
+  await login(page);
+  await nav(page, 'Configuración');
+  for (const area of [
+    'Productos',
+    'Inventario',
+    'Compras y gastos',
+    'Turno y caja',
+    'Dinero',
+    'Equipo',
+    'Metas',
+    'Avisos',
+    'Registros',
+  ])
+    await expect(
+      page.locator('.main-content').getByRole('button', { name: area, exact: true }),
+    ).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Parámetros', exact: true })).toHaveCount(0);
+  await page.locator('.main-content').getByRole('button', { name: 'Inventario', exact: true }).click();
+  await page.getByRole('button', { name: 'Editar todos los tanques', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByRole('table')).toBeVisible();
+  await dialog.getByLabel('Capacidad · Sabor de prueba con licor', { exact: true }).fill('12');
+  await dialog.getByLabel('Rayas · Sabor de prueba con licor', { exact: true }).fill('1,5; 3; 4,5; 6');
+  await dialog.getByRole('button', { name: 'Enviar propuesta', exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(
+    page.getByText('Hay un cambio de tanques esperando aprobación', { exact: true }),
+  ).toBeVisible();
+  const s = await snapshot(request),
+    proposal = s.state.requests.find((r: any) => r.change?.label === 'Configuración de tanques');
+  expect(proposal.status).toBe('pending');
+  expect(s.state.settings[0].v5?.machines).toBeUndefined();
+  await approve(request, { referenceId: proposal.id });
+  await page.reload();
+  await nav(page, 'Inventario');
+  await page.getByRole('button', { name: 'Abrir bolsa de líquido', exact: true }).click();
+  await page.getByRole('dialog').getByLabel('Sabor', { exact: false }).selectOption(ids.flavor);
+  await page
+    .getByRole('dialog')
+    .getByLabel('¿Cómo está el tanque antes de echarla?', { exact: false })
+    .selectOption('below_minimum');
+  await page.getByRole('dialog').getByRole('button', { name: 'Registrar', exact: true }).click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect
+    .poll(async () => {
+      const s = await snapshot(request);
+      return s.state.bags.at(-1)?.tankReading?.liters;
+    })
+    .toBe(0.75);
+});
+test('reportar pérdida muestra costo, valida evidencia y descuenta al aprobar otro admin', async ({
+  page,
+  request,
+}) => {
+  test.setTimeout(90000);
+  await execute(request, 'create_shipment', {
+    from: 'Medellín',
+    supplier: 'Costos de prueba',
+    notes: 'Costos',
+    items: [
+      { article: 'package:00000000-0000-4000-8000-000000000016', quantity: 1, unitCost: 2000 },
+      { article: 'sealed_bag:' + ids.flavor, quantity: 1, unitCost: 10000 },
+    ],
+  });
+  await login(page);
+  await nav(page, 'Inventario');
+  await page.getByRole('button', { name: 'Reportar pérdida', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('checkbox', { name: 'Sabor de prueba con licor', exact: true }).check();
+  await dialog.getByLabel('Tamaño', { exact: false }).selectOption('00000000-0000-4000-8000-000000000016');
+  const local = (minus: number) =>
+    new Date(Date.now() - 5 * 3600000 - minus * 60000).toISOString().slice(0, 16);
+  await dialog.getByLabel('Desde (hora de Colombia)', { exact: false }).fill(local(20));
+  await dialog.getByLabel('Hasta (hora de Colombia)', { exact: false }).fill(local(10));
+  await dialog
+    .getByLabel('Nota (obligatoria si no hay foto)', { exact: false })
+    .fill('Granizado regado de prueba');
+  await expect(dialog.getByText(/Costo estimado al precio de compra/)).toBeVisible();
+  await dialog.getByRole('button', { name: 'Enviar reporte', exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect
+    .poll(async () => (await snapshot(request)).state.requests.some((r: any) => r.reportedLoss))
+    .toBe(true);
+  const before = await snapshot(request),
+    report = before.state.requests.find((r: any) => r.reportedLoss);
+  expect(report.status).toBe('pending');
+  await execute(request, 'resolve_request', { requestId: report.id, approve: true }, other);
+  const after = await snapshot(request);
+  expect(
+    after.state.stock.filter((m: any) => m.referenceId === report.id && m.reason === 'reported_loss').length,
+  ).toBe(2);
+  await page.getByRole('button', { name: 'Reportar pérdida', exact: true }).click();
+  await page.getByRole('dialog').getByLabel('¿Qué se perdió?', { exact: false }).selectOption('open_bag');
+  await page.getByRole('dialog').getByLabel('Sabor', { exact: false }).selectOption(ids.flavor);
+  await page.getByRole('dialog').getByLabel('Cuánto se regó', { exact: false }).selectOption('0.5');
+  await expect(page.getByRole('dialog').getByLabel('Foto obligatoria', { exact: false })).toHaveAttribute(
+    'required',
+    '',
+  );
+});
+test('apertura pide lectura matutina y guarda medición sin ajustar líquido', async ({ page, request }) => {
+  test.setTimeout(90000);
+  await request.post('http://127.0.0.1:5180/reset', { data: { v4: true, emptyCash: true } });
+  await login(page);
+  await nav(page, 'Turno y caja');
+  await page.getByRole('button', { name: 'Iniciar caja', exact: true }).click();
+  await page.getByRole('dialog').getByLabel('Base inicial', { exact: false }).fill('0');
+  await page.getByRole('dialog').getByRole('button', { name: 'Guardar', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByRole('group', { name: 'Lectura de la mañana', exact: true })).toBeVisible();
+  const before = await snapshot(request);
+  await dialog.locator('select[name^="morningLevel:"]').first().selectOption('0.25');
+  await dialog.locator('select[name^="morningBag:"]').first().selectOption('0.5');
+  await dialog.getByLabel('Efectivo contado', { exact: false }).fill('0');
+  for (const input of await dialog.locator('.count-list input').all()) await input.fill('0');
+  for (const checkbox of await dialog.locator('input[type=checkbox][required]').all()) await checkbox.check();
+  await dialog.getByRole('button', { name: 'Enviar conteo', exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect
+    .poll(async () => {
+      const s = await snapshot(request);
+      return s.state.counts.at(-1)?.morningReadings?.tanks?.length;
+    })
+    .toBe(1);
+  const after = await snapshot(request);
+  expect(after.state.stock.filter((m: any) => m.article.startsWith('liquid:'))).toEqual(
+    before.state.stock.filter((m: any) => m.article.startsWith('liquid:')),
+  );
+});
+
+test('Acciones permite programar arqueo sorpresa sin interrumpir el turno actual', async ({
+  page,
+  request,
+}) => {
+  await login(page);
+  await nav(page, 'Turno y caja');
+  await expect(page.getByRole('button', { name: 'Programar arqueo sorpresa', exact: true })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Acciones', exact: true }).click();
+  await page.getByRole('button', { name: 'Programar arqueo sorpresa', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  const when = new Date(Date.now() - 5 * 3600000 + 3600000).toISOString().slice(0, 16);
+  await dialog.getByLabel('Fecha y hora (Colombia)', { exact: false }).fill(when);
+  await dialog.getByRole('button', { name: 'Guardar', exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect
+    .poll(async () => (await snapshot(request)).state.settings[0].scheduledSurpriseAudit?.at)
+    .toBe(new Date(when + '-05:00').toISOString());
+  expect((await snapshot(request)).state.settings[0].auditId).toBeFalsy();
+  await expect(page.getByRole('button', { name: 'Programar arqueo sorpresa', exact: true })).toBeDisabled();
+  await page.getByRole('button', { name: 'Turno actual', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Programar arqueo sorpresa', exact: true })).toHaveCount(0);
+  await page.screenshot({
+    path: 'test-results/v61-turno-' + test.info().project.name + '.png',
+    fullPage: true,
+  });
+});

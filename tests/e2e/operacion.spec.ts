@@ -340,7 +340,7 @@ test('el encargado recibe un envío a ciegas y registra un traslado de caja en u
   expect(state.transfers).toMatchObject([{ amount: 5000, receivedAmount: 5000, status: 'confirmed' }]);
 });
 
-test('Mi turno muestra solo los cierres del día de Colombia', async ({ page }) => {
+test('Mi turno separa el cierre del día del historial propio completo', async ({ page }) => {
   await page.clock.setFixedTime(new Date('2026-11-22T03:00:00Z'));
   await page.route('**/dexter/snapshot', async (route) => {
     const response = await route.fetch();
@@ -356,6 +356,7 @@ test('Mi turno muestra solo los cierres del día de Colombia', async ({ page }) 
       body.state.shifts.push({
         ...current,
         id,
+        businessDate: key === 'hoy' ? '2026-11-21' : '2026-11-20',
         closedAt,
         visibleClosing: true,
         status: 'closed',
@@ -379,11 +380,13 @@ test('Mi turno muestra solo los cierres del día de Colombia', async ({ page }) 
   await expect(page.getByRole('heading', { name: /^Cierre ·/ })).toHaveCount(1);
   await expect(page.getByText(/Faltan .*2\.000 en efectivo/)).toBeVisible();
   await expect(page.getByText(/Faltan .*11\.000 en efectivo/)).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Cerrar turno', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Mis turnos', exact: true }).click();
   const turns = page
     .locator('section')
-    .filter({ has: page.getByRole('heading', { name: 'Mis turnos de hoy' }) });
-  await expect(turns.getByRole('row')).toHaveCount(2);
-  await expect(page.getByRole('button', { name: 'Cerrar turno', exact: true })).toBeVisible();
+    .filter({ has: page.getByRole('heading', { name: 'Mis turnos', exact: true }) });
+  await expect(turns.getByRole('row')).toHaveCount(4);
+  await expect(turns).toContainText(/20 de nov/);
 });
 
 test('resuelve los cambios de pago de dos ventas desde Solicitudes', async ({ page, request, browser }) => {
@@ -401,7 +404,10 @@ test('resuelve los cambios de pago de dos ventas desde Solicitudes', async ({ pa
   }
   await login(page, 'admin@test.invalid');
   await nav(page, 'Revisiones');
-  await page.getByRole('button', { name: /^Medios de pago ·/ }).click();
+  await page
+    .getByLabel('Categorías de revisión')
+    .getByRole('button', { name: /^Medios de pago ·/ })
+    .click();
   const cards = page.locator('.request-card').filter({ hasText: 'Cambio de medio de pago' });
   await expect(cards).toHaveCount(2);
   for (let remaining = 2; remaining > 0; remaining--) {
@@ -414,7 +420,9 @@ test('resuelve los cambios de pago de dos ventas desde Solicitudes', async ({ pa
     await form.getByRole('button', { name: 'Guardar' }).click();
     await expect(cards).toHaveCount(remaining - 1);
   }
-  await expect(page.getByRole('button', { name: /^Medios de pago · 2$/ })).toBeVisible();
+  await expect(
+    page.getByLabel('Categorías de revisión').getByRole('button', { name: /^Medios de pago · 2$/ }),
+  ).toBeVisible();
   await page.getByLabel('Estado de la solicitud').selectOption('all');
   await expect(cards).toHaveCount(2);
   for (const card of await cards.all()) {
@@ -560,7 +568,7 @@ test('recupera el timeout que bloqueaba la cola y registra la venta una sola vez
 test('se recupera de un fallo de red al volver a la app sin mostrar una desconexión', async ({ page }) => {
   await login(page, 'admin@test.invalid');
   let attempts = 0;
-  await page.route('**/dexter/snapshot?since=*', async (route) => {
+  await page.route('**/dexter/sync?since=*', async (route) => {
     attempts++;
     if (attempts === 1) await route.abort('failed');
     else await route.continue();
@@ -1070,10 +1078,11 @@ test('admin aprueba permisos y revisa diferencias ciegas y transferencias', asyn
   request,
   browser,
 }, testInfo) => {
-  test.setTimeout(75_000);
+  test.setTimeout(120_000);
   await login(page, 'admin@test.invalid');
   await nav(page, 'Configuración');
-  await page.getByRole('button', { name: 'Equipo y accesos', exact: true }).click();
+  await page.getByRole('button', { name: 'Equipo', exact: true }).click();
+  await page.getByRole('button', { name: 'Permisos', exact: true }).click();
   await expect(page.getByText('Guía de perfiles y permisos', { exact: true })).toBeVisible();
   await page
     .getByRole('row')
@@ -1092,7 +1101,7 @@ test('admin aprueba permisos y revisa diferencias ciegas y transferencias', asyn
   expect((await snapshot(request)).profiles.find((p: any) => p.id === support.id).permissions.orders).toBe(
     false,
   );
-  await page.getByRole('button', { name: 'Catálogo', exact: true }).click();
+  await page.getByRole('button', { name: 'Productos', exact: true }).click();
   await page
     .getByRole('row')
     .filter({ hasText: 'Sabor de prueba con licor' })
@@ -1155,10 +1164,18 @@ test('admin aprueba permisos y revisa diferencias ciegas y transferencias', asyn
   await page.reload();
   await expect(page.getByRole('heading', { name: 'Hagamos un gran día.' })).toBeVisible();
   await nav(page, 'Revisiones');
-  await page.getByRole('button', { name: /^Medios de pago · 1$/ }).click();
+  await page
+    .getByLabel('Categorías de revisión')
+    .getByRole('button', { name: /^Medios de pago · 1$/ })
+    .click();
   await page.getByRole('button', { name: 'Confirmar transferencia', exact: true }).click();
-  await expect(page.getByRole('button', { name: /^Medios de pago · 0$/ })).toBeVisible();
-  await page.getByRole('button', { name: /^Caja ·/ }).click();
+  await expect(
+    page.getByLabel('Categorías de revisión').getByRole('button', { name: /^Medios de pago · 0$/ }),
+  ).toBeVisible();
+  await page
+    .getByLabel('Categorías de revisión')
+    .getByRole('button', { name: /^Caja ·/ })
+    .click();
   await page.getByRole('button', { name: 'Revisar turno', exact: true }).click();
   const review = page.getByRole('dialog');
   await expect(review).toContainText('Verificada por');

@@ -3390,3 +3390,61 @@ td > .flavor-photo-badge {
 .promotion-history > .promo-grid {
   margin-top: 12px;
 }
+
+.count-list label.count-mismatch,
+.field.count-mismatch {
+  color: #b91c1c;
+  border-color: #b91c1c;
+}
+
+.pending-requests-strip {
+  padding: 12px;
+  margin: 0;
+  background: #fff;
+  border-bottom: 1px solid var(--line);
+}
+
+@media (max-width: 650px) {
+  .topbar {
+    height: auto;
+    min-height: 66px;
+    flex-wrap: wrap;
+    padding-block: 10px;
+  }
+  .topbar-actions {
+    min-width: 0;
+    flex: 1;
+    justify-content: flex-end;
+  }
+  .session-button {
+    min-width: 0;
+    max-width: 155px;
+    white-space: normal;
+    text-align: left;
+  }
+  .session-button svg {
+    flex-shrink: 0;
+  }
+}
+
+/* Inventory and cash actions keep the explanation visible on every screen. */
+.inventory-actions,
+.action-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
+  gap: 16px;
+  width: 100%;
+}
+.inventory-actions > div,
+.action-cards > section {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+}
+.inventory-actions small,
+.action-cards p {
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}

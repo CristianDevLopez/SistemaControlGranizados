@@ -1,3 +1,4 @@
+import { shiftExpired } from '../domain/operating-day.ts';
 import { syncOrderId } from '../domain/engine.ts';
 import { useOrderLease } from '../lib/order-lease.ts';
 import { AddPackages } from './AddPackages.tsx';
@@ -577,6 +578,7 @@ export function Pos() {
     isShiftCashier({ ...actor, online: app.online }, active);
   const canOrders =
     canWork(actor, state, 'orders', order?.shiftId) &&
+    (!active || !!storedOrder || !shiftExpired(state, active)) &&
     (!orderAssistant || app.online) &&
     (order?.cashHandoff !== 'sent' || canCash);
   const canDeliver = order?.cashHandoff !== 'draft' && canWork(actor, state, 'deliveries', order?.shiftId);

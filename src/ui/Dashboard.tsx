@@ -1,3 +1,4 @@
+import { operatingDay, shiftBusinessDate, OPERATING_DAY_LABEL } from '../domain/operating-day.ts';
 import { useMemo, useState } from 'react';
 import { BarChart3, CalendarDays, Download, TrendingUp, ShoppingBag, Receipt, CupSoda } from 'lucide-react';
 import { useApp } from '../lib/store.tsx';
@@ -41,7 +42,7 @@ export function Dashboard() {
   const app = useApp(),
     { state, profiles } = app.data!;
   const [period, setPeriod] = useState<DashboardPeriod>('month');
-  const [range, setRange] = useState(() => periodRange('month'));
+  const [range, setRange] = useState(() => periodRange('month', operatingDay(state.settings[0])));
   const [shiftId, setShiftId] = useState('');
   const [showTable, setShowTable] = useState(false);
   const [metric, setMetric] = useState<'amount' | 'tickets' | 'units'>('amount');
@@ -55,14 +56,14 @@ export function Dashboard() {
     .filter(
       (s) =>
         s.openedAt &&
-        (!range.to || businessDay(s.openedAt) <= range.to) &&
-        (!s.closedAt || !range.from || businessDay(s.closedAt) >= range.from),
+        (!range.to || shiftBusinessDate(state, s) <= range.to) &&
+        (!s.closedAt || !range.from || shiftBusinessDate(state, s) >= range.from),
     )
     .sort((a, b) => b.openedAt!.localeCompare(a.openedAt!));
   const selectPeriod = (value: DashboardPeriod) => {
     setPeriod(value);
     setShiftId('');
-    if (value !== 'custom') setRange(periodRange(value));
+    if (value !== 'custom') setRange(periodRange(value, operatingDay(state.settings[0])));
   };
   const changeRange = (key: 'from' | 'to', value: string) => {
     setPeriod('custom');
@@ -92,8 +93,8 @@ export function Dashboard() {
       ['Costo de cortesías COP', data.courtesyCost],
       ['Devoluciones COP', data.refunds],
       ['Gastos aprobados COP', data.expenses],
-      ['Mermas al costo COP', data.lossCost],
-      ['Recuperación de mermas COP', data.lossRecovered],
+      ['Pérdidas al costo COP', data.lossCost],
+      ['Recuperación de pérdidas COP', data.lossRecovered],
       ['Pérdida neta COP', data.netLoss],
       ['Anulaciones', data.voided],
       ['Entregado sin pagar COP', data.unpaid],
@@ -162,6 +163,7 @@ export function Dashboard() {
         </button>
       </div>
       <section className="panel dashboard-filters" aria-label="Filtros del dashboard">
+        <p>{OPERATING_DAY_LABEL}</p>
         <div className="dashboard-filter-title">
           <CalendarDays size={18} />
           <strong>Periodo de consulta</strong>
@@ -254,9 +256,9 @@ export function Dashboard() {
             </span>
           </div>
           {state.settings[0].v4Enabled && (
-            <Panel title="Mermas del período al costo de compra">
+            <Panel title="Pérdidas del período al costo de compra">
               <div className="stats-grid">
-                <Stat label="Merma" value={money(data.lossCost)} />
+                <Stat label="Pérdidas" value={money(data.lossCost)} />
                 <Stat label="Recuperado" value={money(data.lossRecovered)} />
                 <Stat label="Pérdida neta" value={money(data.netLoss)} />
               </div>
@@ -503,7 +505,7 @@ export function Dashboard() {
                   note="Descuento sobre el precio de lista"
                 />
                 <Stat label="Costo de cortesías" value={money(data.courtesyCost)} note="Valor no cobrado" />
-                <Stat label="Tickets anulados" value={data.voided} note="Según fecha del cobro original" />
+                <Stat label="Tickets anulados" value={data.voided} note="Según día operativo del turno" />
                 <Stat label="Pedidos abiertos" value={data.open} note="Creados en el periodo" />
                 <Stat label="Entregado sin pagar" value={money(data.unpaid)} note="Incidentes del periodo" />
               </div>

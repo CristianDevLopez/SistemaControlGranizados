@@ -1,3 +1,5 @@
+import { OperatingDayNotice, useOperatingClock } from './ui/OperatingDay.tsx';
+import { ScheduledAudit } from './ui/ScheduledAudit.tsx';
 import { useEffect, useState } from 'react';
 import {
   ShoppingBag,
@@ -24,7 +26,7 @@ import { useApp } from './lib/store.tsx';
 import { useAppUpdate } from './lib/app-update.ts';
 import { logout, supabase } from './lib/api.ts';
 import { recoveryPath } from './lib/recovery.ts';
-import { Login } from './ui/Login.tsx';
+import { Login, PinChange } from './ui/Login.tsx';
 import { PasswordRecovery } from './ui/PasswordRecovery.tsx';
 import { Pos } from './ui/Pos.tsx';
 import { Orders } from './ui/Orders.tsx';
@@ -42,7 +44,7 @@ import { Today } from './ui/Today.tsx';
 import { Money } from './ui/Money.tsx';
 import { Platform } from './ui/Platform.tsx';
 import { branchStatusLabels } from './domain/platform.ts';
-import { adminRequests } from './domain/requests.ts';
+import { adminRequests, requestCategories } from './domain/requests.ts';
 import { Badge, Modal, FieldsForm, date, money } from './ui/components.tsx';
 import { downloadFile } from './lib/export.ts';
 import { outboxBlockers, type OutboxEntry } from './lib/db.ts';
@@ -66,6 +68,7 @@ const pages = [
   { id: 'locals', label: 'Locales y mensualidades', icon: Building2, admin: true },
 ];
 export function App() {
+  useOperatingClock();
   const app = useApp(),
     [page, setPage] = useState(() =>
       pages.some((p) => p.id === window.location.hash.slice(1).split('?')[0])
@@ -77,6 +80,7 @@ export function App() {
     [exit, setExit] = useState(false);
   const [updating, setUpdating] = useState(false),
     [openSyncReviews, setOpenSyncReviews] = useState(false),
+    [openRequestCategory, setOpenRequestCategory] = useState<keyof typeof requestCategories | null>(null),
     [updateError, setUpdateError] = useState('');
   const [recovery, setRecovery] = useState<'request' | 'reset' | null>(() =>
     window.location.pathname === recoveryPath ? 'reset' : null,
@@ -119,6 +123,7 @@ export function App() {
       />
     );
   if (!app.data) return <Login onRecover={() => setRecovery('request')} />;
+  if (app.data.actor.requiresPinChange) return <PinChange />;
   const { state, actor } = app.data,
     orderAssistant = !app.viewRole && isOrderAssistant(actor, state),
     nav = pages
@@ -149,6 +154,16 @@ export function App() {
     actor.role === 'admin'
       ? adminRequests(state).filter((item) => item.pending).length
       : employeeRequestCount(state);
+  const pendingByCategory =
+    actor.role === 'admin'
+      ? adminRequests(state).reduce<Partial<Record<keyof typeof requestCategories, number>>>(
+          (counts, item) => {
+            if (item.pending) counts[item.category] = (counts[item.category] ?? 0) + 1;
+            return counts;
+          },
+          {},
+        )
+      : {};
   const sessionActor = app.sessionActor ?? actor;
   const changeView = (role: Role | null) => {
     if (app.changeView(role)) {
@@ -157,8 +172,9 @@ export function App() {
       setSyncOpen(false);
     }
   };
-  const navigate = (id: string) => {
+  const navigate = (id: string, requestCategory?: keyof typeof requestCategories) => {
     setOpenSyncReviews(false);
+    setOpenRequestCategory(requestCategory ?? null);
     setPage(id);
     setMobile(false);
   };
@@ -276,6 +292,8 @@ export function App() {
         </div>
       </aside>
       <main className="main-content">
+        <ScheduledAudit />
+        <OperatingDayNotice />
         <header className="app-header">
           <div className="topbar">
             <div className="breadcrumb">
@@ -323,6 +341,10 @@ export function App() {
                           : 'Sin conexión'}
                 </span>
               </button>
+              <button className="button secondary small session-button" onClick={() => setExit(true)}>
+                <LogOut size={16} />
+                <span>Cerrar sesión / Cambiar de usuario</span>
+              </button>
             </div>
           </div>
           {needRefresh && (
@@ -352,6 +374,35 @@ export function App() {
           {updateError && (
             <div className="notice warning app-update" role="alert">
               {updateError}
+            </div>
+          )}
+          {!orderAssistant && requestCount > 0 && (
+            <div
+              className="pending-requests-strip"
+              role="status"
+              aria-label="Solicitudes pendientes"
+              style={{ display: 'flex', justifyContent: 'center', gap: 8, flexWrap: 'wrap' }}
+            >
+              {actor.role === 'admin' ? (
+                (Object.entries(requestCategories) as [keyof typeof requestCategories, string][]).map(
+                  ([category, label]) => {
+                    const count = pendingByCategory[category] ?? 0;
+                    return count ? (
+                      <button
+                        className="button secondary small"
+                        key={category}
+                        onClick={() => navigate('control', category)}
+                      >
+                        {label} · {count}
+                      </button>
+                    ) : null;
+                  },
+                )
+              ) : (
+                <button className="button secondary small" onClick={() => navigate('control')}>
+                  Solicitudes pendientes · {requestCount}
+                </button>
+              )}
             </div>
           )}
         </header>
@@ -465,11 +516,6 @@ export function App() {
               {app.error}
             </div>
           )}
-          {!orderAssistant && requestCount > 0 && active.id !== 'control' && (
-            <button className="button secondary small" onClick={() => navigate('control')}>
-              Solicitudes pendientes · {requestCount}
-            </button>
-          )}
           {!app.online && actor.role === 'apoyo' && (
             <div className="notice warning">
               La consulta sigue disponible. Las modificaciones del apoyo requieren conexión.
@@ -503,8 +549,8 @@ export function App() {
             ) : active.id === 'control' ? (
               actor.role === 'admin' ? (
                 <Control
-                  key={openSyncReviews ? 'sync' : 'shifts'}
-                  initialCategory={openSyncReviews ? 'sync' : 'shifts'}
+                  key={openSyncReviews ? 'sync' : (openRequestCategory ?? 'shifts')}
+                  initialCategory={openSyncReviews ? 'sync' : (openRequestCategory ?? 'shifts')}
                   onHistory={() => navigate('review')}
                 />
               ) : (

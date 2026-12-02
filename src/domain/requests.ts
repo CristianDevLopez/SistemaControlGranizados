@@ -13,6 +13,7 @@ export const requestCategories = {
   changes: 'Otros admins',
 };
 export const requestLabels: Record<Request['type'], string> = {
+  opening_void: 'Anular apertura',
   payment_change: 'Cambio de medio de pago',
   shift_explanation: 'Solicitud de explicación del turno',
   difference: 'Explicación de diferencia',
@@ -116,8 +117,9 @@ export function adminRequests(state: State) {
       item.status === 'requested' ||
       item.closingReview?.status === 'pending' ||
       item.closingReview?.status === 'returned' ||
+      item.blindClosing?.status === 'recount' ||
       legacyOpeningNeedsReview(state, item) ||
-      ['review', 'audit', 'authorized'].includes(item.blindOpening?.status ?? '');
+      ['review', 'audit', 'authorized', 'recount'].includes(item.blindOpening?.status ?? '');
     if (pending || item.closingReview?.status === 'approved' || item.authorizedBy)
       queue.push({
         source: 'shift',

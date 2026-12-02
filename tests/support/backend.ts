@@ -27,13 +27,15 @@ export class PgBackend implements Backend {
       await this.db.query<any>('select public.dexter_platform($1,$2,$3) as value', [actorId, action, payload])
     ).rows[0].value;
   }
-  static async create() {
+  static async create(options: { beforeMigration?: string } = {}) {
     const db = new PGlite();
     await db.exec(
       `create role anon;create role authenticated;create role service_role bypassrls;create schema auth;create table auth.users(id uuid primary key,email text);create schema storage;create table storage.buckets(id text primary key,name text,public boolean,file_size_limit bigint,allowed_mime_types text[]);grant usage on schema public to service_role;`,
     );
     const migrations = new URL('../../supabase/migrations/', import.meta.url);
-    for (const file of (await readdir(migrations)).filter((f) => f.endsWith('.sql')).sort())
+    for (const file of (await readdir(migrations))
+      .filter((f) => f.endsWith('.sql') && (!options.beforeMigration || f < options.beforeMigration))
+      .sort())
       await db.exec(await readFile(new URL(file, migrations), 'utf8'));
     const b = new PgBackend(db);
     for (const a of [
@@ -127,12 +129,29 @@ export class PgBackend implements Backend {
   }
   async saveDevice(d: DeviceSecret) {
     await this.db.query(
-      'insert into public.devices(id,user_id,name,active,is_primary,token_hash,branch_id)values($1,$2,$3,$4,$5,$6,coalesce($7,private.legacy_branch()))on conflict(id)do update set active=excluded.active,is_primary=excluded.is_primary',
+      'insert into public.devices(id,user_id,name,active,is_primary,token_hash,branch_id)values($1,$2,$3,$4,$5,$6,coalesce($7,private.legacy_branch()))on conflict(id)do update set user_id=excluded.user_id,name=excluded.name,active=excluded.active,is_primary=excluded.is_primary,token_hash=excluded.token_hash,branch_id=excluded.branch_id',
       [d.id, d.userId, d.name, d.active, d.primary, d.tokenHash, this.branchId ?? null],
     );
   }
   async setPrimary(id: string) {
     await this.security('device_primary', { id });
+  }
+  async loadSync(since: number) {
+    return (
+      await this.db.query<any>('select public.dexter_branch_read_sync($1,$2) as value', [
+        this.branchId,
+        since,
+      ])
+    ).rows[0].value;
+  }
+  async loadHistory(before?: number, limit = 100) {
+    return (
+      await this.db.query<any>('select public.dexter_branch_read_history($1,$2,$3) as value', [
+        this.branchId,
+        before ?? null,
+        limit,
+      ])
+    ).rows[0].value;
   }
   async load() {
     const raw = (

@@ -1,3 +1,4 @@
+import { lossPreview } from '../domain/reported-loss.ts';
 import {
   applyCommand,
   assert,
@@ -14,6 +15,7 @@ import {
   shiftCountArticles,
 } from '../domain/engine.ts';
 import {
+  COLLECTIONS,
   DomainError,
   type Actor,
   type Command,
@@ -29,6 +31,7 @@ import { isRetryableDatabaseCode } from '../domain/sync-errors.ts';
 import { compareRecordedOrder } from '../domain/sync-reconciliation.ts';
 import { counterChanges, counterNeedsFullState, counterScope, counterState } from './counter-state.ts';
 import { constantEqual, couponCode, encryptPermit, pinHash, randomToken, sha256 } from './crypto.ts';
+import { operationalHistory } from '../domain/operational-history.ts';
 
 const staffCommands = new Set([
   'request_shift',
@@ -113,6 +116,8 @@ export function createGateway(options: GatewayOptions) {
           multiLocal: true,
           orderHandoff: true,
           retryableSync: true,
+          incrementalSync: true,
+          syncProtocol: 6,
           scopedCounter: true,
         });
       if (route === 'superadmin/setup') {
@@ -235,7 +240,7 @@ export function createGateway(options: GatewayOptions) {
           await store.saveDevice(device);
         } else {
           device = (await store.devices()).find(
-            (x) => x.id === body.deviceId && x.userId === profile.id && x.active,
+            (x) => x.id === body.deviceId && x.active && (x.userId === profile.id || x.primary === true),
           );
           assert(
             device &&
@@ -251,12 +256,23 @@ export function createGateway(options: GatewayOptions) {
             'Sin acceso operativo al local.',
             'FORBIDDEN',
           );
+          if (device.primary && device.userId !== profile.id) {
+            const previous = await store.profile(device.userId);
+            await store.saveDevice({ ...device, userId: profile.id });
+            await store.securityAudit(
+              profile.id,
+              device.id,
+              'device_handoff',
+              `${previous?.name ?? device.userId} · ${profile.name}`,
+            );
+          }
         }
         return json({
           session: await store.pinSession(profile.id),
           deviceId: device!.id,
           deviceToken: returnedToken,
           profile,
+          requiresPinChange: secret.requiresPinChange === true,
           branchId: store.branchId ?? device!.branchId,
         });
       }
@@ -377,7 +393,7 @@ export function createGateway(options: GatewayOptions) {
           'FORBIDDEN',
         );
         assert(
-          ['snapshot', 'attachments/read', 'export', 'quote'].includes(route),
+          ['snapshot', 'sync', 'history', 'attachments/read', 'export', 'quote'].includes(route),
           'La vista de consulta no permite guardar cambios. Vuelve a Superadministrador para operar.',
           'FORBIDDEN',
         );
@@ -458,8 +474,13 @@ export function createGateway(options: GatewayOptions) {
           'DEVICE_REVOKED',
         );
       }
+      const requiresPinChange =
+        profile.role === 'admin'
+          ? false
+          : (await store.security('staff_pin_status', { userId: profile.id }))?.requiresPinChange === true;
       const actor: Actor = {
         ...profile,
+        ...(requiresPinChange ? { requiresPinChange: true } : {}),
         branchId: branch.id,
         ...(isSuperAdmin ? { superAdmin: true } : {}),
         deviceId: device.id,
@@ -467,6 +488,28 @@ export function createGateway(options: GatewayOptions) {
         online: true,
         aal: identity.aal,
       };
+      if (route === 'users/change-pin') {
+        assert(profile.role !== 'admin', 'Los administradores recuperan su acceso por correo.', 'FORBIDDEN');
+        assert(typeof body.pin === 'string' && /^\d{6}$/.test(body.pin), 'El PIN debe tener seis dígitos.');
+        if (requiresPinChange && profile.username) {
+          const prior = await store.security('staff_get', { username: profile.username.toLowerCase() });
+          assert(
+            !prior || !constantEqual(await pinHash(body.pin, prior.salt), prior.pin_hash),
+            'Elige un PIN diferente al temporal.',
+          );
+        }
+        const salt = randomToken(16);
+        await store.security('staff_set', {
+          userId: profile.id,
+          salt,
+          hash: await pinHash(body.pin, salt),
+          requiresPinChange: false,
+        });
+        await store.securityAudit(profile.id, device.id, 'change_pin', profile.name);
+        return json({ ok: true, requiresPinChange: false });
+      }
+      if (requiresPinChange && !['access', 'snapshot', 'sync', 'devices/self'].includes(route))
+        throw new DomainError('Debes cambiar tu PIN temporal antes de continuar.', 'PIN_CHANGE_REQUIRED');
       const commitBusinessCommand = async (command: Command, context: Actor) => {
         const scope = counterScope(command);
         for (let attempt = 0; attempt < 5; attempt++) {
@@ -563,7 +606,7 @@ export function createGateway(options: GatewayOptions) {
             if (shift) shift.status = 'closed';
           }
           try {
-            const state = useScoped ? counterChanges(loaded.state, applied.state) : applied.state;
+            const state = counterChanges(loaded.state, applied.state);
             databasePhase = 'commit';
             return await store.commit(loaded.revision, command, state, applied.result);
           } catch (error) {
@@ -576,6 +619,17 @@ export function createGateway(options: GatewayOptions) {
         }
         throw new DomainError('Hay otra operación en curso. Se reintentará sin duplicar.', 'RETRY_SYNC');
       };
+      if (route === 'history') {
+        admin();
+        await rate('history:' + actor.id, 30, 60);
+        assert(store.loadHistory, 'El historial paginado no está disponible.', 'NOT_IMPLEMENTED');
+        const rawBefore = url.searchParams.get('before');
+        const rawLimit = url.searchParams.get('limit');
+        assert(rawBefore === null || /^\d+$/.test(rawBefore), 'Cursor de historial inválido.');
+        assert(rawLimit === null || /^\d+$/.test(rawLimit), 'Tamaño de historial inválido.');
+        const limit = rawLimit === null ? 100 : Math.min(500, Math.max(1, Number(rawLimit)));
+        return json(await store.loadHistory(rawBefore === null ? undefined : Number(rawBefore), limit));
+      }
       const updateAccess = async (payload: Record<string, unknown>) => {
         const command: Command = {
           id: crypto.randomUUID(),
@@ -631,16 +685,43 @@ export function createGateway(options: GatewayOptions) {
           );
         return json({ checked: body.requestIds.length });
       }
-      if (route === 'snapshot') {
+      if (route === 'snapshot' || route === 'sync') {
         databasePhase = 'snapshot';
         const since = url.searchParams.get('since');
+        const protocol6Snapshot = route === 'snapshot' && req.method === 'POST' && body.protocol === 6;
+        let pendingCommandIds: string[] = [],
+          pendingConfigVersions: number[] = [];
+        if (protocol6Snapshot) {
+          assert(
+            Array.isArray(body.pendingCommandIds) && body.pendingCommandIds.length <= 10_000,
+            'La lista de comandos pendientes no es válida.',
+          );
+          assert(
+            Array.isArray(body.pendingConfigVersions) && body.pendingConfigVersions.length <= 10_000,
+            'La lista de versiones pendientes no es válida.',
+          );
+          pendingCommandIds = body.pendingCommandIds.map((value: unknown) => id(value, 'Comando pendiente'));
+          pendingConfigVersions = body.pendingConfigVersions.map((value: unknown) => {
+            assert(
+              typeof value === 'number' && Number.isSafeInteger(value) && value >= 0,
+              'Versión pendiente inválida.',
+            );
+            return value;
+          });
+        }
         if (since !== null) {
           const revision = await store.revision();
           if (since === String(revision))
             return json({ unchanged: true, revision, actor, branch, access, serverAt: now().toISOString() });
         }
-        const loaded = await store.load();
-        const state = redactState(loaded.state, actor);
+        const incremental = route === 'sync' && since !== null && /^\d+$/.test(since) && !!store.loadSync;
+        const loaded = incremental ? await store.loadSync!(Number(since)) : await store.load();
+        const state = redactState(
+          protocol6Snapshot
+            ? operationalHistory(loaded.state, pendingCommandIds, pendingConfigVersions)
+            : loaded.state,
+          actor,
+        );
         const profiles = await store.profiles();
         if (
           actor.role === 'encargado' &&
@@ -677,7 +758,33 @@ export function createGateway(options: GatewayOptions) {
         return json({
           branch,
           access,
-          state,
+          ...(incremental && 'changedIds' in loaded && Number(since) <= loaded.revision
+            ? {
+                delta: true,
+                changes: Object.fromEntries(
+                  COLLECTIONS.map((key) => [
+                    key,
+                    state[key].filter((item) =>
+                      (loaded.changedIds as Record<string, string[]>)[key]?.includes(item.id),
+                    ),
+                  ]),
+                ),
+                ...(actor.role === 'admin'
+                  ? {
+                      removed:
+                        (loaded as unknown as { deleted?: { collection: string; id: string }[] }).deleted ??
+                        [],
+                    }
+                  : {
+                      visibleIds: Object.fromEntries(
+                        COLLECTIONS.map((key) => [key, state[key].map((item) => item.id)]),
+                      ),
+                    }),
+                projections: Object.fromEntries(
+                  Object.entries(state).filter(([key]) => !(COLLECTIONS as readonly string[]).includes(key)),
+                ),
+              }
+            : { state }),
           revision: loaded.revision,
           actor,
           profiles: profiles
@@ -714,6 +821,24 @@ export function createGateway(options: GatewayOptions) {
           }),
         );
       }
+      if (route === 'loss-preview') {
+        await rate(`loss-preview:${profile.id}`, 60, 60);
+        const { state } = await store.load();
+        assert(
+          actor.role === 'admin' ||
+            (state.shifts.some((s) => s.status === 'open' && s.cashierId === actor.id) &&
+              hasPermission(actor, 'inventory')),
+          'Solo el responsable del turno o un admin puede consultar el costo.',
+          'FORBIDDEN',
+        );
+        const preview = lossPreview(state, body, new Date().toISOString());
+        return json({
+          estimatedCost: preview.estimatedCost,
+          costMissing: preview.costMissing,
+          photoRequired: preview.photoRequired,
+          description: preview.description,
+        });
+      }
       if (route === 'opening-preview') {
         const { state } = await store.load();
         const shift = state.shifts.find((s) => s.id === body.shiftId);
@@ -727,6 +852,7 @@ export function createGateway(options: GatewayOptions) {
           'Primero presenta el conteo de apertura a ciegas.',
           'FORBIDDEN',
         );
+        assert(!shift.blindOpening?.selection, 'Este arqueo se cuenta a ciegas.', 'FORBIDDEN');
         const balances = stockBalances(state);
         return json({
           cash: shift.base,
@@ -850,7 +976,12 @@ export function createGateway(options: GatewayOptions) {
         }
         if (body.role !== 'admin') {
           const salt = randomToken(16);
-          await store.security('staff_set', { userId: uid, salt, hash: await pinHash(body.pin, salt) });
+          await store.security('staff_set', {
+            userId: uid,
+            salt,
+            hash: await pinHash(body.pin, salt),
+            requiresPinChange: true,
+          });
         }
         await store.securityAudit(profile.id, device.id, 'create_user', `${body.name} · ${body.role}`);
         const result =
@@ -877,7 +1008,12 @@ export function createGateway(options: GatewayOptions) {
             'Solo empleados: PIN de seis dígitos.',
           );
           const salt = randomToken(16);
-          await store.security('staff_set', { userId: target.id, salt, hash: await pinHash(body.pin, salt) });
+          await store.security('staff_set', {
+            userId: target.id,
+            salt,
+            hash: await pinHash(body.pin, salt),
+            requiresPinChange: true,
+          });
           await store.securityAudit(profile.id, device.id, 'reset_pin', target.name);
         }
         const { active, role, permissions } = body;
@@ -988,6 +1124,7 @@ export function createGateway(options: GatewayOptions) {
                       'receive',
                       'start_closing',
                       'open_candy',
+                      'request_opening_void',
                       'global_count',
                       'register_article',
                       'sync_reregister',
@@ -1228,6 +1365,7 @@ export function createGateway(options: GatewayOptions) {
         DEVICE_REQUIRED: 403,
         DEVICE_REVOKED: 403,
         USER_REVOKED: 403,
+        PIN_CHANGE_REQUIRED: 403,
         BRANCH_INACTIVE: 403,
         RATE_LIMIT: 429,
         CONFLICT: 409,

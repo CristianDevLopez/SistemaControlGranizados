@@ -1,7 +1,8 @@
+import { claudiaCorrection } from '../domain/v6-corrections.ts';
 import { RegisterArticle } from './V5InventorySettings.tsx';
 import { useState } from 'react';
 import { V4Reception } from './V4Reception.tsx';
-import { expenseCategories, logistics } from '../domain/v4-catalog.ts';
+import { expenseCategories, logistics, candies } from '../domain/v4-catalog.ts';
 import { Plus, Truck, ReceiptText, Check, Trash2 } from 'lucide-react';
 import { useApp } from '../lib/store.tsx';
 import { articles } from '../domain/engine.ts';
@@ -31,6 +32,7 @@ export function Purchasing() {
     [expenseSource, setExpenseSource] = useState('cash'),
     [shipment, setShipment] = useState(false),
     [receive, setReceive] = useState<Shipment | null>(null),
+    [reclassifyExpense, setReclassifyExpense] = useState<string>(),
     [error, setError] = useState('');
   const [category, setCategory] = useState('');
   const locationOptions = state.locations
@@ -56,12 +58,17 @@ export function Purchasing() {
             label: 'Turno a corregir',
             type: 'select' as const,
             required: !isShiftCashier({ ...actor, online: app.online }, active),
-            hint: 'Selecciona un turno anterior para registrar una corrección de caja.',
+            hint: 'Déjalo vacío para registrar el gasto en tu turno abierto.',
             options: state.shifts
-              .filter((s) => s.status === 'closed' || s.status === 'provisional')
+              .filter(
+                (s) =>
+                  (s.status === 'closed' || s.status === 'provisional') &&
+                  Date.parse(s.openedAt ?? s.requestedAt) >= Date.now() - 45 * 86400000,
+              )
+              .sort((a, b) => (b.openedAt ?? b.requestedAt).localeCompare(a.openedAt ?? a.requestedAt))
               .map((s) => ({
                 value: s.id,
-                label: `${date(s.openedAt ?? s.requestedAt)} · ${stateNames[s.status]}`,
+                label: `${date(s.openedAt ?? s.requestedAt)} → ${s.closedAt ? date(s.closedAt) : 'Sin cierre'} · ${profiles.find((p) => p.id === s.cashierId)?.name ?? 'Responsable no disponible'}`,
               })),
           },
         ]
@@ -106,17 +113,21 @@ export function Purchasing() {
   };
   if (state.settings[0].v4Enabled) {
     const field = expenseFields.find((f) => f.name === 'category')!;
-    field.options = expenseCategories(state)
-      .filter((c) => admin || !c.adminOnly)
-      .map((c) => ({ value: c.name, label: c.group + ' · ' + c.name }));
-    if (expenseCategories(state).find((c) => c.name === category)?.group === 'Logística')
+    const availableCategories = expenseCategories(state).filter(
+      (c) => c.active !== false && c.group !== 'Mercancía e insumos' && (admin || !c.adminOnly),
+    );
+    field.options = availableCategories.map((c) => ({ value: c.name, label: c.group + ' · ' + c.name }));
+    if (availableCategories.some((c) => c.name === category))
       expenseFields.push({
         name: 'shipmentIds',
-        label: 'Envíos (opcional)',
+        label: 'Ligar a compras o envíos (opcional)',
         type: 'multiselect',
-        options: state.shipments.map((s) => ({ value: s.id, label: date(s.at) + ' · ' + s.from })),
+        options: state.shipments.map((s) => ({
+          value: s.id,
+          label: `Compra · ${s.supplier} · ${date(s.at)} · ${s.from}`,
+        })),
       });
-    if (expenseCategories(state).find((c) => c.name === category)?.group === 'Otros')
+    if (availableCategories.find((c) => c.name === category)?.group === 'Otros')
       expenseFields.push(
         {
           name: 'nature',
@@ -137,7 +148,6 @@ export function Purchasing() {
   if (state.settings[0].v4Enabled && !admin) return <V4Reception />;
   return (
     <div className="page-stack">
-      <RegisterArticle />
       <div className="page-toolbar">
         <div>
           <h2>Compras y gastos</h2>
@@ -327,7 +337,9 @@ export function Purchasing() {
                           {date(e.at)} · {profiles.find((x) => x.id === e.by)?.name}
                         </small>
                         <small>{e.notes}</small>
-                        {e.shipmentId && <small>Compra vinculada a envío</small>}
+                        {(e.shipmentId || e.shipmentIds?.length) && (
+                          <small>Ligado a {e.shipmentIds?.length ?? 1} compra(s) o envío(s)</small>
+                        )}
                       </td>
                       <td>{money(e.amount)}</td>
                       <td>
@@ -349,6 +361,11 @@ export function Purchasing() {
                       <td>
                         <div className="table-actions">
                           {e.evidenceId && <EvidenceButton id={e.evidenceId} />}
+                          {admin && (
+                            <button className="text-button" onClick={() => setReclassifyExpense(e.id)}>
+                              Reclasificar
+                            </button>
+                          )}
                           <ExpenseApproval expense={e} onDecision={(value) => void approve(e.id, value)} />
                         </div>
                       </td>
@@ -383,11 +400,68 @@ export function Purchasing() {
             onSubmit={async ({ source, shiftId, locationId, ...values }) => {
               await app.run('expense', {
                 ...values,
+                schemaVersion: 6,
                 source,
                 ...(source === 'cash' ? { shiftId } : { locationId }),
               });
               setExpense(false);
               app.toast('Gasto registrado, pendiente de aprobación.');
+            }}
+          />
+        </Modal>
+      )}
+      {reclassifyExpense && (
+        <Modal title="Reclasificar gasto" onClose={() => setReclassifyExpense(undefined)}>
+          <p className="modal-intro">
+            El cambio conserva el gasto original y queda pendiente de aprobación de otro administrador.
+          </p>
+          <FieldsForm
+            fields={[
+              {
+                name: 'category',
+                label: 'Nueva categoría',
+                type: 'select',
+                required: true,
+                value:
+                  claudiaCorrection(state, reclassifyExpense)?.category ??
+                  state.expenses.find((item) => item.id === reclassifyExpense)?.category,
+                options: expenseCategories(state)
+                  .filter((item) => item.active !== false)
+                  .map((item) => ({ value: item.name, label: `${item.group} · ${item.name}` })),
+              },
+              {
+                name: 'shipmentIds',
+                label: 'Ligar a compras o envíos',
+                type: 'multiselect',
+                value:
+                  claudiaCorrection(state, reclassifyExpense)?.shipmentIds ??
+                  state.expenses.find((e) => e.id === reclassifyExpense)?.shipmentIds ??
+                  [],
+                options: state.shipments.map((s) => ({
+                  value: s.id,
+                  label: s.supplier + ' · ' + date(s.at),
+                })),
+              },
+              {
+                name: 'notes',
+                label: 'Motivo de la reclasificación',
+                type: 'textarea',
+                required: true,
+                value: claudiaCorrection(state, reclassifyExpense)?.notes,
+              },
+            ]}
+            onCancel={() => setReclassifyExpense(undefined)}
+            onSubmit={async (values) => {
+              await app.run('v4', {
+                action: 'reclassify_expense',
+                expectedAmount: claudiaCorrection(state, reclassifyExpense)?.expectedAmount,
+                expenseId: reclassifyExpense,
+                category: values.category,
+                shipmentIds: values.shipmentIds,
+                notes: values.notes,
+              });
+              setReclassifyExpense(undefined);
+              app.toast('Reclasificación enviada para aprobación.');
             }}
           />
         </Modal>
@@ -454,7 +528,7 @@ function V4Logistics() {
       </label>
       <p>
         Total logística {money(freight)} · {received ? ((100 * freight) / received).toFixed(1) : '0'} % sobre
-        mercancía recibida · Mermas {money(rows.reduce((n, r) => n + r.losses, 0))}
+        mercancía recibida · Pérdidas {money(rows.reduce((n, r) => n + r.losses, 0))}
       </p>
       {allocation.undistributed > 0 && (
         <p className="notice warning">
@@ -468,7 +542,7 @@ function V4Logistics() {
               <th>Envío</th>
               <th>Mercancía enviada</th>
               <th>Recibida</th>
-              <th>Merma</th>
+              <th>Pérdida</th>
               <th>Logística</th>
               <th>% recibido</th>
               <th>Total</th>
@@ -492,7 +566,7 @@ function V4Logistics() {
         </table>
       </div>
       {state.expenses
-        .filter((e) => e.classification?.group === 'Logística')
+        .filter((e) => e.status !== 'rejected')
         .map((e) => (
           <div className="list-row" key={e.id}>
             <span>
@@ -517,6 +591,7 @@ function V4Logistics() {
                   label: date(s.at) + ' · ' + s.from + ' · ' + s.id.slice(0, 8),
                 })),
               },
+              { name: 'notes', label: 'Motivo de la vinculación', type: 'textarea', required: true },
             ]}
             onSubmit={async (v) => {
               await app.run('v4', { action: 'link_logistics', expenseId: link, ...v });
@@ -543,9 +618,23 @@ function ShipmentDialog({ onClose }: { onClose: () => void }) {
     !state.settings[0].auditId;
   return (
     <Modal title="Registrar compra y envío" onClose={onClose}>
+      <RegisterArticle />
       <FieldsForm
         fields={[
           { name: 'supplier', label: 'Proveedor', required: true },
+          ...(state.settings[0].v4Enabled
+            ? [
+                {
+                  name: 'category',
+                  label: 'Categoría de compra',
+                  type: 'select' as const,
+                  required: true,
+                  options: expenseCategories(state)
+                    .filter((c) => c.active !== false && c.group === 'Mercancía e insumos')
+                    .map((c) => ({ value: c.name, label: c.name })),
+                },
+              ]
+            : []),
           {
             name: 'from',
             label: 'Origen de la compra',
@@ -604,7 +693,12 @@ function ShipmentDialog({ onClose }: { onClose: () => void }) {
                 >
                   <option value="">Seleccionar…</option>
                   {list
-                    .filter((x) => !x.id.startsWith('liquid:') && !x.id.startsWith('cup:'))
+                    .filter(
+                      (x) =>
+                        !x.id.startsWith('liquid:') &&
+                        !x.id.startsWith('cup:') &&
+                        !candies(state).some((c) => c.id === x.id),
+                    )
                     .map((x) => (
                       <option key={x.id} value={x.id}>
                         {x.name}
@@ -613,7 +707,7 @@ function ShipmentDialog({ onClose }: { onClose: () => void }) {
                 </select>
               </label>
               <label>
-                Cantidad
+                {item.article.startsWith('candy_pack:') ? 'Cantidad de paquetes cerrados' : 'Cantidad'}
                 <input
                   type="number"
                   min="1"

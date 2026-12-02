@@ -71,8 +71,8 @@ it('cambia tamaño y receta y permite rechazar toda la corrección sin dejar mov
     },
     admin,
   ).state;
-  expect(s.orders[0].lines[0].sizeId).toBe(target.id);
-  expect(s.orders[0].candyConsumption?.['supply:minichicles']).toBe(2);
+  expect(s.orders[0].lines[0].sizeId).not.toBe(target.id);
+  expect(s.orders[0].candyConsumption?.['supply:minichicles']).toBe(1);
   s = run(
     s,
     'v4',
@@ -110,13 +110,14 @@ it('una venta de cierre incluye los dulces de la adición y los devuelve al anul
     },
     admin,
   ).state;
-  expect(s.orders[0].candyConsumption?.['supply:minichicles']).toBe(3);
+  expect(s.orders).toHaveLength(0);
   s = run(
     s,
     'v4',
     { action: 'closing_resolve', shiftId: ids.shift, approve: true, notes: 'Venta verificada' },
     other,
   ).state;
+  expect(s.orders[0].candyConsumption?.['supply:minichicles']).toBe(3);
   const asked = run(
     s,
     'request_void',

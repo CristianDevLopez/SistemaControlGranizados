@@ -69,8 +69,11 @@ test('el titular consulta los roles de caja y administra el catálogo con su pro
   await expect(page.getByRole('button', { name: 'Estado de sincronización' })).toContainText('Sincronizado');
   await page.evaluate(() => window.scrollTo(0, 0));
   await page.screenshot({ path: testInfo.outputPath('administrador-edicion.png'), fullPage: true });
+  await page.getByRole('button', { name: 'Registros', exact: true }).click();
   await page.getByRole('button', { name: 'Histórico', exact: true }).click();
-  await expect(page.getByRole('row').filter({ hasText: 'v2' })).toContainText('Superadmin de prueba');
+  await expect(page.locator('summary').filter({ hasText: 'Versión 2' })).toContainText(
+    'Superadmin de prueba',
+  );
   await page.getByRole('button', { name: 'Volver a superadministrador', exact: true }).click();
   await expect(selector).toHaveValue('superadmin');
   await nav(page, 'Configuración');
@@ -96,6 +99,6 @@ test('otros administradores editan el catálogo sin ver el acceso privado ni el 
   await expect(page.getByRole('heading', { name: 'Hagamos un gran día.' })).toBeVisible();
   await nav(page, 'Configuración');
   await expect(page.getByText('Producto agregado por el admin', { exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'Equipo y accesos', exact: true }).click();
+  await page.getByRole('button', { name: 'Equipo', exact: true }).click();
   await expect(page.getByText('Superadmin de prueba', { exact: true })).toHaveCount(0);
 });

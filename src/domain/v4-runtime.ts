@@ -17,8 +17,17 @@ import type { Actor, Command, Count, Order, State } from './types.ts';
 import type { Merma } from './v4-types.ts';
 import { currentMerma, inLossPeriod } from './mermas.ts';
 import { closingProposal, resolveClosing, postClosingReview } from './v4-closing.ts';
+import { processLiquidAlerts, resolveLiquidAlert } from './liquid-alerts.ts';
+import { applyOpeningVoid } from './opening-void.ts';
 
-export type V4Context = { state: State; command: Command; actor: Actor; at: string };
+export type V4Context = {
+  state: State;
+  command: Command;
+  actor: Actor;
+  at: string;
+  /** Internal second-admin execution of a previously staged closing proposal. */
+  approvedClosing?: boolean;
+};
 export function v4Note(value: unknown) {
   assert(
     typeof value === 'string' && value.trim().length > 0 && value.length <= 1500,
@@ -85,6 +94,11 @@ export function countMermas(ctx: V4Context, count: Count, sourceId: string) {
   const differences = { ...count.differences, ...(count.difference ? { cash: count.difference } : {}) };
   for (const [article, delta] of Object.entries(differences)) {
     if (delta >= 0) continue;
+    if (
+      ctx.state.settings[0].v5?.activatedAt &&
+      (article.startsWith('sealed_bag:') || article.startsWith('candy_pack:'))
+    )
+      continue;
     const size = ctx.state.sizes.find((s) => article === 'cup:' + s.id);
     const flavors = ctx.state.flavors.filter((f) => f.active);
     const components: Record<string, number> = size
@@ -152,7 +166,11 @@ export function finishV4(before: State, state: State, command: Command, actor: A
   if (
     !state.settings[0].v4Enabled ||
     before.audit.some((a) => a.eventId === command.id) ||
-    (command.type === 'v4' && command.payload.action === 'sync_reregister')
+    (command.type === 'v4' && command.payload.action === 'sync_reregister') ||
+    (command.type === 'v4' &&
+      command.payload.action === 'closing_resolve' &&
+      command.payload.approve === true &&
+      !!before.shifts.find((shift) => shift.id === command.payload.shiftId)?.v4Reviews?.at(-1)?.stagedCommand)
   )
     return;
   const ctx = { state, command, actor, at };
@@ -180,6 +198,25 @@ export function finishV4(before: State, state: State, command: Command, actor: A
       ])) {
         nextConsumption[id] = Math.max(0, (consumed[id] ?? 0) + (nextUsage[id] ?? 0) - (priorUsage[id] ?? 0));
         v4Move(ctx, id, (consumed[id] ?? 0) - nextConsumption[id], 'candy_sale', order.id);
+        const movement = state.stock.at(-1);
+        if (movement?.eventId === command.id && movement.article === id && movement.reason === 'candy_sale') {
+          const portions = (o: Order | undefined) =>
+            o
+              ? o.lines.reduce(
+                  (n, l) =>
+                    n +
+                    ((l.candyRecipe ?? candyRecipe(state, l.sizeId))[id] > 0
+                      ? Math.max(l.delivered, ['paid', 'void_requested'].includes(o.status) ? l.quantity : 0)
+                      : 0),
+                  0,
+                ) +
+                (o.additions ?? []).reduce(
+                  (n, a) => n + (additionRecipe(state, a.id)[id] > 0 ? a.quantity : 0),
+                  0,
+                )
+              : 0;
+          movement.soldPortions = portions(order) - portions(old);
+        }
       }
       order.candyConsumption = nextConsumption;
     }
@@ -187,6 +224,26 @@ export function finishV4(before: State, state: State, command: Command, actor: A
       order.componentCosts ??= Object.fromEntries(
         articles(state).map((a) => [a.id, componentCost(state, a.id, order.paidAt ?? at)]),
       );
+  }
+  for (const request of state.requests.filter(
+    (r) =>
+      r.reportedLoss &&
+      r.status === 'approved' &&
+      before.requests.find((old) => old.id === r.id)?.status !== 'approved',
+  )) {
+    const loss = request.reportedLoss!;
+    for (const [article, n] of Object.entries(loss.components))
+      addMerma(ctx, {
+        type: 'Reportadas',
+        article,
+        quantity: n,
+        unitCost: loss.unitCosts[article] ?? 0,
+        costMissing: loss.costMissing,
+        saleValue: 0,
+        sourceId: request.id,
+        reportedLossId: request.id,
+        shiftId: request.referenceId,
+      });
   }
   for (const order of state.orders.filter(
     (o) =>
@@ -338,6 +395,7 @@ export function finishV4(before: State, state: State, command: Command, actor: A
     const old = before.requests.find((r) => r.id === request.id);
     if (
       request.type === 'damage' &&
+      !request.reportedLoss &&
       request.status === 'approved' &&
       old?.status !== 'approved' &&
       request.article &&
@@ -411,6 +469,14 @@ export function finishV4(before: State, state: State, command: Command, actor: A
       'Va en camino un envío desde ' + String(command.payload.from),
       state.shipments.at(-1)?.id,
     );
+  if (
+    command.type === 'submit_blind_count' &&
+    command.payload.kind === 'opening' &&
+    state.shifts.find((s) => s.id === command.payload.shiftId)?.blindOpening?.status === 'matched'
+  )
+    state.notifications = state.notifications.filter(
+      (n) => before.notifications.some((old) => old.id === n.id) || !n.text.startsWith('Apertura enviada'),
+    );
   for (const notice of state.notifications.filter((n) => !before.notifications.some((o) => o.id === n.id))) {
     const transfer = state.transfers.find(
       (t) => !before.transfers.some((old) => old.id === t.id) && t.status === 'in_transit',
@@ -424,8 +490,13 @@ export function finishV4(before: State, state: State, command: Command, actor: A
         expense: 'gasto_pendiente',
         create_shipment: 'envio_creado',
         request_void: 'anulacion',
-        report_damage: 'daño',
-        submit_blind_count: command.payload.kind === 'closing' ? 'cierre' : 'apertura_diferencias',
+        report_damage: command.payload.loss ? 'reported_loss' : 'daño',
+        submit_blind_count:
+          command.payload.kind === 'closing'
+            ? 'cierre'
+            : state.shifts.find((s) => s.id === command.payload.shiftId)?.blindOpening?.status === 'matched'
+              ? 'arqueo_solicitado'
+              : 'apertura_diferencias',
         count: 'cierre',
         request_transfer: 'traslado',
         confirm_transfer: 'traslado_diferencias',
@@ -464,6 +535,7 @@ export function finishV4(before: State, state: State, command: Command, actor: A
       };
     }
   }
+  processLiquidAlerts({ state, before, command, actor, at });
   for (const notice of state.notifications.filter(
     (n) =>
       n.referenceId &&
@@ -486,7 +558,7 @@ export function finishV4(before: State, state: State, command: Command, actor: A
       transfer?.status === 'confirmed'
     )
       notice.resolved = {
-        by: actor.name,
+        by: target?.liquidAlert || target?.reportedLoss ? 'Sistema' : actor.name,
         at,
         eventId: command.id,
         ...(shift?.v4Reviews?.at(-1)?.status === 'rejected'
@@ -518,9 +590,44 @@ export function activateScheduledCatalog(ctx: V4Context) {
   }
 }
 export function applyV4(ctx: V4Context): { referenceId?: string; message: string } {
+  if (['request_opening_void', 'review_opening_void'].includes(String(ctx.command.payload.action)))
+    return applyOpeningVoid(ctx);
   const { state, command, actor, at } = ctx;
   const p = command.payload as Record<string, any>;
   assert(actor.online, 'Esta operación requiere conexión.', 'ONLINE_REQUIRED');
+  if (['recipe_matrix', 'inventory_configure'].includes(p.action) && p.effectiveOn) {
+    assert(actor.role === 'admin', 'Esta operación requiere un administrador.', 'FORBIDDEN');
+    assert(/^\d{4}-\d{2}-\d{2}$/.test(p.effectiveOn), 'Fecha de vigencia inválida.');
+    const effectiveAt = new Date(p.effectiveOn + 'T00:00:00-05:00').toISOString();
+    if (effectiveAt > at) {
+      const payload = { ...p };
+      delete payload.effectiveOn;
+      applyV4({ ...ctx, state: structuredClone(state), command: { ...command, payload } });
+      const queue = ((state.settings[0].v5 ??= {}).scheduledCatalog ??= []);
+      assert(queue.length < 100, 'Hay demasiados cambios programados pendientes.');
+      queue.push({ id: eventId(command, 'catalog-schedule'), effectiveAt, by: actor.id, payload });
+      return { message: 'Cambio programado desde ' + p.effectiveOn + ' (Colombia).' };
+    }
+  }
+  if (p.action === 'recipe_matrix') {
+    assert(actor.role === 'admin', 'Esta operación requiere un administrador.', 'FORBIDDEN');
+    assert(Array.isArray(p.rows) && p.rows.length > 0 && p.rows.length <= 100, 'Tabla de recetas inválida.');
+    const keys = new Set<string>();
+    for (const row of p.rows) {
+      const key = row.sizeId ?? row.additionId;
+      assert(typeof key === 'string' && !keys.has(key), 'Receta repetida.');
+      keys.add(key);
+      applyV4({
+        ...ctx,
+        command: {
+          ...command,
+          id: eventId(command, 'recipe-row:' + key),
+          payload: { ...row, action: 'recipe' },
+        },
+      });
+    }
+    return { message: 'Tabla de recetas guardada.' };
+  }
   if (p.action === 'open_candy') return openCandyPackage(ctx);
   if (p.action === 'sync_reregister') return replaySync(ctx);
   if (p.action === 'sync_check') {
@@ -562,6 +669,7 @@ export function applyV4(ctx: V4Context): { referenceId?: string; message: string
       'inventory_configure',
       'presentation',
       'inventory_reference',
+      'tank_capacity_correction',
       'register_article',
       'supply_catalog',
     ].includes(p.action)
@@ -651,6 +759,10 @@ export function applyV4(ctx: V4Context): { referenceId?: string; message: string
               )
             : undefined,
           dailyTime: p.telegram.dailyTime,
+          summaryFollowsCutoff:
+            p.telegram.summaryFollowsCutoff ??
+            config.telegram?.summaryFollowsCutoff ??
+            p.telegram.dailyTime === '22:00',
           groups: p.telegram.groups.map((g: any) => ({ id: g.id, name: g.name, chatId: g.chatId })),
           rules: Object.fromEntries(
             Object.entries(p.telegram.rules).map(([key, r]) => [
@@ -729,14 +841,22 @@ export function applyV4(ctx: V4Context): { referenceId?: string; message: string
             c.name.trim() &&
             typeof c.group === 'string' &&
             c.group.trim() &&
-            ['Costo', 'Gasto'].includes(c.nature) &&
+            ['Costo', 'Gasto', 'Inversión'].includes(c.nature) &&
             ['Fijo', 'Variable'].includes(c.behavior),
         ),
         'Clasificación inválida.',
       );
-      config.expenseCategories = structuredClone(p.categories);
-      state.settings[0].expenseCategories = p.categories
-        .filter((c: any) => !c.adminOnly)
+      const nextCategories = structuredClone(p.categories);
+      for (const old of expenseCategories(state)) {
+        if (
+          state.expenses.some((e) => e.category === old.name || e.classification?.name === old.name) &&
+          !p.categories.some((c: any) => c.name === old.name)
+        )
+          nextCategories.push({ ...old, active: false });
+      }
+      config.expenseCategories = nextCategories;
+      state.settings[0].expenseCategories = nextCategories
+        .filter((c: any) => !c.adminOnly && c.active !== false && c.group !== 'Mercancía e insumos')
         .map((c: any) => c.name);
       break;
     }
@@ -761,9 +881,33 @@ export function applyV4(ctx: V4Context): { referenceId?: string; message: string
       config.expensesMigratedAt = at;
       break;
     }
+    case 'reclassify_expense': {
+      const expense = state.expenses.find((e) => e.id === p.expenseId);
+      assert(expense, 'Gasto desconocido.');
+      if (p.expectedAmount !== undefined)
+        assert(expense.amount === p.expectedAmount, 'El importe del gasto cambió. Revisa el registro.');
+      const category = expenseCategories(state).find((c) => c.name === p.category && c.active !== false);
+      assert(
+        category && category.group !== 'Mercancía e insumos',
+        'Categoría no disponible para un gasto suelto.',
+      );
+      v4Note(p.notes);
+      expense.category = category.name;
+      expense.classification = structuredClone(category);
+      if (p.shipmentIds !== undefined) {
+        assert(
+          Array.isArray(p.shipmentIds) &&
+            p.shipmentIds.every((id: string) => state.shipments.some((s) => s.id === id)),
+          'Compras o envíos desconocidos.',
+        );
+        expense.shipmentIds = [...new Set<string>(p.shipmentIds)];
+      }
+      break;
+    }
     case 'link_logistics': {
       const expense = state.expenses.find((e) => e.id === p.expenseId);
-      assert(expense?.classification?.group === 'Logística', 'Selecciona un gasto de logística.');
+      assert(expense, 'Selecciona un gasto.');
+      v4Note(p.notes);
       assert(
         Array.isArray(p.shipmentIds) &&
           p.shipmentIds.every((id: string) => state.shipments.some((s) => s.id === id)),
@@ -777,6 +921,15 @@ export function applyV4(ctx: V4Context): { referenceId?: string; message: string
       break;
     case 'reconcile':
       reconcile(ctx);
+      break;
+    case 'resolve_liquid_alert':
+      resolveLiquidAlert({
+        state,
+        actor,
+        at,
+        requestId: String(p.requestId),
+        notes: v4Note(p.notes),
+      });
       break;
     case 'closing_postreview':
       return postClosingReview(ctx);
@@ -1041,7 +1194,7 @@ function reconcile(ctx: V4Context) {
     });
     m.state = recovered + qty >= m.quantity ? 'reconciled' : 'partial';
   }
-  v4Notify(ctx, 'merma_conciliada', 'Merma conciliada por ' + actor.name, request.id);
+  v4Notify(ctx, 'merma_conciliada', 'Pérdida conciliada', request.id);
 }
 function candyCount(ctx: V4Context) {
   assert(

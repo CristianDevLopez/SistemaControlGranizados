@@ -1,4 +1,7 @@
-import { GlobalCountComparison } from './V5Inventory.tsx';
+import { OpeningVoidReview } from './OpeningVoids.tsx';
+import { liquidAlertLabels } from './LiquidAlerts.tsx';
+import { operatingDay, recordBusinessDate, OPERATING_DAY_LABEL } from '../domain/operating-day.ts';
+import { GlobalCountComparison, GlobalCountExpected } from './V5Inventory.tsx';
 import { compareRecordedOrder } from '../domain/sync-reconciliation.ts';
 import { syncOrderId } from '../domain/engine.ts';
 import { businessDay } from '../domain/business-date.ts';
@@ -29,29 +32,83 @@ import { openingItemsField } from './CashAudit.tsx';
 export function Control(props: { onHistory: () => void; initialCategory?: keyof typeof requestCategories }) {
   const app = useApp();
   const [tab, setTab] = useState('reviews');
-  const [from, setFrom] = useState(businessDay().slice(0, 7) + '-01');
-  const [to, setTo] = useState(businessDay());
+  const [from, setFrom] = useState(operatingDay(app.data!.state.settings[0]).slice(0, 7) + '-01');
+  const [to, setTo] = useState(operatingDay(app.data!.state.settings[0]));
   const firstCounts = app.data!.state.counts.filter(
     (count) =>
       count.blindAttempt === 1 &&
-      businessDay(count.cutoffAt ?? count.at) >= from &&
-      businessDay(count.cutoffAt ?? count.at) <= to,
+      recordBusinessDate(app.data!.state, count) >= from &&
+      recordBusinessDate(app.data!.state, count) <= to,
   );
 
+  const receivedCounts = app.data!.state.counts.filter(
+    (count) =>
+      count.blindAttempt === 1 &&
+      ['opening', 'closing'].includes(count.kind) &&
+      count.by !== app.data!.actor.id &&
+      app.data!.state.shifts.some((shift) => shift.id === count.shiftId && shift.status === 'open'),
+  );
   if (!app.data!.state.settings[0].v4Enabled) return <LegacyControl {...props} />;
   return (
     <div className="page-stack">
+      {receivedCounts.length > 0 && (
+        <Panel title="Conteos recién recibidos">
+          {receivedCounts.map((count) => (
+            <article className="request-card" key={count.id}>
+              <Badge tone={countHasDifferences(count) ? 'orange' : 'green'}>
+                {countHasDifferences(count) ? 'Con diferencias' : 'Coincidió'}
+              </Badge>
+              <h3>{count.kind === 'opening' ? 'Primer conteo de apertura' : 'Primer conteo de cierre'}</h3>
+              <p>
+                {app.data!.profiles.find((profile) => profile.id === count.by)?.name ??
+                  'Responsable del turno'}{' '}
+                · {date(count.at)}
+              </p>
+              {count.cash !== undefined && (
+                <p>
+                  Efectivo contado: {money(count.cash)} · Debería haber: {money(count.expectedCash ?? 0)}
+                </p>
+              )}
+              <a href={'#review?registro=' + count.shiftId}>Ver conteo del turno</a>
+            </article>
+          ))}
+        </Panel>
+      )}
+
+      <div className="tabs">
+        <button className={tab === 'reviews' ? 'active' : ''} onClick={() => setTab('reviews')}>
+          Revisiones
+        </button>
+        <button className={tab === 'mermas' ? 'active' : ''} onClick={() => setTab('mermas')}>
+          Pérdidas y recuperaciones
+        </button>
+      </div>
+      {tab === 'mermas' ? <V4Mermas /> : <LegacyControl {...props} />}
       <Panel title="Coincidencia en el primer conteo">
+        <p>{OPERATING_DAY_LABEL}</p>
         <div className="form-grid">
-          <label className="field">
+          <label className="field" htmlFor="control-from">
             Desde
-            <input type="date" value={from} onChange={(e) => setFrom(e.target.value)} />
+            <input
+              id="control-from"
+              aria-label="Desde"
+              type="date"
+              value={from}
+              onChange={(e) => setFrom(e.target.value)}
+            />
           </label>
-          <label className="field">
+          <label className="field" htmlFor="control-to">
             Hasta
-            <input type="date" value={to} onChange={(e) => setTo(e.target.value)} />
+            <input
+              id="control-to"
+              aria-label="Hasta"
+              type="date"
+              value={to}
+              onChange={(e) => setTo(e.target.value)}
+            />
           </label>
         </div>
+        <p>Incluye todos los turnos con primer conteo del período seleccionado.</p>
         {(['opening', 'closing'] as const).map((kind) => {
           const counts = firstCounts.filter((count) => count.kind === kind);
           const matched = counts.filter((count) => !countHasDifferences(count)).length;
@@ -65,16 +122,6 @@ export function Control(props: { onHistory: () => void; initialCategory?: keyof 
           );
         })}
       </Panel>
-
-      <div className="tabs">
-        <button className={tab === 'reviews' ? 'active' : ''} onClick={() => setTab('reviews')}>
-          Revisiones
-        </button>
-        <button className={tab === 'mermas' ? 'active' : ''} onClick={() => setTab('mermas')}>
-          Mermas
-        </button>
-      </div>
-      {tab === 'mermas' ? <V4Mermas /> : <LegacyControl {...props} />}
     </div>
   );
 }
@@ -239,6 +286,7 @@ function LegacyControl({
                 {group.map((entry) => {
                   if (entry.source === 'request') {
                     const request = entry.item;
+                    if (request.openingVoid) return <OpeningVoidReview key={request.id} request={request} />;
                     if (request.change) return <ChangeRequestCard key={request.id} request={request} />;
                     const original = request.type === 'sync' ? request.originalCommand : undefined;
                     const sale = original
@@ -302,7 +350,13 @@ function LegacyControl({
                     return (
                       <RequestCard
                         key={request.id}
-                        title={requestLabels[request.type]}
+                        title={
+                          state.counts.some((c) => c.global && c.id === request.referenceId)
+                            ? 'Arqueo global por aprobar'
+                            : request.liquidAlert
+                              ? liquidAlertLabels[request.liquidAlert.kind]
+                              : requestLabels[request.type]
+                        }
                         status={request.status}
                         at={request.at}
                       >
@@ -310,7 +364,10 @@ function LegacyControl({
                         {state.counts
                           .filter((c) => c.global && c.id === request.referenceId)
                           .map((c) => (
-                            <GlobalCountComparison key={c.id} countId={c.id} />
+                            <div key={c.id}>
+                              <GlobalCountExpected countId={c.id} />
+                              <GlobalCountComparison countId={c.id} />
+                            </div>
                           ))}
                         {original && (
                           <>
@@ -411,6 +468,13 @@ function LegacyControl({
                           </p>
                         )}
                         {request.diagnosis && <p>{request.diagnosis}</p>}
+                        {request.reportedLoss && (
+                          <p>
+                            {request.reportedLoss.description} · {request.reportedLoss.reason} ·{' '}
+                            {date(request.reportedLoss.from)}–{date(request.reportedLoss.until)} · Costo
+                            estimado {money(Math.round(request.reportedLoss.estimatedCost))}
+                          </p>
+                        )}
                         {request.response && (
                           <p>
                             {request.response.notes} · {date(request.response.at)}
@@ -418,7 +482,11 @@ function LegacyControl({
                         )}
                         {request.resolutionNotes && <p>{request.resolutionNotes}</p>}
                         <div className="request-footer">
-                          <small>{profiles.find((person) => person.id === request.by)?.name}</small>
+                          <small>
+                            {request.reportedLoss
+                              ? 'Reporte de pérdida'
+                              : profiles.find((person) => person.id === request.by)?.name}
+                          </small>
                           <div className="button-row">
                             {request.evidenceId && <EvidenceButton id={request.evidenceId} />}
                             {request.type === 'payment_change' && entry.pending && turn && (
@@ -457,7 +525,8 @@ function LegacyControl({
                                 <small>Debe revisarla otro admin</small>
                               ) : (
                                 <>
-                                  {request.type !== 'difference' && (
+                                  {(request.type !== 'difference' ||
+                                    state.counts.some((c) => c.global && c.id === request.referenceId)) && (
                                     <button
                                       className="button small secondary"
                                       disabled={!app.online}
@@ -474,7 +543,9 @@ function LegacyControl({
                                     {original
                                       ? 'Volver a registrar'
                                       : request.type === 'difference'
-                                        ? 'Aceptar explicación'
+                                        ? state.counts.some((c) => c.global && c.id === request.referenceId)
+                                          ? 'Aprobar…'
+                                          : 'Aceptar explicación'
                                         : 'Aprobar'}
                                   </button>
                                 </>
