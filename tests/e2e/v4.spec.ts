@@ -80,8 +80,8 @@ test('el admin configura dulces, consulta presentaciones, busca insumos y export
   await nav(page, 'Configuración');
   await page.getByRole('button', { name: 'Registros', exact: true }).click();
   await page.getByRole('button', { name: 'Exportación', exact: true }).click();
-  await page.getByLabel('Desde (Colombia)').fill('2026-10-01');
-  await page.getByLabel('Hasta (Colombia)').fill('2026-11-28');
+  await page.getByLabel('Desde (día operativo)').fill('2026-10-01');
+  await page.getByLabel('Hasta (día operativo)').fill('2026-11-28');
   const download = page.waitForEvent('download');
   await page.getByRole('button', { name: 'Exportar información', exact: true }).click();
   expect((await download).suggestedFilename()).toContain('.zip');

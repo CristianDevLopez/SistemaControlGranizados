@@ -357,7 +357,11 @@ function OpeningCountDialog({
         ? state.settings[0].auditRequest
         : null;
   const list = (
-    kind === 'opening' ? shiftCountArticles(state, shift, kind) : blindCountArticles(state)
+    kind === 'opening'
+      ? shiftCountArticles(state, shift, kind)
+      : kind === 'audit'
+        ? countArticles(state, kind, shift)
+        : blindCountArticles(state)
   ).filter((a) => !request || request.items.includes(a.id));
   const cash =
     kind === 'opening' && shift.blindOpening?.selection

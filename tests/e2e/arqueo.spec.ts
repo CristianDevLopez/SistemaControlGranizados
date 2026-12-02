@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { admin, cmd, ids, other } from '../support/fixture.ts';
-import { blindCountArticles } from '../../src/domain/engine.ts';
+import { physicalArticles } from '../../src/domain/engine.ts';
 
 async function nav(page: Page, name: string) {
   await expect(page.locator('.app-shell')).toBeVisible();
@@ -102,7 +102,7 @@ test('el admin inicia el arqueo completo, el cajero cuenta a ciegas y el admin r
       },
     })
   ).json();
-  const itemCount = blindCountArticles(snapshot.state).length;
+  const itemCount = physicalArticles(snapshot.state).length;
   await page.getByRole('button', { name: 'Turno actual', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Presentar arqueo y reanudar', exact: true })).toHaveCount(0);
   await expect(
@@ -121,6 +121,7 @@ test('el admin inicia el arqueo completo, el cajero cuenta a ciegas y el admin r
     await cash.getByRole('button', { name: 'Presentar arqueo', exact: true }).click();
     const form = cash.getByRole('dialog');
     await expect(form.locator('.count-list input')).toHaveCount(itemCount);
+    await expect(form.getByRole('spinbutton', { name: 'Neveras', exact: true })).toBeVisible();
     for (const input of await form.getByRole('spinbutton').all()) await input.fill('0');
     await expect(form).not.toContainText('Esperado');
     await form.getByRole('textbox', { name: 'Efectivo contado *', exact: true }).fill('21.000');

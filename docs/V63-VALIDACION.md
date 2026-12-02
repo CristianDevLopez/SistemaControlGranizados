@@ -60,3 +60,13 @@ Pruebas de navegador en `tests/e2e/v63.spec.ts`, con datos ficticios y PGlite ai
 - Bypass temporal retirado, cero secretos de bypass restantes. Asesores de seguridad iguales a la muestra anterior: dos advertencias existentes de configuración de Auth, sin hallazgos nuevos.
 
 Recuperación: web anterior `dpl_6uyknWSD62EZVufxbmRUwiNZ2gbj` y servidor anterior `.local/v63-server-before`. Seguir el flujo de [Operación](OPERACION.md); conservar el apagado de Telegram y las migraciones compatibles.
+
+## Validación del PR #21
+
+La ejecución inicial de GitHub Actions abortó el backend PGlite con `Check failed: jit_page.has_value()` en Node 24/Linux; los rechazos de conexión posteriores fueron consecuencia de esa caída. Hay un [reporte del mismo error en Node](https://github.com/nodejs/node/issues/67556). Playwright inicia ahora el backend aislado directamente con `node --no-wasm-tier-up --import tsx`, de modo que el indicador se aplica al proceso que ejecuta PGlite. No se modifica el servidor de producción.
+
+Las regresiones anteriores recorren las pestañas y acciones vigentes, identifican las categorías dentro de Revisiones y distinguen los mensajes temporales de la franja del día operativo. La prueba entre pestañas espera `sync?since=`. La muestra de pérdida vigente usa la hora real de captura para evitar que las 00:00 del primer día del mes pertenezcan al mes operativo anterior. La revisión de ajustes verifica tanto el saldo corregido como la conservación del esperado original.
+
+La regresión ampliada del arqueo sorpresa completo encontró que su formulario omitía Neveras, aunque el servidor las exigía. El formulario usa ahora los artículos solicitados del arqueo, incluyendo Neveras; la prueba comprueba el campo, el envío por caja y la comparación posterior por otro administrador. La corrección afecta la web y conserva los contratos y datos del servidor.
+
+El workflow ejecuta los 282 casos de navegador en tres trabajos independientes, uno por dispositivo, sin omitir casos ni añadir reintentos. El control final `checks` conserva su nombre y solo aprueba si terminan correctamente calidad y los tres trabajos de navegador. Los resultados finales quedan asociados al commit en el [PR #21](https://github.com/CristianDevLopez/SistemaControlGranizados/pull/21).
