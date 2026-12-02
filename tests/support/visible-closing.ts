@@ -22,6 +22,9 @@ export async function enterVisibleClosing(
   await dialog.getByRole('button', { name: 'Enviar primer conteo' }).click();
   await expect(dialog).toHaveCount(0);
   const recount = page.getByRole('dialog', { name: 'Cierre de caja · Segundo conteo' });
+  await expect(
+    recount.or(page.getByRole('button', { name: 'Entrega de efectivo', exact: true })),
+  ).toBeVisible();
   if (await recount.isVisible()) {
     await expect(recount.getByRole('columnheader', { name: 'Debería haber' })).toBeVisible();
     await expect(recount.getByLabel('Efectivo', { exact: true })).toHaveValue(cash);
