@@ -9,7 +9,9 @@ export default defineConfig({
   use: { baseURL: 'http://127.0.0.1:5174', trace: 'retain-on-failure', screenshot: 'only-on-failure' },
   webServer: [
     {
-      command: 'node node_modules/tsx/dist/cli.mjs tests/support/server.ts',
+      // Node 24/Linux puede abortar al optimizar el WASM de PGlite entre reinicios:
+      // https://github.com/nodejs/node/issues/67556. Se limita al backend de pruebas.
+      command: 'node --no-wasm-tier-up node_modules/tsx/dist/cli.mjs tests/support/server.ts',
       url: 'http://127.0.0.1:5180/health',
       reuseExistingServer: !process.env.CI,
       timeout: 120000,
