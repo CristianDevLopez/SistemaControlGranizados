@@ -5,6 +5,7 @@ import { ReportedLossTime } from './ReportLoss.tsx';
 import { liquidAlertLabels } from './LiquidAlerts.tsx';
 import { operatingDay, recordBusinessDate, OPERATING_DAY_LABEL } from '../domain/operating-day.ts';
 import { GlobalCountComparison, GlobalCountExpected } from './V5Inventory.tsx';
+import { auditCanReview } from '../domain/operational-audit.ts';
 import { compareRecordedOrder } from '../domain/sync-reconciliation.ts';
 import { syncOrderId } from '../domain/engine.ts';
 import { businessDay } from '../domain/business-date.ts';
@@ -192,14 +193,14 @@ function LegacyControl({
   };
   const resolve = async (requestId: string, approve: boolean) => {
     const request = state.requests.find((item) => item.id === requestId);
-    const globalCount = state.counts.find((c) => c.id === request?.referenceId && c.global);
-    if (globalCount) {
+    const auditCount = state.counts.find((c) => c.id === request?.referenceId && (c.global || c.auditScope));
+    if (auditCount) {
       setAction({
-        title: approve ? 'Aprobar arqueo global' : 'Rechazar arqueo global',
-        command: 'v4',
+        title: (approve ? 'Aprobar arqueo' : 'Rechazar arqueo') + (auditCount.global ? ' global' : ''),
+        command: auditCount.auditScope ? 'resolve_request' : 'v4',
         payload: { action: 'global_review', requestId, approve },
         fields: [
-          ...(approve
+          ...(approve && auditCount.global
             ? [
                 {
                   name: 'reference',
@@ -304,6 +305,10 @@ function LegacyControl({
                     const request = entry.item;
                     if (request.openingVoid) return <OpeningVoidReview key={request.id} request={request} />;
                     if (request.change) return <ChangeRequestCard key={request.id} request={request} />;
+                    const auditCount =
+                      request.type === 'difference'
+                        ? state.counts.find((c) => c.id === request.referenceId && (c.global || c.auditScope))
+                        : undefined;
                     const original = request.type === 'sync' ? request.originalCommand : undefined;
                     const sale = original
                       ? state.orders.find((order) => order.id === syncOrderId(original))
@@ -317,6 +322,8 @@ function LegacyControl({
                         (item) => item.orderId === sale.id && item.amount > 0,
                       );
                     const own =
+                      (auditCount?.auditScope && !auditCanReview(state, actor.id, auditCount)) ||
+                      (auditCount?.global && request.by === actor.id) ||
                       (request.type === 'void' &&
                         (request.by === actor.id ||
                           sale?.sellerId === actor.id ||
@@ -368,24 +375,25 @@ function LegacyControl({
                         pending={entry.pending}
                         key={request.id}
                         title={
-                          state.counts.some((c) => c.global && c.id === request.referenceId)
+                          auditCount?.global
                             ? 'Arqueo global por aprobar'
-                            : request.liquidAlert
-                              ? liquidAlertLabels[request.liquidAlert.kind]
-                              : requestLabels[request.type]
+                            : auditCount?.auditScope
+                              ? 'Arqueo por aprobar'
+                              : request.liquidAlert
+                                ? liquidAlertLabels[request.liquidAlert.kind]
+                                : requestLabels[request.type]
                         }
                         status={request.status}
                         at={request.at}
                       >
                         <p>{request.notes}</p>
-                        {state.counts
-                          .filter((c) => c.global && c.id === request.referenceId)
-                          .map((c) => (
-                            <div key={c.id}>
-                              <GlobalCountExpected countId={c.id} />
-                              <GlobalCountComparison countId={c.id} />
-                            </div>
-                          ))}
+                        {auditCount && (
+                          <div>
+                            {auditCount.cutoffAt && <p>Corte del conteo · {date(auditCount.cutoffAt)}</p>}
+                            <GlobalCountExpected countId={auditCount.id} />
+                            {auditCount.global && <GlobalCountComparison countId={auditCount.id} />}
+                          </div>
+                        )}
                         {original && (
                           <>
                             <p>
@@ -544,8 +552,7 @@ function LegacyControl({
                                 <small>Debe revisarla otro admin</small>
                               ) : (
                                 <>
-                                  {(request.type !== 'difference' ||
-                                    state.counts.some((c) => c.global && c.id === request.referenceId)) && (
+                                  {(request.type !== 'difference' || auditCount) && (
                                     <button
                                       className="button small secondary"
                                       disabled={!app.online}
@@ -562,7 +569,7 @@ function LegacyControl({
                                     {original
                                       ? 'Volver a registrar'
                                       : request.type === 'difference'
-                                        ? state.counts.some((c) => c.global && c.id === request.referenceId)
+                                        ? auditCount
                                           ? 'Aprobar…'
                                           : 'Aceptar explicación'
                                         : 'Aprobar'}

@@ -1,4 +1,5 @@
-import { shiftBlocksSales } from '../domain/access.ts';
+import { isShiftCashier, shiftBlocksSales } from '../domain/access.ts';
+import { businessDay } from '../domain/business-date.ts';
 import { useEffect } from 'react';
 import { useApp } from '../lib/store.tsx';
 /** Todos los dispositivos pueden activar una programación ya autorizada; el servidor decide una sola vez. */
@@ -6,13 +7,20 @@ export function ScheduledAudit() {
   const app = useApp(),
     schedule = app.data?.state.settings[0].scheduledSurpriseAudit;
   useEffect(() => {
-    if (!schedule || !app.online) return;
+    if (!schedule || !app.online || (schedule.scope && businessDay(schedule.at) !== businessDay())) return;
     let cancelled = false,
       timer: ReturnType<typeof setTimeout>;
     const check = async () => {
       const shift = app.data?.state.shifts.find((s) => s.status === 'open');
-      const available = !!shift && !app.data?.state.settings[0].auditId && !shiftBlocksSales(shift);
+      const actor = app.data?.actor;
+      const available =
+        !!shift &&
+        !!actor &&
+        (actor.role === 'admin' || isShiftCashier(actor, shift)) &&
+        !app.data?.state.settings[0].auditId &&
+        !shiftBlocksSales(shift);
       if (cancelled) return;
+      if (schedule.scope && businessDay(schedule.at) !== businessDay()) return;
       if (available && Date.now() >= Date.parse(schedule.at))
         try {
           await app.run(

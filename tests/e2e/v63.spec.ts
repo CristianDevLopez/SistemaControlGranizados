@@ -168,7 +168,7 @@ test('admin: filtros de aperturas, pestañas persistentes y revisión de la anul
   await expect(tabs).toHaveText(['Aperturas', 'Saldos', 'Pedido', 'Dulces', 'Mermas y rendimiento']);
   await expect(tabs.first()).toHaveAttribute('aria-selected', 'true');
   await page.getByRole('button', { name: 'Arqueo', exact: true }).click();
-  await expect(page.getByRole('dialog', { name: 'Arqueo global a ciegas' })).toBeVisible();
+  await expect(page.getByRole('dialog', { name: 'Arqueo', exact: true })).toBeVisible();
   await page.getByRole('dialog').getByRole('button', { name: 'Cerrar', exact: true }).click();
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await expect(page.getByRole('heading', { name: 'Aperturas y anulaciones', exact: true })).toBeVisible();
@@ -273,57 +273,43 @@ test('caja abre dos paquetes de Gusanitos y uno de Bombones offline y sincroniza
   expect((await snapshot(request)).state.bags.filter((bag: any) => bag.voidedAt)).toHaveLength(1);
 });
 
-test('acciones agrupadas, programación personalizada editable y cancelación de sorpresa', async ({
+test('acciones agrupadas, programación editable y validación de hora de sorpresa', async ({
   page,
   request,
 }) => {
   await login(page);
   await nav(page, 'Turno y caja');
   await page.getByRole('button', { name: 'Acciones', exact: true }).click();
-  for (const name of [
-    'Programar arqueo de apertura',
-    'Programar arqueo sorpresa',
-    'Iniciar arqueo sorpresa ahora',
-    'Elegir insumos para el cierre',
-  ])
+  for (const name of ['Arqueo', 'Elegir insumos para el cierre'])
     await expect(page.getByRole('button', { name, exact: true })).toBeVisible();
-  await expect(
-    page.getByText(
-      'Quien abra el próximo turno cuenta a ciegas lo que elijas, antes de vender. Si no cuadra, cuenta otra vez y un admin lo revisa.',
-    ),
-  ).toBeVisible();
-  await page.getByRole('button', { name: 'Programar arqueo de apertura', exact: true }).click();
-  let dialog = page.getByRole('dialog');
-  await dialog.getByLabel('Tipo de arqueo').selectOption('custom');
-  await dialog.getByRole('checkbox', { name: 'Marcar todo · Bolsas selladas', exact: true }).check();
-  await expect(dialog.getByText(/La próxima apertura contará:/)).toContainText('Ojo de Diablo');
-  await page.screenshot({
-    path: '.local/v63-audit-setup-' + test.info().project.name + '.png',
-    fullPage: true,
-  });
+  await page.getByRole('button', { name: 'Arqueo', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByLabel('Momento').selectOption('next_opening');
+  await dialog.getByLabel('Alcance').selectOption('custom');
+  await dialog.getByRole('checkbox', { name: 'Contar efectivo', exact: true }).uncheck();
+  const bags = dialog.getByRole('checkbox', { name: /Bolsas ·/ });
+  await expect(bags).toHaveCount(3);
+  for (const bag of await bags.all()) await bag.check();
   await dialog.getByRole('button', { name: 'Guardar programación', exact: true }).click();
   await expect(dialog).toHaveCount(0);
   await expect
     .poll(async () => (await snapshot(request)).state.settings[0].nextOpeningAudit?.items.length)
     .toBe(3);
   await page.getByRole('button', { name: 'Editar', exact: true }).click();
-  dialog = page.getByRole('dialog');
-  await expect(dialog.getByLabel('Tipo de arqueo')).toHaveValue('custom');
+  await expect(dialog.getByLabel('Alcance')).toHaveValue('custom');
   await expect(dialog.getByRole('checkbox', { name: 'Contar efectivo', exact: true })).not.toBeChecked();
-  await dialog.getByRole('button', { name: 'Volver', exact: true }).click();
+  await dialog.getByRole('checkbox', { name: /Ojo de Diablo/ }).uncheck();
+  await dialog.getByRole('button', { name: 'Guardar programación', exact: true }).click();
+  await expect
+    .poll(async () => (await snapshot(request)).state.settings[0].nextOpeningAudit?.items.length)
+    .toBe(2);
   await page.getByRole('button', { name: 'Quitar', exact: true }).click();
   await expect.poll(async () => !!(await snapshot(request)).state.settings[0].nextOpeningAudit).toBe(false);
-  await page.getByRole('button', { name: 'Programar arqueo sorpresa', exact: true }).click();
-  dialog = page.getByRole('dialog');
-  const tomorrow = new Date(Date.now() + 86400000 - 5 * 3600000).toISOString().slice(0, 16);
-  await dialog.getByLabel('Fecha y hora (Colombia)', { exact: false }).fill(tomorrow);
-  await dialog.getByRole('button', { name: 'Guardar', exact: true }).click();
-  await expect(dialog).toHaveCount(0);
-  await expect(page.getByText(/Programado: Arqueo sorpresa/)).toBeVisible();
-  await page.getByRole('button', { name: 'Quitar', exact: true }).click();
-  await expect
-    .poll(async () => !!(await snapshot(request)).state.settings[0].scheduledSurpriseAudit)
-    .toBe(false);
+  await page.getByRole('button', { name: 'Arqueo', exact: true }).click();
+  await dialog.getByLabel('Momento').selectOption('surprise');
+  await dialog.getByLabel(/Hora de hoy/).fill('25:00');
+  await dialog.getByRole('button', { name: 'Guardar programación', exact: true }).click();
+  await expect(dialog.getByRole('alert')).toContainText('Escribe una hora de hoy');
 });
 
 test('el arqueo global muestra contado/esperado y permite rechazar o aprobar como referencia', async ({

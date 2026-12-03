@@ -1,6 +1,8 @@
-import { expect, test, type Page } from '@playwright/test';
-import { admin, cmd, ids, other } from '../support/fixture.ts';
-import { physicalArticles } from '../../src/domain/engine.ts';
+import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
+import { admin, cashier, cmd, ids, other } from '../support/fixture.ts';
+import { defaultAuditArticles } from '../../src/domain/operational-audit.ts';
+import type { Actor, CommandType } from '../../src/domain/types.ts';
+import { pending, seedOutbox } from '../support/outbox.ts';
 
 async function nav(page: Page, name: string) {
   await expect(page.locator('.app-shell')).toBeVisible();
@@ -52,6 +54,47 @@ async function enterAdmin(page: Page) {
   await expect(page.getByRole('heading', { name: 'Hagamos un gran día.' })).toBeVisible();
 }
 
+const server = 'http://127.0.0.1:5180';
+function headers(actor: Actor) {
+  return {
+    authorization: 'Bearer ' + actor.id,
+    'x-device-id': actor.deviceId,
+    'x-device-token': 'test-device-token',
+  };
+}
+async function command(
+  request: APIRequestContext,
+  type: CommandType,
+  payload: Record<string, unknown>,
+  actor = admin,
+) {
+  const response = await request.post(server + '/dexter/commands', {
+    headers: headers(actor),
+    data: {
+      commands: [
+        cmd(type, payload, actor, {
+          shiftId: payload.shiftId as string | undefined,
+          at: new Date().toISOString(),
+        }),
+      ],
+    },
+  });
+  expect(response.ok()).toBeTruthy();
+  const { results } = await response.json();
+  return results[0];
+}
+async function snapshot(request: APIRequestContext, actor = admin) {
+  return (await request.get(server + '/dexter/snapshot', { headers: headers(actor) })).json();
+}
+async function fillAudit(page: Page, cash?: string) {
+  const form = page.getByRole('dialog', { name: /^Arqueo/ });
+  await expect(form).toBeVisible();
+  for (const input of await form.getByRole('spinbutton').all()) await input.fill('0');
+  if (cash !== undefined) await form.getByLabel(/Efectivo contado/).fill(cash);
+  for (const input of await form.getByRole('checkbox').all()) await input.check();
+  return form;
+}
+
 test('el primer conteo es a ciegas y el recuento de cierre muestra lo esperado', async ({
   page,
   request,
@@ -92,7 +135,13 @@ test('el admin inicia el arqueo completo, el cajero cuenta a ciegas y el admin r
   await enterAdmin(page);
   await nav(page, 'Turno y caja');
   await page.getByRole('button', { name: 'Acciones', exact: true }).click();
-  await page.getByRole('button', { name: 'Iniciar arqueo sorpresa ahora', exact: true }).click();
+  await page.getByRole('button', { name: 'Arqueo', exact: true }).click();
+  const setup = page.getByRole('dialog', { name: 'Arqueo', exact: true });
+  await expect(setup.getByLabel('Momento')).toHaveValue('in_shift');
+  await setup.getByRole('button', { name: 'Iniciar arqueo', exact: true }).click();
+  const adminCount = page.getByRole('dialog', { name: 'Arqueo a ciegas' });
+  await expect(adminCount).toBeVisible();
+  await adminCount.getByRole('button', { name: 'Volver' }).click();
   const snapshot = await (
     await request.get('http://127.0.0.1:5180/dexter/snapshot', {
       headers: {
@@ -102,16 +151,16 @@ test('el admin inicia el arqueo completo, el cajero cuenta a ciegas y el admin r
       },
     })
   ).json();
-  const itemCount = physicalArticles(snapshot.state).length;
+  const itemCount = defaultAuditArticles(snapshot.state).length;
   await page.getByRole('button', { name: 'Turno actual', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'Presentar arqueo y reanudar', exact: true })).toHaveCount(0);
-  await expect(
-    page.getByText('El responsable del turno debe presentar el conteo solicitado.', { exact: false }),
-  ).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Presentar arqueo y reanudar', exact: true })).toBeVisible();
 
   // Otro contexto conserva separadas la identidad y la sesión de caja.
   const cashierContext = await browser.newContext({
     viewport: context.pages()[0].viewportSize() ?? undefined,
+    userAgent: testInfo.project.use.userAgent,
+    isMobile: testInfo.project.use.isMobile,
+    hasTouch: testInfo.project.use.hasTouch,
   });
   try {
     const cash = await cashierContext.newPage();
@@ -120,30 +169,34 @@ test('el admin inicia el arqueo completo, el cajero cuenta a ciegas y el admin r
     await expect(cash.getByRole('button', { name: 'Iniciar arqueo sorpresa', exact: true })).toHaveCount(0);
     await cash.getByRole('button', { name: 'Presentar arqueo', exact: true }).click();
     const form = cash.getByRole('dialog');
-    await expect(form.locator('.count-list input')).toHaveCount(itemCount);
-    await expect(form.getByRole('spinbutton', { name: 'Neveras', exact: true })).toBeVisible();
+    await expect(form.getByRole('spinbutton')).toHaveCount(itemCount);
+    await expect(form.getByRole('spinbutton', { name: /Neveras/ })).toBeVisible();
     for (const input of await form.getByRole('spinbutton').all()) await input.fill('0');
     await expect(form).not.toContainText('Esperado');
     await form.getByRole('textbox', { name: 'Efectivo contado *', exact: true }).fill('21.000');
     await expect(
       form.getByLabel('Transferencias verificadas · Cuenta de prueba *', { exact: true }),
     ).toHaveCount(0);
-    await form.getByRole('spinbutton', { name: 'Vasos · 12 oz', exact: true }).fill('3');
+    await form.getByRole('spinbutton', { name: /Vasos · 12 oz/ }).fill('3');
     expect(await cash.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await cash.screenshot({ path: testInfo.outputPath('arqueo-cajero.png'), fullPage: true });
-    await form.getByRole('button', { name: 'Enviar conteo', exact: true }).click();
+    await form.getByRole('button', { name: 'Enviar arqueo', exact: true }).click();
     await expect(form).toHaveCount(0);
     await expect(cash.getByRole('button', { name: 'Revisar conteo', exact: true })).toHaveCount(0);
     await expect(cash.getByRole('button', { name: 'Presentar arqueo', exact: true })).toHaveCount(0);
 
     await page.reload();
     await expect(page.getByRole('heading', { name: 'Hagamos un gran día.' })).toBeVisible();
-    await nav(page, 'Revisar turnos');
-    await page.getByRole('button', { name: /^Ver turno/ }).click();
-    await page.getByRole('button', { name: /^Revisar conteo/ }).click();
-    const review = page.getByRole('dialog', { name: 'Revisión del arqueo sorpresa' });
-    await expect(review).toContainText('Contado por Caja de prueba');
-    await expect(review).toContainText('Solicitado por Administrador de prueba');
+    await nav(page, 'Revisiones');
+    await page
+      .getByLabel('Categorías de revisión')
+      .getByRole('button', { name: /^Inventario ·/ })
+      .click();
+    const review = page
+      .locator('.request-card')
+      .filter({ has: page.getByRole('heading', { name: 'Arqueo por aprobar', exact: true }) });
+    await expect(review).toContainText('Debe revisarla otro admin');
+    await expect(review).toContainText('Corte del conteo');
     const cashRow = review
       .getByRole('row')
       .filter({ has: page.getByRole('cell', { name: 'Efectivo', exact: true }) });
@@ -151,8 +204,8 @@ test('el admin inicia el arqueo completo, el cajero cuenta a ciegas y el admin r
     await expect(cashRow).toContainText('20.000');
     await expect(cashRow.getByRole('cell').last()).toContainText('1.000');
     const cups = review.getByRole('row').filter({ hasText: 'Vasos · 12 oz' });
-    await expect(cups).toContainText('3 unidades');
-    await expect(cups).toContainText('0 unidades');
+    await expect(cups.getByRole('cell').nth(0)).toHaveText('3');
+    await expect(cups.getByRole('cell').nth(1)).toHaveText('0');
     await expect(review.locator('tbody tr')).toHaveCount(itemCount + 1);
     await page.screenshot({ path: testInfo.outputPath('arqueo-admin.png'), fullPage: true });
   } finally {
@@ -168,12 +221,12 @@ test('programa una apertura completa y permite proponer un ajuste de inventario 
   await enterAdmin(page);
   await nav(page, 'Turno y caja');
   await page.getByRole('button', { name: 'Acciones', exact: true }).click();
-  await page.getByRole('button', { name: 'Programar arqueo de apertura' }).click();
+  const legacy = await command(request, 'start_audit', { when: 'next_opening', mode: 'full' });
+  expect(legacy.status).toBe('accepted');
+  await page.reload();
+  await nav(page, 'Turno y caja');
+  await expect(page.getByText('Arqueo programado para apertura', { exact: true })).toBeVisible();
   const dialog = page.getByRole('dialog');
-  await dialog.getByLabel('Tipo de arqueo').selectOption('default');
-  await dialog.getByRole('button', { name: 'Guardar programación' }).click();
-  await expect(page.getByText(/Programado: Predeterminado/)).toBeVisible();
-  await page.getByRole('button', { name: 'Turno actual', exact: true }).click();
 
   await page.getByRole('button', { name: 'Iniciar caja', exact: true }).click();
   await dialog.getByLabel('Base inicial', { exact: false }).fill('12.000');
@@ -193,7 +246,7 @@ test('programa una apertura completa y permite proponer un ajuste de inventario 
   await dialog.getByRole('button', { name: 'Enviar conteo' }).click();
   await expect(dialog).toHaveCount(0);
   await page.getByRole('button', { name: 'Acciones', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'Programar arqueo de apertura' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Arqueo', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Cerrar y contar caja' })).toHaveCount(0);
   await nav(page, 'Revisar turnos');
   await page.getByRole('button', { name: /^Ver turno/ }).click();
@@ -261,4 +314,209 @@ test('programa una apertura completa y permite proponer un ajuste de inventario 
       .reduce((sum: number, m: { quantity: number }) => sum + m.quantity, 0),
   ).toBe(3);
   await expect(adjustment.getByRole('button', { name: 'Ajustar inventario al conteo' })).toHaveCount(0);
+});
+
+test('V64-09 Inventario abre un global sin turno y conserva el corte para el segundo administrador', async ({
+  page,
+  request,
+}) => {
+  await request.post(server + '/reset', { data: { emptyCash: true, v4: true } });
+  await enterAdmin(page);
+  await nav(page, 'Inventario');
+  await page.getByRole('button', { name: 'Arqueo', exact: true }).click();
+  const setup = page.getByRole('dialog', { name: 'Arqueo', exact: true });
+  await expect(setup.getByLabel('Momento')).toHaveValue('without_shift');
+  await setup.getByLabel('Alcance').selectOption('global');
+  await expect(setup.getByText(/Incluye todo lo del Predeterminado/)).toBeVisible();
+  await setup.getByRole('button', { name: 'Iniciar arqueo', exact: true }).click();
+  const audit = await fillAudit(page, '0');
+  await expect(audit.getByLabel(/Nivel estimado/).first()).toBeVisible();
+  await expect(audit.getByLabel(/Bolsa abierta con resto/).first()).toBeVisible();
+  await expect(audit.getByLabel(/Paquetes cerrados/).first()).toBeVisible();
+  for (const select of await audit.getByRole('combobox').all()) await select.selectOption({ index: 1 });
+  await audit.getByRole('button', { name: 'Enviar arqueo' }).click();
+  await expect(audit).toHaveCount(0);
+  const state = (await snapshot(request)).state;
+  const count = state.counts.find((entry: { auditMoment?: string }) => entry.auditMoment === 'without_shift');
+  expect(count).toMatchObject({ auditScope: 'global', global: true });
+  expect(count.cutoffAt).toBeTruthy();
+  expect(count.shiftId).toBeUndefined();
+  const decision = {
+    requestId: state.requests.at(-1).id,
+    approve: true,
+    notes: 'Conteo ficticio verificado.',
+  };
+  expect((await command(request, 'resolve_request', decision)).code).toBe('FORBIDDEN');
+  expect((await command(request, 'resolve_request', decision, other)).status).toBe('accepted');
+});
+
+test('V64-09 el próximo cierre obliga a presentar el alcance programado antes del cuadre', async ({
+  page,
+  request,
+}) => {
+  await request.post(server + '/reset', { data: { v4: true } });
+  const scheduled = await command(request, 'start_audit', {
+    when: 'next_closing',
+    scope: 'custom',
+    cash: false,
+    items: ['coronita'],
+  });
+  expect(scheduled.status).toBe('accepted');
+  await enterCashier(page);
+  await nav(page, 'Mi turno');
+  await expect(page.getByRole('button', { name: 'Arqueo', exact: true })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Cerrar turno', exact: true }).click();
+  const audit = await fillAudit(page);
+  await expect(audit).toContainText('Próximo cierre');
+  await expect(audit.getByRole('spinbutton')).toHaveCount(1);
+  await expect(audit.getByLabel(/Efectivo contado/)).toHaveCount(0);
+  expect((await snapshot(request, cashier)).state.settings[0].auditRequest).not.toHaveProperty(
+    'expectedItems',
+  );
+  await audit.getByRole('button', { name: 'Enviar arqueo' }).click();
+  await expect(audit).toHaveCount(0);
+  await page.getByRole('button', { name: 'Cerrar turno', exact: true }).click();
+  await expect(page.getByRole('dialog', { name: 'Cierre de caja', exact: true })).toBeVisible();
+  const state = (await snapshot(request)).state;
+  expect(state.settings[0].nextClosingAudit).toBeUndefined();
+  expect(state.counts.at(-1)).toMatchObject({
+    auditMoment: 'next_closing',
+    auditScheduleId: scheduled.referenceId,
+    items: { coronita: 0 },
+  });
+});
+
+test('V64-09 la caja recibe la sorpresa a ciegas y el servidor conserva un pedido pendiente hasta terminar', async ({
+  page,
+  request,
+}) => {
+  test.setTimeout(60000);
+  await request.post(server + '/reset', { data: { v4: true } });
+  await enterCashier(page);
+  await nav(page, 'Mi turno');
+  const access = page.getByRole('button', { name: 'Presentar arqueo', exact: true });
+  await expect(access).toHaveCount(0);
+  const scheduled = await command(request, 'start_audit', {
+    when: 'surprise',
+    scope: 'custom',
+    cash: false,
+    items: ['coronita'],
+    scheduledAt: new Date(Date.now() + 3250).toISOString(),
+  });
+  expect(scheduled.status).toBe('accepted');
+  await page.reload();
+  await nav(page, 'Mi turno');
+  await expect(access).toBeVisible({ timeout: 20000 });
+  const orderId = crypto.randomUUID();
+  const before = await snapshot(request);
+  const sizeId = before.state.sizes[0].id;
+  const queued = cmd(
+    'create_order',
+    {
+      orderId,
+      offline: true,
+      lines: [{ flavorId: ids.flavor, sizeId, quantity: 1 }],
+    },
+    cashier,
+    { at: new Date().toISOString(), branchId: before.branch.id, sequence: 9001 },
+  );
+  const sendQueued = async () => {
+    const response = await request.post(server + '/dexter/commands', {
+      headers: headers(cashier),
+      data: { commands: [queued] },
+    });
+    return (await response.json()).results[0];
+  };
+  const blocked = page.waitForResponse(
+    (response) =>
+      response.url().endsWith('/dexter/commands') && !!response.request().postData()?.includes(queued.id),
+  );
+  await seedOutbox(page, [pending(queued)]);
+  expect((await (await blocked).json()).results[0]).toMatchObject({
+    code: 'AUDIT_ACTIVE',
+    status: 'conflict',
+  });
+  await expect
+    .poll(async () =>
+      page.evaluate(async (id) => {
+        const db = indexedDB.open('dexter-v1');
+        return new Promise<string | undefined>((resolve, reject) => {
+          db.onerror = () => reject(db.error);
+          db.onsuccess = () => {
+            const result = db.result.transaction('outbox', 'readonly').objectStore('outbox').get(id);
+            result.onsuccess = () => {
+              db.result.close();
+              resolve(result.result?.status);
+            };
+            result.onerror = () => {
+              db.result.close();
+              reject(result.error);
+            };
+          };
+        });
+      }, queued.id),
+    )
+    .toBe('pending');
+  await access.click();
+  const audit = await fillAudit(page);
+  await expect(audit).toContainText('Sorpresa');
+  await expect(audit).not.toContainText('Esperado');
+  await audit.getByRole('button', { name: 'Enviar arqueo' }).click();
+  await expect(audit).toHaveCount(0);
+  await expect
+    .poll(
+      async () =>
+        (await snapshot(request)).state.orders.filter((order: { id: string }) => order.id === orderId).length,
+      { timeout: 15000 },
+    )
+    .toBe(1);
+  expect(await sendQueued()).toMatchObject({ status: 'accepted', referenceId: orderId });
+  expect(
+    (await snapshot(request)).state.orders.filter((order: { id: string }) => order.id === orderId),
+  ).toHaveLength(1);
+});
+
+test('V64-09 la próxima apertura muestra solo lo solicitado y conserva el recuento ciego', async ({
+  page,
+  request,
+}) => {
+  await request.post(server + '/reset', { data: { emptyCash: true, v4: true } });
+  const scheduled = await command(request, 'start_audit', {
+    when: 'next_opening',
+    scope: 'custom',
+    cash: false,
+    items: ['coronita'],
+  });
+  const requested = await command(request, 'request_shift', {}, cashier);
+  const authorized = await command(
+    request,
+    'authorize_shift',
+    { shiftId: requested.referenceId, base: 12000 },
+    other,
+  );
+  expect(authorized.status).toBe('accepted');
+  await enterCashier(page);
+  await nav(page, 'Mi turno');
+  const access = page.getByRole('button', { name: 'Presentar arqueo', exact: true });
+  await access.click();
+  const audit = await fillAudit(page);
+  await expect(audit).toContainText('Próxima apertura');
+  await expect(audit.getByRole('spinbutton')).toHaveCount(1);
+  await audit.getByRole('spinbutton').fill('2');
+  await audit.getByRole('button', { name: 'Enviar arqueo' }).click();
+  await expect(audit).toHaveCount(0);
+  await access.click();
+  await expect(audit).toHaveAccessibleName('Arqueo · Segundo conteo');
+  await expect(audit).not.toContainText('Esperado');
+  const second = await fillAudit(page);
+  await second.getByRole('spinbutton').fill('2');
+  await second.getByRole('button', { name: 'Enviar arqueo' }).click();
+  await expect(second).toHaveCount(0);
+  const state = (await snapshot(request)).state;
+  expect(state.settings[0].nextOpeningAudit).toBeUndefined();
+  expect(state.counts.slice(-2)).toMatchObject([
+    { auditScheduleId: scheduled.referenceId, blindAttempt: 1 },
+    { auditScheduleId: scheduled.referenceId, blindAttempt: 2 },
+  ]);
+  expect(state.shifts[0].blindOpening.status).toBe('review');
 });

@@ -1,4 +1,3 @@
-import { OpeningAuditSetup } from './OpeningAuditSetup.tsx';
 import { reconciledCount } from '../domain/turn-review.ts';
 import { useState } from 'react';
 import {
@@ -6,21 +5,14 @@ import {
   approvedInventoryUpdatesSince,
   isLegacyCoolerArticle,
   articles,
-  closingPaymentMethods,
   countInventoryAdjustment,
   physicalArticles,
   stockBalances,
 } from '../domain/engine.ts';
-import type { AuditMode, Count, Shift, State } from '../domain/types.ts';
+import type { Count, State } from '../domain/types.ts';
 import { useApp } from '../lib/store.tsx';
 import { FieldsForm, Modal, date, money, type Field } from './components.tsx';
 import { transferAccountName } from './payment-labels.ts';
-
-export const auditModeLabels: Record<AuditMode, string> = {
-  full: 'Arqueo global',
-  cash: 'Solo efectivo',
-  custom: 'Arqueo configurado',
-};
 
 export function openingItemsField(state: State): Field {
   return {
@@ -33,161 +25,18 @@ export function openingItemsField(state: State): Field {
   };
 }
 
-export function AuditSetupDialog({ shift, onClose }: { shift?: Shift; onClose: () => void }) {
-  return shift ? (
-    <CurrentAuditSetupDialog shift={shift} onClose={onClose} />
-  ) : (
-    <OpeningAuditSetup onClose={onClose} />
-  );
-}
-function CurrentAuditSetupDialog({ shift, onClose }: { shift?: Shift; onClose: () => void }) {
-  const app = useApp(),
-    { state, profiles, actor } = app.data!;
-  const schedule = shift ? undefined : state.settings[0].nextOpeningAudit;
-  const methods = shift?.cashierId === actor.id ? closingPaymentMethods(state, shift.id) : [];
-  const [mode, setMode] = useState<AuditMode>(shift ? 'custom' : 'full');
-  const [busy, setBusy] = useState(false),
-    [error, setError] = useState('');
-  return (
-    <Modal title={shift ? 'Definir arqueo sorpresa' : 'Programar arqueo de apertura'} onClose={onClose}>
-      <p className="modal-intro">
-        {shift
-          ? `Se pausará la operación hasta que ${profiles.find((x) => x.id === shift.cashierId)?.name ?? 'el responsable del turno'} presente el conteo.`
-          : 'La próxima apertura de este local contará efectivo, paquetes de vasos, vasos sueltos, bolsas selladas, neveras y coronitas.'}
-      </p>
-      <form
-        className="fields-form"
-        onSubmit={async (e) => {
-          e.preventDefault();
-          const form = new FormData(e.currentTarget, (e.nativeEvent as SubmitEvent).submitter);
-          const cancel = form.get('action') === 'cancel';
-          setBusy(true);
-          setError('');
-          try {
-            await app.run('start_audit', {
-              ...(shift ? { shiftId: shift.id } : { when: 'next_opening', cancel }),
-              mode,
-              global: shift ? mode === 'full' : form.has('global'),
-              onDate: String(form.get('onDate') || ''),
-              cash: form.has('cash'),
-              items: form.getAll('items').map(String),
-              payments: form.getAll('payments').map(String),
-            });
-            app.toast(
-              shift
-                ? 'Arqueo solicitado. El responsable del turno debe ingresar las cantidades.'
-                : cancel
-                  ? 'Programación cancelada.'
-                  : 'Arqueo programado para la próxima apertura.',
-            );
-            onClose();
-          } catch (error) {
-            setError((error as Error).message);
-          } finally {
-            setBusy(false);
-          }
-        }}
-      >
-        {!shift && (
-          <>
-            <label className="check-inline">
-              <input type="checkbox" name="global" defaultChecked={schedule?.global ?? true} />
-              Arqueo global con máquinas y paquetes de dulces
-            </label>
-            <label className="field">
-              Fecha de apertura (vacío para la próxima)
-              <input type="date" name="onDate" defaultValue={schedule?.onDate} />
-            </label>
-          </>
-        )}
-        {shift && (
-          <label className="field">
-            <span>Tipo de arqueo</span>
-            <select value={mode} onChange={(event) => setMode(event.target.value as AuditMode)}>
-              {Object.entries(auditModeLabels).map(([value, label]) => (
-                <option value={value} key={value}>
-                  {label}
-                </option>
-              ))}
-            </select>
-            {mode === 'full' && (
-              <small>
-                Incluye efectivo, bolsas selladas, paquetes de vasos, vasos sueltos y coronas.
-                {!!methods.length && ' Incluye las transferencias del turno.'}
-              </small>
-            )}
-          </label>
-        )}
-        {shift && mode === 'custom' && (
-          <>
-            <fieldset>
-              <legend>Dinero</legend>
-              <label className="check-inline">
-                <input type="checkbox" name="cash" defaultChecked={schedule?.cash ?? true} />
-                Efectivo
-              </label>
-              {methods.map(({ id, account }) => (
-                <label className="check-inline" key={id}>
-                  <input
-                    type="checkbox"
-                    name="payments"
-                    value={id}
-                    defaultChecked={schedule?.payments.includes(id)}
-                  />
-                  Transferencias · {transferAccountName(account)}
-                </label>
-              ))}
-            </fieldset>
-            <fieldset>
-              <legend>Inventario físico</legend>
-              {physicalArticles(state).map((article) => (
-                <label className="check-inline" key={article.id}>
-                  <input
-                    type="checkbox"
-                    name="items"
-                    value={article.id}
-                    defaultChecked={schedule?.items.includes(article.id)}
-                  />
-                  {article.name} ({article.unit})
-                </label>
-              ))}
-            </fieldset>
-          </>
-        )}
-        {error && (
-          <div className="form-error" role="alert">
-            {error}
-          </div>
-        )}
-        <div className="form-actions">
-          {schedule && (
-            <button className="button secondary" name="action" value="cancel" disabled={busy}>
-              Quitar programación
-            </button>
-          )}
-          <button type="button" className="button secondary" onClick={onClose}>
-            Volver
-          </button>
-          <button className="button primary" disabled={busy}>
-            {busy ? 'Guardando…' : shift ? 'Solicitar conteo' : 'Guardar programación'}
-          </button>
-        </div>
-      </form>
-    </Modal>
-  );
-}
-
 export function CountReviewDialog({ count, onClose }: { count: Count; onClose: () => void }) {
   const app = useApp();
   const { state, profiles } = app.data!;
   const [adjusting, setAdjusting] = useState<Record<string, number> | null>(null);
-  const adjustable = adjustableCountArticles(state, count);
+  const adjustable = count.auditScope ? [] : adjustableCountArticles(state, count);
   const adjustmentEvent = countInventoryAdjustment(state, count.id);
   const adjustment = adjustmentEvent?.inventoryAdjustment;
   const label = (id?: string) => profiles.find((p) => p.id === id)?.name ?? 'Sin registro';
   const updated = approvedInventoryUpdatesSince(state, count);
   const shift = state.shifts.find((item) => item.id === count.shiftId);
-  const preview = shift && count.kind === 'opening' ? reconciledCount(state, shift, count) : count;
+  const preview =
+    shift && count.kind === 'opening' && !count.auditScope ? reconciledCount(state, shift, count) : count;
   const rows = [
     ...(count.cash === undefined
       ? []

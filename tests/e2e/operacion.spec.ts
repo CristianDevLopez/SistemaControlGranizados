@@ -3,7 +3,7 @@ import { expect, test, type APIRequestContext, type Page } from '@playwright/tes
 import { decodeGeneratedQr } from '../support/qr.ts';
 import { admin, cashier, other, support, cmd, ids } from '../support/fixture.ts';
 import type { CommandType } from '../../src/domain/types.ts';
-import type { OutboxEntry } from '../../src/lib/db.ts';
+import { pending, seedOutbox } from '../support/outbox.ts';
 
 const headers = {
   authorization: `Bearer ${admin.id}`,
@@ -52,37 +52,6 @@ async function nav(page: Page, name: string) {
     await expect(page.locator('.sidebar')).toHaveClass(/mobile-open/);
   }
   await page.getByRole('navigation').getByRole('button', { name, exact: true }).click();
-}
-async function seedOutbox(page: Page, entries: OutboxEntry[]) {
-  await page.evaluate(async (entries) => {
-    const database = await new Promise<IDBDatabase>((resolve, reject) => {
-      const open = indexedDB.open('dexter-v1');
-      open.onsuccess = () => resolve(open.result);
-      open.onerror = () => reject(open.error);
-    });
-    try {
-      await new Promise<void>((resolve, reject) => {
-        const tx = database.transaction(['outbox', 'meta'], 'readwrite');
-        for (const entry of entries) tx.objectStore('outbox').add(entry);
-        tx.objectStore('meta').put({ key: 'sequence', value: entries[entries.length - 1].sequence });
-        tx.oncomplete = () => resolve();
-        tx.onabort = () => reject(tx.error);
-      });
-    } finally {
-      database.close();
-    }
-  }, entries);
-}
-function pending(command: OutboxEntry['command']): OutboxEntry {
-  return {
-    id: command.id,
-    actorId: command.actorId,
-    branchId: command.branchId,
-    sequence: command.sequence,
-    command,
-    optimistic: false,
-    status: 'pending',
-  };
 }
 test.beforeEach(async ({ request }) => {
   await request.post('http://127.0.0.1:5180/reset');

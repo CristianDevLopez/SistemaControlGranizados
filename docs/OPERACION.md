@@ -9,6 +9,12 @@
 
 ## Vercel
 
+### Arqueos V64-09
+
+**Turno y caja → Acciones → Arqueo** e **Inventario → Arqueo** abren el mismo formulario para administradores. Se puede contar con o sin turno, programar una sorpresa para una hora de hoy o pedir el conteo del próximo cierre o apertura. En Revisiones → Inventario se conserva el corte, el conteo y la decisión de un administrador distinto de quienes programaron o contaron.
+
+Para recuperar una publicación con un arqueo V64-09 en curso, conserva la función compatible mientras se completa el conteo y se sincroniza la cola. La web anterior vuelve con el ID guardado antes de la promoción. Antes de restaurar una función anterior a V64-09, comprueba desde la aplicación que las operaciones y programaciones V64-09 se hayan atendido.
+
 ### Correcciones de compras y gastos
 
 Desde **Compras y gastos** o el detalle del turno, **Corregir** muestra el efecto antes de enviar la solicitud. Otro administrador, distinto del custodio del pago, decide en **Revisiones → Otros admins**. El registro original sigue vigente hasta la aprobación. Un turno cerrado conserva su conteo original y muestra el ajuste posterior. El archivo `correcciones_compras_gastos.csv` usa el mes contable original y conserva motivo, versiones, solicitante y aprobadores.

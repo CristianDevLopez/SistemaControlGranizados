@@ -161,7 +161,7 @@ export async function retryLegacyDatabaseConflicts(
       entry.status === 'conflict' &&
       !entry.reviewRecorded &&
       !entry.result?.syncReview &&
-      isRetryableDatabaseCode(entry.result?.code) &&
+      (isRetryableDatabaseCode(entry.result?.code) || entry.result?.code === 'AUDIT_ACTIVE') &&
       !reviewed.has(entry.id),
   );
   if (!candidates.length) return entries;
