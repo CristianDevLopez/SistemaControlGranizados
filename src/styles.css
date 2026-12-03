@@ -2,6 +2,7 @@
 .today-progress {
   display: grid;
   gap: 8px;
+  padding: 16px 22px 20px;
 }
 .today-progress progress {
   width: 100%;
@@ -11,9 +12,16 @@
   display: flex;
   flex-wrap: wrap;
   gap: 6px 18px;
-  margin: 0 0 10px;
+  margin: 16px 0 10px;
   padding: 0;
   list-style: none;
+}
+.today-kpis > .stats-grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr));
+  margin-top: 14px;
+}
+.today-chart > :not(.panel-header) {
+  margin-inline: 22px;
 }
 .today-chart-legend li {
   display: flex;

@@ -487,17 +487,19 @@ export function App() {
                 {active.id === 'pos' ? 'CADA PEDIDO CUENTA' : 'DEXTER’S · OPERACIÓN'}
               </span>
               <h1>{active.id === 'pos' ? 'Hagamos un gran día.' : active.label}</h1>
-              <p>
-                {active.id === 'pos'
-                  ? 'Todo lo que necesitas, a un toque de distancia.'
-                  : active.id === 'dashboard'
-                    ? 'Ventas, tendencias y resultados para decidir con claridad.'
-                    : active.id === 'cash'
-                      ? 'Un turno claro. Cada peso con su destino.'
-                      : active.id === 'inventory'
-                        ? 'De la primera bolsa al último vaso.'
-                        : 'La información del negocio, siempre a la mano.'}
-              </p>
+              {active.id !== 'today' && (
+                <p>
+                  {active.id === 'pos'
+                    ? 'Todo lo que necesitas, a un toque de distancia.'
+                    : active.id === 'dashboard'
+                      ? 'Ventas, tendencias y resultados para decidir con claridad.'
+                      : active.id === 'cash'
+                        ? 'Un turno claro. Cada peso con su destino.'
+                        : active.id === 'inventory'
+                          ? 'De la primera bolsa al último vaso.'
+                          : 'La información del negocio, siempre a la mano.'}
+                </p>
+              )}
             </div>
             {active.id === 'pos' && (
               <span className="heading-note">

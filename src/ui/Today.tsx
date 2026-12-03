@@ -66,7 +66,7 @@ function CupsByHour({
   const max = Math.max(4, Math.ceil(Math.max(...series.flatMap(({ hours }) => hours)) / 4) * 4);
   const label = (index: number) => (index === 0 ? 'Hoy' : calendarDate(series[index].day));
   return (
-    <Panel title="Vasos por hora">
+    <Panel title="Vasos por hora" className="today-chart">
       <ul className="today-chart-legend">
         {series.map(({ day }, index) => (
           <li key={day}>
@@ -170,7 +170,7 @@ export function Today({ onOrder }: { onOrder: () => void }) {
   return (
     <div className="page-stack">
       {financial && <OrderNotice onOpen={onOrder} />}
-      <Panel title="Día operativo" action={<Badge>{calendarDate(day)}</Badge>}>
+      <Panel title="Día operativo" action={<Badge>{calendarDate(day)}</Badge>} className="today-kpis">
         <div className="stats-grid">
           <Stat label="Vasos vendidos hoy" value={number.format(cups.count)} />
           {amounts && (
