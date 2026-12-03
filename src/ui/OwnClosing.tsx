@@ -1,6 +1,7 @@
+import { pendingSince } from '../domain/requests.ts';
 import { useState } from 'react';
 import { shiftBusinessDate } from '../domain/operating-day.ts';
-import { inRehearsalPeriod } from '../domain/closing-archive.ts';
+import { archivedShiftReview } from '../domain/closing-archive.ts';
 import {
   closingBaseLimit,
   closingNeedsRecount,
@@ -50,8 +51,7 @@ export function OwnClosing({ requestsOnly = false, day }: { requestsOnly?: boole
             (!requestsOnly ||
               shift.closingReview?.status === 'pending' ||
               shift.closingReview?.status === 'returned') &&
-            !shift.closingArchive &&
-            !inRehearsalPeriod(state, shift.closedAt ?? shift.requestedAt),
+            !archivedShiftReview(state, shift),
         )
         .slice()
         .reverse()
@@ -98,6 +98,7 @@ export function OwnClosing({ requestsOnly = false, day }: { requestsOnly?: boole
           if (!canEdit && shift.closingReview?.status === 'approved') return null;
           return (
             <Panel key={shift.id} title={`Cierre · ${date(count.at)}`}>
+              {requestsOnly && <small>{pendingSince(shift.closedAt ?? count.at)}</small>}
               {canEdit && (
                 <p className={countHasDifferences(count) ? 'notice danger' : 'notice success'} role="status">
                   {countHasDifferences(count)

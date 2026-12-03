@@ -31,7 +31,7 @@ import {
 } from './access.ts';
 import { lineTotal, quoteOrder } from './pricing.ts';
 import { orderedFlavors, hasAlcohol, liquidPortions, sameFlavors } from './flavors.ts';
-import { inRehearsalPeriod, rehearsalRequest, rehearsalShift } from './closing-archive.ts';
+import { archivedShiftReview, archivedRequest, rehearsalShift } from './closing-archive.ts';
 import { applyChangeApproval, type ApprovalAccess } from './change-approval.ts';
 import {
   DomainError,
@@ -2608,7 +2608,7 @@ function applyCommandCore(
       );
       const flow = (shift.closingFlow ??= { versions: [] });
       assert(
-        (shift.status === 'open' || flow.returned) && !rehearsalShift(state, shift) && !shift.closingArchive,
+        (shift.status === 'open' || flow.returned) && !archivedShiftReview(state, shift),
         'El cierre ya fue enviado o está archivado.',
       );
       let count = required(
@@ -2743,8 +2743,7 @@ function applyCommandCore(
       assert(shift.cashierId !== actor.id, 'Otro administrador debe confirmar el cierre.', 'FORBIDDEN');
       if (shift.closingFlow) {
         assert(
-          ['pending', 'returned'].includes(shift.closingReview?.status ?? '') &&
-            !rehearsalShift(state, shift),
+          ['pending', 'returned'].includes(shift.closingReview?.status ?? ''),
           'El cierre no está pendiente de aprobación.',
         );
         const version = shift.closingFlow.versions.at(-1)!;
@@ -3420,7 +3419,17 @@ function applyCommandCore(
         state.shifts.find((item) => item.id === p.shiftId),
         'Turno',
       );
-      assert(!shift.closingArchive && !rehearsalShift(state, shift), 'Este turno está archivado.');
+      const reviewingOldItem =
+        (p.requestId && ['correct_payment', 'reject_payment_change'].includes(p.action)) ||
+        (p.action === 'verify_transfer' &&
+          shift.closingReview?.status !== 'approved' &&
+          !shift.operationsReview?.verifiedTransfers?.[p.paymentId]) ||
+        p.action === 'resolve_count' ||
+        (p.action === 'resolve_opening' && shift.closingReview?.status !== 'approved');
+      assert(
+        !shift.closingArchive && (!archivedShiftReview(state, shift) || reviewingOldItem),
+        'Este turno está archivado.',
+      );
       if (p.action === 'set_closing_supplies') {
         assert(
           shift.status === 'open' && !shift.blindClosing && !shift.closingCountId,
@@ -3637,17 +3646,16 @@ function applyCommandCore(
         case 'resolve_count': {
           const count = required(
             state.counts.find(
-              (item) =>
-                item.id === p.countId &&
-                item.kind === 'audit' &&
-                item.shiftId === shift.id &&
-                !inRehearsalPeriod(state, item.at),
+              (item) => item.id === p.countId && item.kind === 'audit' && item.shiftId === shift.id,
             ),
             'Arqueo',
           );
           const resolutions = (metadata.countResolutions ??= {});
           assert(
-            countHasDifferences(count) && !resolutions[count.id],
+            countHasDifferences(count) &&
+              !resolutions[count.id] &&
+              !countInventoryAdjustment(state, count.id) &&
+              !count.global,
             'El arqueo no está pendiente de revisión.',
           );
           resolutions[count.id] = { by: actor.id, at: receivedAt, notes: text(p.notes, 'Nota', 1500) };
@@ -3659,11 +3667,7 @@ function applyCommandCore(
             (item) => item.id === shift.openingCountId && item.kind === 'opening',
           );
           assert(
-            !shift.blindOpening &&
-              !metadata.openingResolution &&
-              count &&
-              !inRehearsalPeriod(state, count.at) &&
-              countHasDifferences(count),
+            !shift.blindOpening && !metadata.openingResolution && count && countHasDifferences(count),
             'La apertura no está pendiente de revisión.',
           );
           metadata.openingResolution = {
@@ -3712,7 +3716,7 @@ function applyCommandCore(
             item.id === p.requestId &&
             item.type === 'shift_explanation' &&
             item.status === 'pending' &&
-            !rehearsalRequest(state, item),
+            !archivedRequest(state, item),
         ),
         'Solicitud pendiente',
       );
@@ -3892,7 +3896,7 @@ function applyCommandCore(
             x.id === p.requestId &&
             x.status === 'pending' &&
             !['change', 'payment_change', 'shift_explanation'].includes(x.type) &&
-            !rehearsalRequest(state, x),
+            !archivedRequest(state, x),
         ),
         'Solicitud pendiente',
       );

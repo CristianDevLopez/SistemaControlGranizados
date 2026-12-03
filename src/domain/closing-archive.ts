@@ -2,7 +2,7 @@ import type { Count, Request, Shift, State } from './types.ts';
 
 export function inRehearsalPeriod(state: State, at: string): boolean {
   const cutoff = state.settings[0].rehearsalBaseline;
-  return !!cutoff && at < cutoff.at;
+  return !!cutoff && Date.parse(at) < Date.parse(cutoff.at);
 }
 
 export function rehearsalShift(state: State, shift: Shift): boolean {
@@ -11,15 +11,33 @@ export function rehearsalShift(state: State, shift: Shift): boolean {
   );
 }
 
-export function rehearsalRequest(state: State, request: Request): boolean {
-  const order = state.orders.find((item) => item.id === request.referenceId);
-  const count = state.counts.find((item) => item.id === request.referenceId);
-  const shift = state.shifts.find(
-    (item) =>
-      item.id ===
-      (order?.shiftId ?? count?.shiftId ?? request.referenceId ?? request.originalCommand?.shiftId),
+export function shiftReviewPending(shift: Shift) {
+  return (
+    shift.status === 'requested' ||
+    shift.v4Reviews?.at(-1)?.status === 'pending' ||
+    shift.closingReview?.status === 'pending' ||
+    shift.closingReview?.status === 'returned' ||
+    shift.blindClosing?.status === 'recount' ||
+    ['review', 'audit', 'authorized', 'recount'].includes(shift.blindOpening?.status ?? '')
   );
-  return (!!shift && rehearsalShift(state, shift)) || inRehearsalPeriod(state, request.at);
+}
+
+export function archivedShiftReview(state: State, shift: Shift) {
+  return !!shift.closingArchive || (!shiftReviewPending(shift) && rehearsalShift(state, shift));
+}
+
+export function archivedRequest(state: State, request: Request): boolean {
+  if (request.status !== 'pending') return inRehearsalPeriod(state, request.at);
+  // Las revisiones del cierre archivado conservan su bloqueo definitivo.
+  let shiftId;
+  if (request.type === 'shift_explanation') shiftId = request.referenceId;
+  else if (request.type === 'payment_change')
+    shiftId = state.orders.find((item) => item.id === request.referenceId)?.shiftId;
+  else if (request.type === 'difference')
+    shiftId = state.counts.find(
+      (item) => item.id === request.referenceId && item.kind === 'closing',
+    )?.shiftId;
+  return !!shiftId && state.shifts.some((shift) => shift.id === shiftId && !!shift.closingArchive);
 }
 
 export function closingArchive(state: State, count: Count) {

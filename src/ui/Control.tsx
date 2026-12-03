@@ -1,3 +1,5 @@
+import { legacyOpeningNeedsReview } from '../domain/turn-review.ts';
+import { archivedShiftReview } from '../domain/closing-archive.ts';
 import { OpeningVoidReview } from './OpeningVoids.tsx';
 import { liquidAlertLabels } from './LiquidAlerts.tsx';
 import { operatingDay, recordBusinessDate, OPERATING_DAY_LABEL } from '../domain/operating-day.ts';
@@ -22,7 +24,13 @@ import {
   type Field,
 } from './components.tsx';
 import type { CommandType } from '../domain/types.ts';
-import { adminRequests, requestCategories, requestLabels, shiftRequestLabel } from '../domain/requests.ts';
+import {
+  adminRequests,
+  pendingSince,
+  requestCategories,
+  requestLabels,
+  shiftRequestLabel,
+} from '../domain/requests.ts';
 import { ChangeRequestCard } from './ChangeLog.tsx';
 import { TurnReview } from './TurnReview.tsx';
 import { Money } from './Money.tsx';
@@ -147,6 +155,13 @@ function LegacyControl({
     payload: Record<string, unknown>;
     fields: Field[];
   }>();
+  const reviewWithNote = (title: string, payload: Record<string, unknown>) =>
+    setAction({
+      title,
+      command: 'review_shift',
+      payload,
+      fields: [{ name: 'notes', label: 'Nota de resolución', type: 'textarea', required: true }],
+    });
   const entries = adminRequests(state);
   const visible = entries.filter((item) => (filter === 'all' || item.pending) && item.category === category);
   const entryOrderId = (entry: (typeof entries)[number]) =>
@@ -349,6 +364,7 @@ function LegacyControl({
                     );
                     return (
                       <RequestCard
+                        pending={entry.pending}
                         key={request.id}
                         title={
                           state.counts.some((c) => c.global && c.id === request.referenceId)
@@ -561,10 +577,17 @@ function LegacyControl({
                     const account = state.locations.find((item) => item.id === payment.accountId);
                     return (
                       <RequestCard
+                        pending={entry.pending}
                         key={payment.id}
                         title={account?.name ?? 'Transferencia'}
                         at={payment.at}
-                        status={decision?.missing ? 'disputed' : decision ? 'confirmed' : 'pending'}
+                        status={
+                          decision?.missing
+                            ? 'disputed'
+                            : decision || !entry.pending
+                              ? 'confirmed'
+                              : 'pending'
+                        }
                       >
                         <p>
                           {money(payment.amount)} · Pedido #
@@ -592,13 +615,29 @@ function LegacyControl({
                   if (entry.source === 'inventory_count') {
                     return (
                       <RequestCard
+                        pending={entry.pending}
                         key={entry.item.id}
                         title="Conteo de inventario"
                         at={entry.at}
                         status={entry.pending ? 'pending' : 'reviewed'}
                       >
                         <p>{profiles.find((person) => person.id === entry.item.by)?.name}</p>
-                        <button className="button small primary" onClick={() => setShiftId(entry.shift.id)}>
+                        {entry.pending && (
+                          <button
+                            className="button small primary"
+                            disabled={!app.online}
+                            onClick={() =>
+                              reviewWithNote('Cerrar diferencia de arqueo', {
+                                shiftId: entry.shift.id,
+                                countId: entry.item.id,
+                                action: 'resolve_count',
+                              })
+                            }
+                          >
+                            Cerrar diferencia de arqueo
+                          </button>
+                        )}
+                        <button className="button small secondary" onClick={() => setShiftId(entry.shift.id)}>
                           Revisar conteo
                         </button>
                       </RequestCard>
@@ -609,12 +648,27 @@ function LegacyControl({
                     const requested = shift.status === 'requested';
                     return (
                       <RequestCard
+                        pending={entry.pending}
                         key={shift.id}
                         title={shiftRequestLabel(shift)}
                         status={entry.pending ? 'pending' : 'reviewed'}
                         at={entry.at}
                       >
                         <p>{profiles.find((person) => person.id === shift.cashierId)?.name}</p>
+                        {archivedShiftReview(state, shift) && legacyOpeningNeedsReview(state, shift) && (
+                          <button
+                            className="button small primary"
+                            disabled={!app.online}
+                            onClick={() =>
+                              reviewWithNote('Cerrar revisión de apertura', {
+                                shiftId: shift.id,
+                                action: 'resolve_opening',
+                              })
+                            }
+                          >
+                            Cerrar revisión de apertura
+                          </button>
+                        )}
                         {requested ? (
                           <button
                             className="button small primary"
@@ -652,6 +706,7 @@ function LegacyControl({
                     const expense = entry.item;
                     return (
                       <RequestCard
+                        pending={entry.pending}
                         key={expense.id}
                         title={`Gasto · ${expense.category}`}
                         status={expense.status}
@@ -679,6 +734,7 @@ function LegacyControl({
                   const transfer = entry.item;
                   return (
                     <RequestCard
+                      pending={entry.pending}
                       key={transfer.id}
                       title={
                         transfer.type === 'profit'
@@ -786,6 +842,7 @@ function LegacyControl({
 }
 
 function RequestCard({
+  pending,
   title,
   status,
   at,
@@ -794,18 +851,19 @@ function RequestCard({
   title: string;
   status: string;
   at: string;
+  pending: boolean;
   children: import('react').ReactNode;
 }) {
   return (
     <article className="request-card">
       <div className="request-head">
         <div>
-          <Badge tone={['pending', 'requested', 'in_transit'].includes(status) ? 'orange' : 'neutral'}>
+          <Badge tone={pending ? 'orange' : 'neutral'}>
             {stateNames[status] ?? (status === 'reviewed' ? 'Revisado' : status)}
           </Badge>
           <h3>{title}</h3>
         </div>
-        <small>{date(at)}</small>
+        <small>{(pending && pendingSince(at)) || date(at)}</small>
       </div>
       {children}
     </article>

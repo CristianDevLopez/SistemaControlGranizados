@@ -1,10 +1,10 @@
 import { shiftBusinessDate, shiftExpiresAt } from './operating-day.ts';
 import { cashExpected, closingPaymentMethods, paymentsByMethod } from './engine.ts';
 import { shiftSales } from './turn-review.ts';
-import { rehearsalShift } from './closing-archive.ts';
+
 import { initialState } from './initial.ts';
 import { openingBlock } from './opening-void.ts';
-import { rehearsalRequest } from './closing-archive.ts';
+import { archivedRequest, archivedShiftReview } from './closing-archive.ts';
 import { isSale, orderPaymentLabels, paymentMethod, paymentTotals, salePayments } from './payment-methods.ts';
 import { hasPermission, isOrderAssistant, shiftBlocksSales } from './access.ts';
 import type { Actor, Order, Promotion, Shift, State } from './types.ts';
@@ -290,14 +290,10 @@ export function employeeView(full: State, actor: Actor): State {
   const syncReviews = full.requests.filter((request) => request.type === 'sync' && request.by === actor.id);
   safe.resolvedSyncIds =
     full.resolvedSyncIds ??
-    syncReviews
-      .filter((request) => request.status !== 'pending' || rehearsalRequest(full, request))
-      .map((request) => request.id);
+    syncReviews.filter((request) => request.status !== 'pending').map((request) => request.id);
   safe.pendingSyncReviewIds =
     full.pendingSyncReviewIds ??
-    syncReviews
-      .filter((request) => request.status === 'pending' && !rehearsalRequest(full, request))
-      .map((request) => request.id);
+    syncReviews.filter((request) => request.status === 'pending').map((request) => request.id);
   if (settings.v4Enabled && hasPermission(actor, 'inventory')) {
     safe.shipments = full.shipments
       .filter((s) => s.status !== 'received')
@@ -382,7 +378,7 @@ export function employeeView(full: State, actor: Actor): State {
         full.cashHandoffs ??
         full.transfers
           .filter((item) => item.type === 'transfer' && item.from === `cash:${active.id}`)
-          .map(({ id, to, amount, status, notes }) => ({ id, to, amount, status, notes }));
+          .map(({ id, to, amount, status, notes, at }) => ({ id, to, amount, status, notes, at }));
     }
     const totals = new Map((full.transferSummary ?? []).map(({ name, amount }) => [name, amount]));
     for (const payment of full.payments) {
@@ -455,7 +451,7 @@ export function employeeView(full: State, actor: Actor): State {
       );
   const ownShifts = new Set(safe.shifts.map((shift) => shift.id));
   const visibleShifts = full.shifts.filter(
-    (shift) => ownShifts.has(shift.id) && !rehearsalShift(full, shift) && !shift.closingArchive,
+    (shift) => ownShifts.has(shift.id) && !archivedShiftReview(full, shift),
   );
   safe.shifts = safe.shifts.filter((shift) => visibleShifts.some((item) => item.id === shift.id));
   const closingCounts = new Set(
@@ -536,7 +532,7 @@ export function employeeView(full: State, actor: Actor): State {
     full.requests
       .filter(
         (request) =>
-          request.by === actor.id && request.type === 'payment_change' && !rehearsalRequest(full, request),
+          request.by === actor.id && request.type === 'payment_change' && !archivedRequest(full, request),
       )
       .map(({ id, at, status, notes, resolutionNotes, referenceId }) => ({
         id,
@@ -554,7 +550,7 @@ export function employeeView(full: State, actor: Actor): State {
           request.by === actor.id &&
           !request.liquidAlert &&
           !['payment_change', 'shift_explanation', 'sync', 'change'].includes(request.type) &&
-          !rehearsalRequest(full, request),
+          !archivedRequest(full, request),
       )
       .map(({ id, type, at, status, notes, resolutionNotes }) => ({
         id,
@@ -573,7 +569,7 @@ export function employeeView(full: State, actor: Actor): State {
           request.status === 'pending' &&
           !!request.referenceId &&
           ownShifts.has(request.referenceId) &&
-          !rehearsalRequest(full, request),
+          !archivedRequest(full, request),
       )
       .map(({ id, notes, at }) => ({ id, notes, at }));
   const liquidAlerts = new Set(full.requests.filter((r) => r.liquidAlert).map((r) => r.id));
