@@ -132,13 +132,13 @@ test('reportar pérdida muestra costo, valida evidencia y descuenta al aprobar o
   const dialog = page.getByRole('dialog');
   await dialog.getByRole('checkbox', { name: 'Sabor de prueba con licor', exact: true }).check();
   await dialog.getByLabel('Tamaño', { exact: false }).selectOption('00000000-0000-4000-8000-000000000016');
-  const local = (minus: number) =>
-    new Date(Date.now() - 5 * 3600000 - minus * 60000).toISOString().slice(0, 16);
-  await dialog.getByLabel('Desde (hora de Colombia)', { exact: false }).fill(local(20));
-  await dialog.getByLabel('Hasta (hora de Colombia)', { exact: false }).fill(local(10));
-  await dialog
-    .getByLabel('Nota (obligatoria si no hay foto)', { exact: false })
-    .fill('Granizado regado de prueba');
+  await expect(dialog.getByLabel('Fecha de la pérdida')).toHaveValue('today');
+  await dialog.getByLabel('Fecha de la pérdida').selectOption('yesterday');
+  await dialog.getByLabel('Hora aproximada (Colombia)').fill('00:30');
+  await dialog.getByLabel('Motivo', { exact: false }).selectOption('Otro');
+  await expect(dialog.getByText(/Revisar cámaras/)).toHaveCount(0);
+  await expect(dialog.getByLabel('Nota del motivo')).toHaveAttribute('required', '');
+  await dialog.getByLabel('Nota del motivo', { exact: false }).fill('Granizado regado de prueba');
   await expect(dialog.getByText(/Costo estimado al precio de compra/)).toBeVisible();
   await dialog.getByRole('button', { name: 'Enviar reporte', exact: true }).click();
   await expect(dialog).toHaveCount(0);
@@ -148,6 +148,8 @@ test('reportar pérdida muestra costo, valida evidencia y descuenta al aprobar o
   const before = await snapshot(request),
     report = before.state.requests.find((r: any) => r.reportedLoss);
   expect(report.status).toBe('pending');
+  expect(report.reportedLoss.occurredAt).toMatch(/T05:30:00.000Z$/);
+  expect(report.reportedLoss.reasonType).toBe('Otro');
   await execute(request, 'resolve_request', { requestId: report.id, approve: true }, other);
   const after = await snapshot(request);
   expect(
@@ -156,11 +158,21 @@ test('reportar pérdida muestra costo, valida evidencia y descuenta al aprobar o
   await page.getByRole('button', { name: 'Reportar pérdida', exact: true }).click();
   await page.getByRole('dialog').getByLabel('¿Qué se perdió?', { exact: false }).selectOption('open_bag');
   await page.getByRole('dialog').getByLabel('Sabor', { exact: false }).selectOption(ids.flavor);
-  await page.getByRole('dialog').getByLabel('Cuánto se regó', { exact: false }).selectOption('0.5');
+  await page.getByRole('dialog').getByLabel('Fracción perdida', { exact: false }).selectOption('0.5');
   await expect(page.getByRole('dialog').getByLabel('Foto obligatoria', { exact: false })).toHaveAttribute(
     'required',
     '',
   );
+  await page.getByRole('dialog').getByRole('button', { name: 'Cancelar' }).click();
+  await page.getByRole('tab', { name: 'Mermas y rendimiento', exact: true }).click();
+  await expect(
+    page.getByRole('heading', { name: 'Pérdidas reportadas por artículo y motivo' }),
+  ).toBeVisible();
+  const label = page.getByText('Vasos · 16 oz · Otro', { exact: true });
+  const grouped = page.locator('.loss-group').filter({ has: label });
+  await label.click();
+  await grouped.getByText('Historia completa', { exact: true }).click();
+  await expect(grouped.getByText(/Revisar cámaras ±1 h/)).toBeVisible();
 });
 test('apertura pide lectura matutina y guarda medición sin ajustar líquido', async ({ page, request }) => {
   test.setTimeout(90000);

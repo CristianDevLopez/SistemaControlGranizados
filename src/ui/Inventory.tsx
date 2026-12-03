@@ -3,14 +3,11 @@ import { GlobalCountDialog } from './V5Inventory.tsx';
 import { OpeningHistory } from './OpeningVoids.tsx';
 import { ReportLoss } from './ReportLoss.tsx';
 import { OpenBagDialog } from './OpenBagDialog.tsx';
-import { CandyPackages } from './V5Inventory.tsx';
-import { V4Stock } from './V4Stock.tsx';
 import { candies } from '../domain/v4-catalog.ts';
-import { orderedFlavors } from '../domain/flavors.ts';
 import { supplies } from '../domain/supplies.ts';
 import { AddPackages } from './AddPackages.tsx';
 import { useState, type ReactNode } from 'react';
-import { AlertTriangle, Droplets, PackageOpen } from 'lucide-react';
+import { Candy, ClipboardCheck, Droplets, PackageOpen, TriangleAlert } from 'lucide-react';
 import { canWork } from '../domain/access.ts';
 import { articles, stockBalances } from '../domain/engine.ts';
 import { operatingShift } from '../domain/employee-view.ts';
@@ -234,8 +231,8 @@ export function Inventory() {
   const { state, actor } = snapshot;
   const admin = actor.role === 'admin';
   const active = operatingShift(state);
-  const canRecord = !!active && canWork(actor, state, 'inventory', active.id);
-  const openings = !admin && active ? inventoryOpenings(state, active) : [];
+  const canRecord =
+    !!active && (admin || active.cashierId === actor.id) && canWork(actor, state, 'inventory', active.id);
   const [form, setForm] = useState<{ title: string; type: CommandType; fields: Field[] } | null>(null);
   const articleOptions = articles(state)
     .filter((item) => !item.id.startsWith('supply:'))
@@ -270,8 +267,49 @@ export function Inventory() {
     });
   const [lossOpen, setLossOpen] = useState(false),
     [bagOpen, setBagOpen] = useState(false);
-  const openBag = () => setBagOpen(true);
-  const reportDamage = () => setLossOpen(true);
+  const actions = [
+    {
+      key: 'liquid',
+      label: 'Abrir bolsa de líquido',
+      text: 'Registra la bolsa sellada que echaste al tanque.',
+      Icon: Droplets,
+      disabled: !canRecord,
+      run: () => setBagOpen(true),
+    },
+    {
+      key: 'cups',
+      label: 'Abrir paquete de vasos',
+      text: 'Pasa los vasos de un paquete a vasos sueltos.',
+      Icon: PackageOpen,
+      disabled: !canRecord,
+      run: () => setAddingPackages(true),
+    },
+    {
+      key: 'candy',
+      label: 'Abrir paquete de dulces',
+      text: 'Registra en una sola acción todos los paquetes que abriste.',
+      Icon: Candy,
+      disabled: !canRecord || !state.settings[0].v5?.activatedAt,
+      run: () => setCandyOpen(true),
+    },
+    {
+      key: 'loss',
+      label: 'Reportar pérdida',
+      text: 'Registra derrames, daños y otras pérdidas para revisión.',
+      Icon: TriangleAlert,
+      disabled: !admin && !canRecord,
+      run: () => setLossOpen(true),
+    },
+  ];
+  if (admin)
+    actions.push({
+      key: 'audit',
+      label: 'Arqueo',
+      text: 'Registra el conteo global del turno abierto.',
+      Icon: ClipboardCheck,
+      disabled: !active,
+      run: () => setGlobalOpen(true),
+    });
   const proposeCorrection = () =>
     setForm({
       title: 'Proponer corrección de inventario',
@@ -303,49 +341,27 @@ export function Inventory() {
   return (
     <div className="page-stack">
       <div className="page-toolbar">
-        <h2>Inventario</h2>
         {addingPackages && <AddPackages onClose={() => setAddingPackages(false)} />}
         <div className="inventory-actions">
-          <div>
-            <button className="button primary" disabled={!canRecord} onClick={openBag}>
-              Abrir bolsa de líquido
-            </button>
-            <small>Cuando cortas una bolsa sellada y la echas al tanque.</small>
-          </div>
-          <div>
-            <button
-              className="button secondary"
-              disabled={!canRecord}
-              onClick={() => setAddingPackages(true)}
-            >
-              Abrir paquete de vasos
-            </button>
-            <small>Pasa los vasos de un paquete a vasos sueltos.</small>
-          </div>
-          <div>
-            <button
-              className="button secondary"
-              disabled={!canRecord || !state.settings[0].v5?.activatedAt}
-              onClick={() => setCandyOpen(true)}
-            >
-              Abrir paquete de dulces
-            </button>
-            <small>Cuando abres un paquete cerrado de dulces.</small>
-          </div>
-          <div>
-            <button className="button secondary" disabled={admin ? false : !canRecord} onClick={reportDamage}>
-              Reportar pérdida
-            </button>
-            <small>Derrames, vasos dañados, mal almacenamiento u otra pérdida.</small>
-          </div>
+          {actions.map(({ key, label, text, Icon, disabled, run }) => (
+            <div key={key}>
+              <button
+                className={`button inventory-action inventory-action--${key}`}
+                disabled={disabled}
+                onClick={run}
+                aria-describedby={`inventory-action-${key}`}
+              >
+                <Icon size={18} aria-hidden="true" />
+                {label}
+              </button>
+              <small id={`inventory-action-${key}`}>{text}</small>
+            </div>
+          ))}
         </div>
       </div>
-      <OpeningHistory shiftOnly />
+      {!admin && <OpeningHistory shiftOnly />}
       {admin && (
         <>
-          <button className="button secondary" disabled={!active} onClick={() => setGlobalOpen(true)}>
-            Registrar arqueo global
-          </button>
           <InventorySections
             key={actor.id + actor.branchId}
             onCorrect={proposeCorrection}

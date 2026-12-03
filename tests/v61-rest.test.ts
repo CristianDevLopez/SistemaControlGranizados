@@ -274,6 +274,36 @@ test('foto por cantidad, costo estricto y fechas/nota validan también en servid
   s.shipments[0].items.at(-1)!.unitCost = 20001;
   expect(lossPreview(s, input, at).photoRequired).toBe(true);
 });
+
+test('pérdida aproximada acepta ayer calendario en Colombia al reintentar y valida motivos', () => {
+  const s = priced();
+  const reportedAt = '2026-12-01T23:00:00.000Z';
+  const retryAt = '2026-12-03T16:00:00.000Z';
+  const input = {
+    ...lossInput(),
+    occurredOn: '2026-11-30',
+    occurredTime: '00:00',
+    reasonType: 'Otro',
+    notes: 'Descripción de ensayo',
+    evidenceId: ids.photo,
+  };
+  const prepare = (updates: Partial<typeof input> = {}) =>
+    prepareReportedLoss(s, { ...input, ...updates }, retryAt, { reportedAt, employeePreview: false });
+  const saved = prepare();
+  expect(saved).toMatchObject({
+    occurredAt: '2026-11-30T05:00:00.000Z',
+    from: '2026-11-30T05:00:00.000Z',
+    until: '2026-11-30T05:00:00.000Z',
+    reasonType: 'Otro',
+    reason: 'Otro',
+  });
+  expect(() => prepare({ notes: '  ' })).toThrow(/nota.*Otro/);
+  expect(() => prepare({ occurredOn: '2026-11-29' })).toThrow(/hoy o ayer/);
+  expect(() => prepare({ occurredTime: '24:00' })).toThrow(/23:59/);
+  expect(() => prepare({ occurredOn: '2026-12-01', occurredTime: '23:59' })).toThrow(/futuro/);
+  expect(() => prepare({ kind: 'cups', reasonType: 'Falla de máquina' })).toThrow(/motivo válido/);
+  expect(prepare({ reasonType: 'Falla de máquina' }).reason).toBe('Falla de máquina');
+});
 test('las aperturas, sus anulaciones y los conteos no generan demanda de ventas', () => {
   const s = active(),
     article = 'sealed_bag:' + ids.flavor;

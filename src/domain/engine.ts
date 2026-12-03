@@ -11,6 +11,7 @@ import {
   reconcileSealedBags,
   machines,
   captureMorningReadings,
+  openCandyPackage,
 } from './v5-inventory.ts';
 import { supplies } from './supplies.ts';
 import { applyV4, finishV4, activateScheduledCatalog } from './v4-runtime.ts';
@@ -911,8 +912,17 @@ export function applyCommand(
   actor: Actor,
   receivedAt = new Date().toISOString(),
   access?: ApprovalAccess,
+  options?: { employeePreview: boolean },
 ): { state: State; result: Result } {
-  const result = applyChangeApproval(original, command, actor, receivedAt, access, applyCommandCore);
+  const result = applyChangeApproval(
+    original,
+    command,
+    actor,
+    receivedAt,
+    access,
+    (state, cmd, user, at, correction) =>
+      applyCommandCore(state, cmd, user, at, correction, options?.employeePreview && user.role !== 'admin'),
+  );
   finishV4(original, result.state, command, actor, receivedAt);
   stampBusinessDates(original, result.state);
   updateTodayCups(original, result.state);
@@ -925,6 +935,7 @@ function applyCommandCore(
   actor: Actor,
   receivedAt: string,
   correction?: Pick<import('./v4-runtime.ts').V4Context, 'expenseInventoryTiming' | 'expenseCountEffects'>,
+  employeePreview = false,
 ): { state: State; result: Result } {
   id(command.id);
   id(command.actorId);
@@ -1316,6 +1327,7 @@ function applyCommandCore(
     );
     return key;
   };
+  const candyBatch = command.type === 'v4' && p.action === 'open_candy_batch';
   const operating = () => {
     assert(actor.online || actor.primary, 'El apoyo requiere conexión.', 'ONLINE_REQUIRED');
     assert(
@@ -1331,7 +1343,8 @@ function applyCommandCore(
       !shiftBlocksSales(shift) ||
         (settings.v4Enabled &&
           (!!shift.blindClosing || shift.v4ClosingStarted) &&
-          ['open_package', 'open_bag', 'open_supply', 'report_damage', 'expense'].includes(command.type)),
+          (candyBatch ||
+            ['open_package', 'open_bag', 'open_supply', 'report_damage', 'expense'].includes(command.type))),
       'Las ventas están en pausa hasta completar el conteo.',
       'SHIFT_COUNT',
     );
@@ -1580,7 +1593,10 @@ function applyCommandCore(
 
   switch (command.type) {
     case 'v4': {
-      const result = applyV4({ state, command, actor, at: receivedAt, ...correction });
+      const context = { state, command, actor, at: receivedAt, ...correction };
+      const result: ReturnType<typeof applyV4> = candyBatch
+        ? openCandyPackage({ ...context, at: command.at }, { shift: operating(), employeePreview })
+        : applyV4(context);
       purchaseDownloads = result.purchaseDownloads;
       ref = result.referenceId;
       message = result.message;
@@ -3817,7 +3833,7 @@ function applyCommandCore(
           'Solo el responsable del turno abierto o un admin puede reportar pérdidas.',
           'FORBIDDEN',
         );
-        const loss = prepareReportedLoss(state, p.loss, command.at);
+        const loss = prepareReportedLoss(state, p.loss, command.at, { reportedAt, employeePreview });
         if (loss.evidenceId) evidence(loss.evidenceId);
         ref = makeId('reported-loss');
         state.requests.push({
@@ -3833,10 +3849,8 @@ function applyCommandCore(
           referenceId: shift?.id,
           reportedLoss: loss,
         });
-        notify(
-          'mermas',
-          `${loss.description} · ${loss.reason} · ${loss.from}–${loss.until}. Pendiente de aprobación.`,
-        );
+        const when = loss.occurredAt ?? `${loss.from}–${loss.until}`;
+        notify('mermas', `${loss.description} · ${loss.reason} · ${when}. Pendiente de aprobación.`);
         break;
       }
       assert(actor.online || actor.primary, 'El apoyo requiere conexión.');

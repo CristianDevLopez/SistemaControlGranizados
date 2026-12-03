@@ -348,6 +348,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
             entry.command,
             { ...result.actor, online: entry.command.payload.offline !== true },
             new Date().toISOString(),
+            undefined,
+            { employeePreview: true },
           ).state;
         } catch {
           /* The raw operation stays available in the incident queue. */
@@ -582,7 +584,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
             (ONLINE_TYPES.has(type) &&
               !(
                 type === 'v4' &&
-                ['request_opening_void', 'purchase_download'].includes(String(payload.action))
+                ['request_opening_void', 'purchase_download', 'open_candy_batch'].includes(
+                  String(payload.action),
+                )
               )) ||
             (type === 'v4' && payload.action === 'review_opening_void') ||
             ((type === 'open_bag' || type === 'open_package') && payload.correction === true) ||
@@ -684,6 +688,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
               command,
               { ...snapshot.actor, online: isOnline },
               new Date().toISOString(),
+              undefined,
+              { employeePreview: true },
             );
             next =
               snapshot.actor.role === 'admin' ? applied.state : employeeView(applied.state, snapshot.actor);
