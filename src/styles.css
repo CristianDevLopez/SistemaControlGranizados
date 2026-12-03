@@ -3435,6 +3435,9 @@ td > .flavor-photo-badge {
   gap: 16px;
   width: 100%;
 }
+.inventory-actions {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 170px), 1fr));
+}
 .inventory-actions > div,
 .action-cards > section {
   display: flex;
@@ -3447,4 +3450,52 @@ td > .flavor-photo-badge {
 .action-cards p {
   line-height: 1.5;
   overflow-wrap: anywhere;
+}
+.button.inventory-action {
+  width: 100%;
+  min-height: 56px;
+  justify-content: flex-start;
+  color: #fff;
+  background: var(--inventory-action-color);
+  white-space: normal;
+  text-align: left;
+}
+.inventory-action svg {
+  flex: none;
+}
+.inventory-action:hover:not(:disabled) {
+  filter: brightness(0.9);
+}
+.inventory-action--liquid {
+  --inventory-action-color: #193b68;
+}
+.inventory-action--cups {
+  --inventory-action-color: #245c9c;
+}
+.inventory-action--candy {
+  --inventory-action-color: #d8eaff;
+}
+.button.inventory-action--candy {
+  color: #14385e;
+}
+.inventory-action--loss {
+  --inventory-action-color: #a54a12;
+}
+.inventory-action--audit {
+  --inventory-action-color: #64378b;
+}
+.opening-history-row {
+  flex-wrap: wrap;
+}
+.opening-history-row details {
+  margin-top: 8px;
+}
+.loss-group {
+  padding: 12px 0;
+}
+.loss-group + .loss-group {
+  border-top: 1px solid var(--line);
+}
+.loss-group > .panel {
+  margin-top: 12px;
 }

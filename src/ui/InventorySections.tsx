@@ -12,6 +12,7 @@ import { presentations } from '../domain/v5-inventory.ts';
 import { FieldsForm, Modal } from './components.tsx';
 
 const tabs = [
+  ['openings', 'Aperturas'],
   ['balances', 'Saldos'],
   ['order', 'Pedido'],
   ['candy', 'Dulces'],
@@ -41,7 +42,7 @@ export function InventorySections({
       return fallback;
     }
   };
-  const [tab, setTab] = useState(() => read('', tabs, 'balances')),
+  const [tab, setTab] = useState(() => read('', tabs, 'openings')),
     [sub, setSub] = useState(() => read(':sub', subTabs, 'liquid'));
   const select = (value: string, isSub = false) => {
     if (isSub) setSub(value);
@@ -66,6 +67,7 @@ export function InventorySections({
         ))}
       </div>
       <div role="tabpanel" aria-label={tabs.find(([id]) => id === tab)?.[1]}>
+        {tab === 'openings' && <OpeningHistory />}
         {tab === 'balances' && (
           <>
             <div className="tabs" role="tablist" aria-label="Saldos por grupo">
@@ -99,7 +101,6 @@ export function InventorySections({
             <LiquidPerformancePanel state={state} />
             <V4Mermas />
             <TankReadingHistory />
-            <OpeningHistory />
           </>
         )}
       </div>
@@ -108,41 +109,33 @@ export function InventorySections({
 }
 
 export function CandyOpeningDialog({ onClose }: { onClose: () => void }) {
-  const app = useApp(),
-    { state } = app.data!,
-    shift = state.shifts.find((s) => s.status === 'open');
+  const app = useApp();
+  const activePresentations = presentations(app.data!.state).filter((item) => item.active);
   return (
-    <Modal title="Abrir paquete de dulces" onClose={onClose}>
+    <Modal title="Abrir paquetes de dulces" onClose={onClose}>
+      <p>Indica cuántos paquetes abriste de cada presentación.</p>
       <FieldsForm
-        fields={[
-          {
-            name: 'presentationId',
-            label: 'Presentación',
-            type: 'select',
-            required: true,
-            options: presentations(state)
-              .filter((p) => p.active)
-              .map((p) => ({ value: p.id, label: p.name })),
-          },
-          {
-            name: 'count',
-            label: 'Cantidad de paquetes',
-            type: 'number',
-            min: 1,
-            max: 1000,
-            step: '1',
-            value: 1,
-            required: true,
-          },
-        ]}
+        fields={activePresentations.map((item) => ({
+          name: item.id,
+          label: item.name,
+          type: 'number',
+          min: 0,
+          max: 1000,
+          step: '1',
+          value: 0,
+        }))}
+        submit="Registrar aperturas"
+        onCancel={onClose}
         onSubmit={async (values) => {
-          const result = await app.run('v4', {
-            action: 'open_candy',
-            shiftId: shift?.id,
-            ...values,
-            count: Number(values.count ?? 1),
-          });
-          app.toast(result.message);
+          const quantities = Object.fromEntries(Object.entries(values).filter(([, count]) => count > 0));
+          if (!Object.keys(quantities).length) throw new Error('Agrega al menos un paquete.');
+          const online = app.online && navigator.onLine;
+          const result = await app.run(
+            'v4',
+            { action: 'open_candy_batch', quantities },
+            { onlineOnly: online },
+          );
+          app.toast(online ? result.message : 'Aperturas guardadas. Pendientes de sincronizar.');
           onClose();
         }}
       />
