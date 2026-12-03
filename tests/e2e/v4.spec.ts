@@ -1,6 +1,6 @@
 import { expect, test, type Page, type APIRequestContext } from '@playwright/test';
 import { admin, other, cashier, cmd, ids } from '../support/fixture.ts';
-import { physicalArticles } from '../../src/domain/engine.ts';
+import { physicalArticles, visibleClosingArticles, visibleClosingPreview } from '../../src/domain/engine.ts';
 import type { CommandType, State } from '../../src/domain/types.ts';
 const gateway = 'http://127.0.0.1:5180/dexter';
 const headers = {
@@ -47,6 +47,99 @@ async function nav(page: Page, name: string) {
 test.beforeEach(async ({ request }) => {
   await request.post('http://127.0.0.1:5180/reset', { data: { v4: true } });
 });
+
+for (const adjust of [true, false]) {
+  test(`el cierre pendiente de entrega explica el paso faltante y permite confirmar ${adjust ? 'con' : 'sin'} ajuste al enviarlo`, async ({
+    page,
+    request,
+  }) => {
+    const state = (await snapshot(request)).state as State;
+    const shift = state.shifts.find((s) => s.id === ids.shift)!;
+    const items = Object.fromEntries(
+      visibleClosingArticles(state, shift).map(({ id }, i) => [id, i === 0 ? 1 : 0]),
+    );
+    for (const attempt of [1, 2])
+      await execute(
+        request,
+        'submit_blind_count',
+        {
+          kind: 'closing',
+          shiftId: ids.shift,
+          attempt,
+          blind: true,
+          closingCountMode: shift.closingCountMode,
+          preview: visibleClosingPreview(state, shift),
+          cash: 20000,
+          items,
+        },
+        cashier,
+      );
+    await login(page);
+    await page.goto('/#review?registro=' + ids.shift);
+    const dialog = page.getByRole('dialog', { name: 'Revisión del cierre', exact: true });
+    await expect(dialog).toContainText(
+      'Falta enviar el cierre. El cajero debe confirmar la entrega de efectivo en Turno y caja.',
+    );
+    await expect(dialog).not.toContainText('Otro administrador');
+    await expect(dialog.getByRole('button', { name: /^Confirmar/ })).toHaveCount(0);
+    const counted = (await snapshot(request)).state.shifts.find((s: any) => s.id === ids.shift);
+    expect(counted.status).toBe('open');
+    const blockedCommand = cmd(
+      'v4',
+      {
+        action: 'closing_proposal',
+        shiftId: ids.shift,
+        notes: 'Intento desde una app anterior',
+      },
+      admin,
+      {
+        at: new Date().toISOString(),
+        configVersion: state.settings[0].version,
+        branchId: (await snapshot(request)).branch.id,
+      },
+    );
+    const blocked = await (
+      await request.post(gateway + '/commands', {
+        headers,
+        data: { commands: [blockedCommand] },
+      })
+    ).json();
+    expect(blocked.results[0].status).toBe('conflict');
+    expect(blocked.results[0].message).toContain('Falta enviar el cierre.');
+    expect(
+      (await snapshot(request)).state.shifts.find((s: any) => s.id === ids.shift).v4Reviews,
+    ).toBeUndefined();
+    await execute(
+      request,
+      'submit_closing',
+      {
+        shiftId: ids.shift,
+        countId: counted.closingCountId,
+        retained: 20000,
+        sent: 0,
+        verified: true,
+        cashTotal: 0,
+        transferTotal: 0,
+      },
+      cashier,
+    );
+    await page.reload();
+    await expect(dialog.getByLabel('Nota del admin', { exact: true })).toBeVisible();
+    await dialog.getByLabel('Nota del admin', { exact: true }).fill('Todo bien, verificado físicamente.');
+    await dialog
+      .getByRole('button', {
+        name: adjust ? 'Confirmar y ajustar inventario' : 'Confirmar sin ajustar inventario',
+        exact: true,
+      })
+      .click();
+    await expect(page.getByText('Cierre confirmado.', { exact: true })).toBeVisible();
+    const final = (await snapshot(request)).state.shifts.find((s: any) => s.id === ids.shift);
+    expect(final.closingReview.status).toBe('approved');
+    expect(final.closingReview.by).toBe(admin.id);
+    expect(final.authorizedBy).toBe(admin.id);
+    expect(final.cashierId).toBe(cashier.id);
+  });
+}
 test('el admin configura dulces, consulta presentaciones, busca insumos y exporta un rango colombiano', async ({
   page,
   request,

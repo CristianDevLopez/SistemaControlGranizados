@@ -43,6 +43,44 @@ function closedWithCount(items: number, expected: number) {
   return state;
 }
 
+it.each(['open', 'provisional'] as const)(
+  'distingue el cierre sin enviar (%s) de la revisión propia',
+  (status) => {
+    const state = closedWithCount(0, 0);
+    state.shifts[0].status = status;
+    expect(() =>
+      run(
+        state,
+        'v4',
+        {
+          action: 'closing_proposal',
+          shiftId: ids.shift,
+          notes: 'Todo bien',
+        },
+        admin,
+      ),
+    ).toThrow(/Falta enviar el cierre.*entrega de efectivo/);
+    expect(state.shifts[0].v4Reviews).toBeUndefined();
+  },
+);
+
+it('reserva el aviso de otro administrador para quien operó la caja, no para quien autorizó la apertura', () => {
+  const state = closedWithCount(0, 0);
+  expect(state.shifts[0].authorizedBy).toBe(admin.id);
+  const payload = { action: 'closing_proposal', shiftId: ids.shift, notes: 'Todo bien' };
+  expect(run(state, 'v4', payload, admin).state.shifts[0].closingReview?.status).toBe('approved');
+  state.shifts[0].cashierId = admin.id;
+  expect(() => run(state, 'v4', payload, admin)).toThrow(/Otro administrador/);
+});
+
+it('explica un cierre archivado o un turno ausente sin atribuirlo al administrador', () => {
+  const state = closedWithCount(0, 0);
+  const payload = { action: 'closing_proposal', shiftId: ids.shift, notes: 'Todo bien' };
+  state.shifts[0].closingArchive = { at: NOW, by: admin.id, notes: 'Archivo', replacementCountId: 'otro' };
+  expect(() => run(state, 'v4', payload, admin)).toThrow(/archivado/);
+  expect(() => run(state, 'v4', { ...payload, shiftId: 'ausente' }, admin)).toThrow(/Turno no disponible/);
+});
+
 it('deja una propuesta pendiente sin mutar negocio y rechazarla no crea una bolsa', () => {
   const state = closedWithCount(0, 1);
   const before = JSON.stringify({

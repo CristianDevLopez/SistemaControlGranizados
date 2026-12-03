@@ -25,6 +25,7 @@ export function V4Closing({ count }: { count: Count }) {
   const [posteriorArticle, setPosteriorArticle] = useState('');
   const [previewId] = useState(() => crypto.randomUUID());
   const latest = shift.v4Reviews?.at(-1);
+  const submitted = shift.status === 'closed' && !shift.closingArchive;
   const names = new Map(articles(state).map((a) => [a.id, a.name]));
   const payload = {
     action: 'closing_proposal',
@@ -40,7 +41,7 @@ export function V4Closing({ count }: { count: Count }) {
   };
   let proposed = latest?.status !== 'rejected' ? latest?.count : undefined;
   let previewError = '';
-  if (!proposed && actor.id !== shift.cashierId) {
+  if (!proposed && submitted && actor.id !== shift.cashierId) {
     try {
       const copy = structuredClone(state);
       const command: Command = {
@@ -123,7 +124,7 @@ export function V4Closing({ count }: { count: Count }) {
     { name: 'verified', label: 'Verifiqué el ingreso en la cuenta', type: 'checkbox' },
   ];
   const pending = latest?.status === 'pending',
-    editable = (!latest || latest.status === 'rejected') && actor.id !== shift.cashierId;
+    editable = submitted && (!latest || latest.status === 'rejected') && actor.id !== shift.cashierId;
   const submit = async (adjust: boolean) => {
     setBusy(true);
     setError('');
@@ -151,8 +152,16 @@ export function V4Closing({ count }: { count: Count }) {
           {error}
         </p>
       )}
-      {shift.cashierId === actor.id && (
-        <p className="notice warning">Otro administrador debe confirmar tu cierre.</p>
+      {shift.closingArchive ? (
+        <p className="notice info">Este cierre está archivado y no admite nuevos ajustes.</p>
+      ) : !submitted ? (
+        <p className="notice info">
+          Falta enviar el cierre. El cajero debe confirmar la entrega de efectivo en Turno y caja.
+        </p>
+      ) : (
+        shift.cashierId === actor.id && (
+          <p className="notice warning">Otro administrador debe confirmar tu cierre.</p>
+        )
       )}
       <p className="notice info">
         {matched(first)
@@ -594,55 +603,58 @@ export function V4Closing({ count }: { count: Count }) {
           ))}
         </>
       )}
-      {!pending && shift.closingReview?.status === 'approved' && actor.id !== shift.cashierId && (
-        <button
-          className="button secondary"
-          onClick={() =>
-            action('posterior', 'Revisión posterior del turno', [
-              {
-                name: 'article',
-                label: 'Artículo o efectivo',
-                type: 'select',
-                required: true,
-                options: [
-                  { value: 'cash', label: 'Efectivo' },
-                  ...articles(state).map((a) => ({ value: a.id, label: a.name })),
-                ],
-              },
-              {
-                name: 'delta',
-                label: 'Diferencia encontrada (negativo si falta, positivo si sobra)',
-                type: 'number',
-                step: '.01',
-                required: true,
-              },
-              { name: 'evidenceNotes', label: 'Prueba o nota de las cámaras', type: 'textarea' },
-              { name: 'evidenceId', label: 'Foto de prueba', type: 'photo' },
-              {
-                name: 'adjustToday',
-                label:
-                  'Ajustar el inventario de hoy porque el hallazgo aún no se ha reflejado en otro conteo',
-                type: 'checkbox',
-              },
-              {
-                name: 'mermaId',
-                label: 'Merma que concilia este sobrante (opcional)',
-                type: 'select',
-                options: state.requests
-                  .filter(
-                    (r) => r.merma && !r.merma.superseded && ['open', 'partial'].includes(r.merma.state),
-                  )
-                  .map((r) => ({
-                    value: r.id,
-                    label: r.notes + ' · ' + (names.get(r.merma!.article) ?? r.merma!.article),
-                  })),
-              },
-            ])
-          }
-        >
-          Registrar revisión posterior
-        </button>
-      )}
+      {submitted &&
+        !pending &&
+        shift.closingReview?.status === 'approved' &&
+        actor.id !== shift.cashierId && (
+          <button
+            className="button secondary"
+            onClick={() =>
+              action('posterior', 'Revisión posterior del turno', [
+                {
+                  name: 'article',
+                  label: 'Artículo o efectivo',
+                  type: 'select',
+                  required: true,
+                  options: [
+                    { value: 'cash', label: 'Efectivo' },
+                    ...articles(state).map((a) => ({ value: a.id, label: a.name })),
+                  ],
+                },
+                {
+                  name: 'delta',
+                  label: 'Diferencia encontrada (negativo si falta, positivo si sobra)',
+                  type: 'number',
+                  step: '.01',
+                  required: true,
+                },
+                { name: 'evidenceNotes', label: 'Prueba o nota de las cámaras', type: 'textarea' },
+                { name: 'evidenceId', label: 'Foto de prueba', type: 'photo' },
+                {
+                  name: 'adjustToday',
+                  label:
+                    'Ajustar el inventario de hoy porque el hallazgo aún no se ha reflejado en otro conteo',
+                  type: 'checkbox',
+                },
+                {
+                  name: 'mermaId',
+                  label: 'Merma que concilia este sobrante (opcional)',
+                  type: 'select',
+                  options: state.requests
+                    .filter(
+                      (r) => r.merma && !r.merma.superseded && ['open', 'partial'].includes(r.merma.state),
+                    )
+                    .map((r) => ({
+                      value: r.id,
+                      label: r.notes + ' · ' + (names.get(r.merma!.article) ?? r.merma!.article),
+                    })),
+                },
+              ])
+            }
+          >
+            Registrar revisión posterior
+          </button>
+        )}
       {latest?.posterior && (
         <div className="notice info">
           <p>Revisión posterior · {latest.evidenceNotes}</p>
@@ -663,7 +675,7 @@ export function V4Closing({ count }: { count: Count }) {
         <div className="notice warning">
           Propuesta v{latest.version} de {profiles.find((p) => p.id === latest.by)?.name}. Pendiente de otro
           administrador.
-          {latest.by !== actor.id && shift.cashierId !== actor.id && (
+          {submitted && latest.by !== actor.id && shift.cashierId !== actor.id && (
             <FieldsForm
               fields={[fieldNote]}
               submit="Aprobar propuesta"
