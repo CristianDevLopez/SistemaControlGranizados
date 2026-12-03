@@ -579,7 +579,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
           const isOnline = online && navigator.onLine;
           const requiresOnline =
             options.onlineOnly ||
-            (ONLINE_TYPES.has(type) && !(type === 'v4' && payload.action === 'request_opening_void')) ||
+            (ONLINE_TYPES.has(type) &&
+              !(
+                type === 'v4' &&
+                ['request_opening_void', 'purchase_download'].includes(String(payload.action))
+              )) ||
             (type === 'v4' && payload.action === 'review_opening_void') ||
             ((type === 'open_bag' || type === 'open_package') && payload.correction === true) ||
             (type === 'count' && payload.preview !== undefined) ||

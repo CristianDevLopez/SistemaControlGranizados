@@ -1,3 +1,4 @@
+import { PurchaseSettingsPanel } from './PurchaseSettingsPanel.tsx';
 import { TankSettings } from './TankSettings.tsx';
 import { useState } from 'react';
 import { useApp } from '../lib/store.tsx';
@@ -67,7 +68,7 @@ export function V5InventorySettings({
         <Panel
           title={
             section === 'forecast'
-              ? 'Pedido sugerido'
+              ? 'Plazos del pedido'
               : section === 'morning'
                 ? 'Lectura de la mañana'
                 : 'Tolerancias y avisos'
@@ -180,6 +181,7 @@ export function V5InventorySettings({
           />
         </Panel>
       )}
+      {['all', 'forecast'].includes(section) && <PurchaseSettingsPanel />}
       {(section === 'all' || section === 'tanks') && <TankSettings />}
       {(section === 'all' || section === 'presentations') && (
         <Panel title="Presentaciones de dulces">

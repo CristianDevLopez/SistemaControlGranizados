@@ -541,7 +541,19 @@ export function App() {
             ) : active.id === 'dashboard' ? (
               <Dashboard />
             ) : active.id === 'today' ? (
-              <Today pendingRequests={requestCount} onRequests={() => navigate('control')} />
+              <Today
+                pendingRequests={requestCount}
+                onRequests={() => navigate('control')}
+                onOrder={() => {
+                  try {
+                    localStorage.setItem(
+                      'dexter:inventory:' + (actor.branchId ?? 'principal') + ':' + actor.id,
+                      'order',
+                    );
+                  } catch {}
+                  navigate('inventory');
+                }}
+              />
             ) : active.id === 'money' ? (
               <Money />
             ) : active.id === 'promotions' ? (

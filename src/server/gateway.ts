@@ -119,6 +119,7 @@ export function createGateway(options: GatewayOptions) {
           incrementalSync: true,
           syncProtocol: 6,
           scopedCounter: true,
+          supplierOrders: true,
         });
       if (route === 'superadmin/setup') {
         await rate(`owner-setup:${ip}`, 5, 900);

@@ -1,3 +1,4 @@
+import { OrderNotice } from './PurchaseOrderPanel.tsx';
 import { operatingDay, shiftBusinessDate } from '../domain/operating-day.ts';
 import { businessDay } from '../domain/business-date.ts';
 import { shiftBlocksSales } from '../domain/access.ts';
@@ -76,7 +77,15 @@ export function InventoryComparison({ state, day }: { state: State; day: string 
   );
 }
 
-export function Today({ pendingRequests, onRequests }: { pendingRequests: number; onRequests: () => void }) {
+export function Today({
+  pendingRequests,
+  onRequests,
+  onOrder,
+}: {
+  pendingRequests: number;
+  onRequests: () => void;
+  onOrder: () => void;
+}) {
   const { state, profiles } = useApp().data!;
   const day = operatingDay(state.settings[0]);
   const active = operatingShift(state);
@@ -94,6 +103,7 @@ export function Today({ pendingRequests, onRequests }: { pendingRequests: number
 
   return (
     <div className="page-stack">
+      <OrderNotice onOpen={onOrder} />
       {state.notifications.some((n) => n.status === 'failed') && (
         <p className="notice danger" role="alert">
           {state.notifications.filter((n) => n.status === 'failed').length} avisos de Telegram no se pudieron

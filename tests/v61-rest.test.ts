@@ -1,3 +1,4 @@
+import { purchasePlan } from '../src/domain/purchase-plan.ts';
 import { expect, test } from 'vitest';
 import { fixture, admin, other, cashier, ids, cmd, NOW } from './support/fixture.ts';
 import { applyCommand, stockBalances } from '../src/domain/engine.ts';
@@ -6,7 +7,6 @@ import {
   machines,
   reconcileSealedBags,
   globalArticles,
-  monthlyOrder,
   captureMorningReadings,
   setInventoryReference,
 } from '../src/domain/v5-inventory.ts';
@@ -274,7 +274,7 @@ test('foto por cantidad, costo estricto y fechas/nota validan también en servid
   s.shipments[0].items.at(-1)!.unitCost = 20001;
   expect(lossPreview(s, input, at).photoRequired).toBe(true);
 });
-test('consumo sugerido resta aperturas anuladas e incluye conteo y cierre', () => {
+test('las aperturas, sus anulaciones y los conteos no generan demanda de ventas', () => {
   const s = active(),
     article = 'sealed_bag:' + ids.flavor;
   s.stock = [
@@ -282,8 +282,8 @@ test('consumo sugerido resta aperturas anuladas e incluye conteo y cierre', () =
     movement(article, 1, 'open_bag_void'),
     movement(article, -1, 'closing_opening'),
   ];
-  const row = monthlyOrder(s, '2026-12-02T05:00:00.000Z').find((r) => r.id === article)!;
-  expect(row.daily).toBe(3);
+  const row = purchasePlan(s, '2026-12-02T05:00:00.000Z').rows.find((r) => r.id === article)!;
+  expect(row.demand).toBe(0);
   expect(row.suggested).not.toBeNull();
 });
 test('apertura con diferencias no se resuelve con nota sola ni sin elegir resultado', () => {

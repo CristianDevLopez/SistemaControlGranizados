@@ -8,7 +8,6 @@ import {
   machineFractions,
   presentations,
   packageArticle,
-  monthlyOrder,
   openBagFractions,
 } from '../domain/v5-inventory.ts';
 import { stockBalances } from '../domain/engine.ts';
@@ -427,7 +426,6 @@ export function CandyPackages({ reportsOnly = false }: { reportsOnly?: boolean }
         )}
         {global && shift && <GlobalCountDialog shift={shift} onClose={() => setGlobal(false)} />}
       </Panel>
-      {!reportsOnly && <SuggestedOrder />}
     </>
   );
 }
@@ -478,60 +476,5 @@ export function LiquidPerformancePanel({ state }: { state: import('../domain/typ
         <p>Sin aperturas de bolsas desde la activación.</p>
       )}
     </details>
-  );
-}
-
-export function SuggestedOrder() {
-  const { state, actor } = useApp().data!;
-  const forecast = monthlyOrder(state, new Date().toISOString());
-  return (
-    <>
-      {actor.role === 'admin' && (
-        <Panel title="Pedido sugerido">
-          {!forecast.length && (
-            <p>Aprueba el arqueo de referencia para calcular el consumo y el pedido sugerido.</p>
-          )}
-
-          <p>
-            Líquidos, vasos, paquetes de dulces e insumos. Consumo desde el arqueo de referencia, horizonte de
-            31 días más entrega y reserva.
-          </p>
-          <div className="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>Grupo</th>
-                  <th>Artículo</th>
-                  <th>Saldo</th>
-                  <th>Consumo diario</th>
-                  <th>Días que alcanza</th>
-                  <th>Pedido sugerido</th>
-                </tr>
-              </thead>
-              <tbody>
-                {forecast.map((row) => (
-                  <tr key={row.id}>
-                    <td>
-                      {row.id.startsWith('liquid:') || row.id.startsWith('sealed_bag:')
-                        ? 'Líquido'
-                        : row.id.startsWith('cup:')
-                          ? 'Vasos'
-                          : row.id.startsWith('candy_pack:')
-                            ? 'Dulces'
-                            : 'Insumos'}
-                    </td>
-                    <th>{row.name}</th>
-                    <td>{Number(row.balance.toFixed(2))}</td>
-                    <td>{Number(row.daily.toFixed(3))}</td>
-                    <td>{row.days === null ? 'Sin historial suficiente' : Number(row.days.toFixed(1))}</td>
-                    <td>{row.suggested ?? 'Sin historial suficiente'}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </Panel>
-      )}
-    </>
   );
 }

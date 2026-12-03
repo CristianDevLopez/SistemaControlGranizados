@@ -8,7 +8,6 @@ import { V4Stock } from './V4Stock.tsx';
 import { candies } from '../domain/v4-catalog.ts';
 import { orderedFlavors } from '../domain/flavors.ts';
 import { supplies } from '../domain/supplies.ts';
-import { supplyDuration } from '../domain/inventory.ts';
 import { AddPackages } from './AddPackages.tsx';
 import { useState, type ReactNode } from 'react';
 import { AlertTriangle, Droplets, PackageOpen } from 'lucide-react';
@@ -118,36 +117,6 @@ function AdminInventory({
                       {amount.format(balances[row.id] ?? 0)}
                     </td>
                     <td>{row.unit}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </InventoryTable>
-      )}
-      {(!section || section === 'supplies') && (
-        <InventoryTable title="Duración de insumos" description="Promedio entre aperturas registradas.">
-          <div className="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>Insumo</th>
-                  <th>Unidades cerradas</th>
-                  <th>Días por unidad</th>
-                  <th>Vasos por unidad abierta</th>
-                  <th>Días restantes</th>
-                </tr>
-              </thead>
-              <tbody>
-                {supplyDuration(state).map((item) => (
-                  <tr key={item.id}>
-                    <th scope="row">{item.name}</th>
-                    <td>{item.initialized ? amount.format(item.remaining) : 'Sin saldo inicial'}</td>
-                    <td>{item.days == null ? '—' : amount.format(item.days)}</td>
-                    <td>{item.cups == null ? '—' : amount.format(item.cups)}</td>
-                    <td>
-                      {item.days == null ? '—' : amount.format(item.days * Math.max(0, item.remaining))}
-                    </td>
                   </tr>
                 ))}
               </tbody>

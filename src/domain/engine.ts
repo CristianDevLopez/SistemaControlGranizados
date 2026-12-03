@@ -1141,6 +1141,7 @@ function applyCommandCore(
     review = false;
   let outcome: CountOutcome | undefined;
   let inventoryAdjustment: Audit['inventoryAdjustment'];
+  let purchaseDownloads: Audit['purchaseDownloads'];
   const notify = (channel: State['notifications'][number]['channel'], value: string) =>
     state.notifications.push({
       id: makeId(`notify:${channel}`),
@@ -1563,6 +1564,7 @@ function applyCommandCore(
   switch (command.type) {
     case 'v4': {
       const result = applyV4({ state, command, actor, at: receivedAt });
+      purchaseDownloads = result.purchaseDownloads;
       ref = result.referenceId;
       message = result.message;
       break;
@@ -5101,6 +5103,7 @@ function applyCommandCore(
         ? 'Registro con configuración anterior o autorización de contingencia.'
         : message,
     ...(inventoryAdjustment ? { inventoryAdjustment } : {}),
+    ...(purchaseDownloads ? { purchaseDownloads } : {}),
   };
   state.audit.push(audit);
   return {

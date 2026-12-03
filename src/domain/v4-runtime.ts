@@ -1,3 +1,4 @@
+import { configurePurchases, logSupplierDownload } from './purchase-commands.ts';
 import { applyInventoryV5, openCandyPackage } from './v5-inventory.ts';
 import { compareRecordedOrder, matchingSyncRequests, markSyncMatched } from './sync-reconciliation.ts';
 import {
@@ -589,7 +590,13 @@ export function activateScheduledCatalog(ctx: V4Context) {
     });
   }
 }
-export function applyV4(ctx: V4Context): { referenceId?: string; message: string } {
+export function applyV4(ctx: V4Context): {
+  referenceId?: string;
+  message: string;
+  purchaseDownloads?: import('./types.ts').Audit['purchaseDownloads'];
+} {
+  if (ctx.command.payload.action === 'purchase_download') return logSupplierDownload(ctx);
+  if (ctx.command.payload.action === 'purchase_configure') return configurePurchases(ctx);
   if (['request_opening_void', 'review_opening_void'].includes(String(ctx.command.payload.action)))
     return applyOpeningVoid(ctx);
   const { state, command, actor, at } = ctx;

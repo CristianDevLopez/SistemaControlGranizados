@@ -40,6 +40,7 @@ export interface Size {
   rank: number;
 }
 export interface Settings {
+  purchase?: import('./purchase-plan.ts').PurchaseSettings;
   operatingCutoffs?: import('./operating-day.ts').OperatingCutoff[];
   v5?: import('./v5-inventory.ts').V5InventorySettings;
   v4Enabled?: boolean;
@@ -623,6 +624,7 @@ export interface ParameterVersion {
   version: number;
 }
 export interface Audit {
+  purchaseDownloads?: { supplier: string; day: string; count: number }[];
   id: ID;
   eventId: ID;
   by: ID;

@@ -1,7 +1,6 @@
 import { useState } from 'react';
 import { articles, stockBalances } from '../domain/engine.ts';
 import { candies } from '../domain/v4-catalog.ts';
-import { inventoryForecast } from '../domain/candy-forecast.ts';
 import { useApp } from '../lib/store.tsx';
 import { FieldsForm, Modal, Panel, date } from './components.tsx';
 export function V4Stock({ onCorrect, group }: { onCorrect: () => void; group?: string }) {
@@ -37,7 +36,6 @@ export function V4Stock({ onCorrect, group }: { onCorrect: () => void; group?: s
         .toLowerCase()
         .includes(normalized),
   );
-  const forecasts = inventoryForecast(state, new Date().toISOString());
   const candy = candies(state).find((c) => c.id === count);
   return (
     <Panel
@@ -81,13 +79,11 @@ export function V4Stock({ onCorrect, group }: { onCorrect: () => void; group?: s
               <th>Último conteo</th>
               <th>Variación desde el conteo</th>
               <th>Unidad</th>
-              <th>Duración estimada</th>
               <th />
             </tr>
           </thead>
           <tbody>
             {rows.map((a) => {
-              const forecast = forecasts.find((f) => f.id === a.id);
               const lastCount = state.counts
                 .filter((c) => Object.hasOwn(c.items, a.id))
                 .sort((left, right) =>
@@ -121,7 +117,6 @@ export function V4Stock({ onCorrect, group }: { onCorrect: () => void; group?: s
                     {lastCount ? Number(((balances[a.id] ?? 0) - lastCount.items[a.id]).toFixed(3)) : '—'}
                   </td>
                   <td>{a.unit}</td>
-                  <td>{forecast?.until ?? 'Sin historial suficiente'}</td>
                   <td>
                     {!state.settings[0].v5?.activatedAt && candyIds.has(a.id) && (
                       <button

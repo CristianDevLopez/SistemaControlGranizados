@@ -1,3 +1,4 @@
+import { purchasePlan } from '../src/domain/purchase-plan.ts';
 import { describe, expect, it } from 'vitest';
 import {
   globalArticles,
@@ -7,7 +8,6 @@ import {
   packageArticle,
   reconcileSealedBags,
   setInventoryReference,
-  monthlyOrder,
 } from '../src/domain/v5-inventory.ts';
 import { liquidPerformance } from '../src/domain/liquid.ts';
 import { stockBalances } from '../src/domain/engine.ts';
@@ -362,9 +362,9 @@ describe('V6 inventario de líquidos y bolsas', () => {
         eventId: crypto.randomUUID(),
       })),
     );
-    const rows = monthlyOrder(state, '2026-12-10T05:00:00.000Z');
-    expect(rows.some((row) => row.id === `liquid:${ids.flavor}` && row.daily > 0)).toBe(true);
-    expect(rows.some((row) => row.id.startsWith('cup:'))).toBe(true);
+    const rows = purchasePlan(state, '2026-12-10T05:00:00.000Z').rows;
+    expect(rows.some((row) => row.id === `sealed_bag:${ids.flavor}` && row.demand === 0)).toBe(true);
+    expect(rows.some((row) => row.id.startsWith('package:'))).toBe(true);
     expect(rows.some((row) => row.id === 'candy_pack:cintas')).toBe(true);
     expect(rows.some((row) => row.id === 'supply:servilletas')).toBe(true);
   });

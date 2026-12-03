@@ -1,9 +1,10 @@
+import { PurchaseOrderPanel } from './PurchaseOrderPanel.tsx';
 import { V5InventorySettings } from './V5InventorySettings.tsx';
 import { RecipeMatrix } from './RecipeMatrix.tsx';
 import { useState, type ReactNode } from 'react';
 import { useApp } from '../lib/store.tsx';
 import { V4Stock } from './V4Stock.tsx';
-import { CandyPackages, SuggestedOrder, LiquidPerformancePanel } from './V5Inventory.tsx';
+import { CandyPackages, LiquidPerformancePanel } from './V5Inventory.tsx';
 import { V4Mermas } from './V4Mermas.tsx';
 import { OpeningHistory } from './OpeningVoids.tsx';
 import { Panel, date } from './components.tsx';
@@ -12,7 +13,7 @@ import { FieldsForm, Modal } from './components.tsx';
 
 const tabs = [
   ['balances', 'Saldos'],
-  ['order', 'Pedido sugerido'],
+  ['order', 'Pedido'],
   ['candy', 'Dulces'],
   ['loss', 'Mermas y rendimiento'],
 ] as const;
@@ -81,11 +82,9 @@ export function InventorySections({
               ))}
             </div>
             <V4Stock key={sub} onCorrect={onCorrect} group={sub} />
-            {sub === 'liquid' && report('liquid')}
-            {sub === 'supplies' && report('supplies')}
           </>
         )}
-        {tab === 'order' && <SuggestedOrder />}
+        {tab === 'order' && <PurchaseOrderPanel key={key} />}
         {tab === 'candy' && (
           <>
             <CandyPackages reportsOnly />
@@ -96,6 +95,7 @@ export function InventorySections({
         )}
         {tab === 'loss' && (
           <>
+            {report('liquid')}
             <LiquidPerformancePanel state={state} />
             <V4Mermas />
             <TankReadingHistory />

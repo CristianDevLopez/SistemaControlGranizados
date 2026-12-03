@@ -1,12 +1,7 @@
+import { purchasePlan } from '../src/domain/purchase-plan.ts';
 import { expect, it } from 'vitest';
 import { stockBalances, applyCommand } from '../src/domain/engine.ts';
-import {
-  globalArticles,
-  machines,
-  presentations,
-  packageArticle,
-  monthlyOrder,
-} from '../src/domain/v5-inventory.ts';
+import { globalArticles, machines, presentations, packageArticle } from '../src/domain/v5-inventory.ts';
 import { candies, candyRecipe } from '../src/domain/v4-catalog.ts';
 import { inventoryForecast } from '../src/domain/candy-forecast.ts';
 import { fixture, run, order, admin, other, cashier, ids, NOW, cmd } from './support/fixture.ts';
@@ -193,7 +188,7 @@ it('la merma fija de líquido se aplica una sola vez al abrir una bolsa', () => 
 });
 it('el pronóstico no recomienda cantidades antes de tener consumo medido', () => {
   const s = activate();
-  expect(monthlyOrder(s, NOW).every((row) => row.suggested === null)).toBe(true);
+  expect(purchasePlan(s, NOW).rows.every((row) => row.demand === 0)).toBe(true);
 });
 it('el modelo activo bloquea el conteo antiguo de dulces y permite otro arqueo global del mismo turno', () => {
   let s = activate();
@@ -219,7 +214,7 @@ it('el ajuste que establece la referencia no se convierte en consumo ni dispara 
     eventId: crypto.randomUUID(),
   });
   const at = '2026-10-24T16:00:00Z';
-  expect(monthlyOrder(s, at).find((r) => r.id === 'supply:pitillo-cuchara')?.suggested).toBeNull();
+  expect(purchasePlan(s, at).rows.find((r) => r.id === 'supply:pitillo-cuchara')?.demand ?? 0).toBe(0);
   expect(inventoryForecast(s, at).find((r) => r.id === 'supply:pitillo-cuchara')?.days).toBeNull();
 });
 it('la receta aprobada para una fecha cambia al llegar ese día sin reescribir ventas anteriores', () => {
