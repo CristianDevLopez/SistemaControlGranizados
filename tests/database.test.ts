@@ -46,6 +46,12 @@ it('impide leer y mutar tablas o invocar comandos desde roles del navegador', as
       await expect(db.db.query("select public.dexter_branch_read_counter(null, '{}')")).rejects.toThrow(
         /permission denied/,
       );
+      await expect(db.db.query("select public.dexter_branch_read_checkout(null, '{}')")).rejects.toThrow(
+        /permission denied/,
+      );
+      await expect(db.db.query('select public.dexter_branch_read_staff_view(null,true)')).rejects.toThrow(
+        /permission denied/,
+      );
       await expect(db.db.query("select public.dexter_security('revision','{}')")).rejects.toThrow(
         /permission denied/,
       );
