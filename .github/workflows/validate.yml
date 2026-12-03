@@ -23,7 +23,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
-        with: { node-version: 24, cache: npm }
+        # PGlite aborta con jit_page.has_value() bajo Node 24.22.x en Linux (nodejs/node#67556).
+        with: { node-version: 22, cache: npm }
       - run: npm ci
       - run: npx playwright install --with-deps chromium webkit
       - run: npx playwright test --project=${{ matrix.project }}

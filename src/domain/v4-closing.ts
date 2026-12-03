@@ -15,9 +15,15 @@ function restoreState(target: State, snapshot: State) {
 export function closingProposal(ctx: V4Context) {
   const { state, command, actor, at } = ctx,
     p = command.payload as Record<string, any>;
-  const shift = state.shifts.find((s) => s.id === p.shiftId && s.status === 'closed' && !s.closingArchive),
+  const shift = state.shifts.find((s) => s.id === p.shiftId),
     staged = ctx.approvedClosing ? shift?.v4Reviews?.at(-1) : undefined;
-  assert(shift && shift.cashierId !== actor.id, 'Otro administrador debe revisar el cierre.', 'FORBIDDEN');
+  assert(shift, 'Turno no disponible.');
+  assert(!shift.closingArchive, 'Este cierre está archivado y no admite nuevos ajustes.');
+  assert(
+    shift.status === 'closed',
+    'Falta enviar el cierre. El cajero debe confirmar la entrega de efectivo en Turno y caja.',
+  );
+  assert(shift.cashierId !== actor.id, 'Otro administrador debe revisar el cierre.', 'FORBIDDEN');
   if (ctx.approvedClosing) assert(staged?.stagedCommand, 'La propuesta pendiente no tiene comando original.');
   assert(
     ctx.approvedClosing || !shift.v4Reviews?.some((r) => r.status !== 'rejected'),

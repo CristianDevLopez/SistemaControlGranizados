@@ -9,6 +9,24 @@
 
 ## Vercel
 
+### 3 de diciembre · publicación desde main protegido
+
+La web automática de Git `dpl_FeaDUgKWLTfiMDcBPcLrD3nKgmss` sirvió `/assets/index-DMUlrff_.js` desde `5b26a127` después del hotfix del 2 de diciembre. La función 59 ya contenía la corrección. El aviso vuelve al código versionado y GitHub exige el check agregado `checks` de GitHub Actions para integrar un PR actualizado, también a administradores.
+
+Se ensayó `git.deploymentEnabled` en la rama `codex/v64-ensayo-git`. Vercel omitió el despliegue de `8efa1f4` y creó el preview `dpl_AWvF33G9LujGkWRR22UntgeB3epe` al retirar la regla en `9a0ffe7`. La regla definitiva se aplica solo a `main`. Las ramas de PR conservan sus previews. El dominio público se actualiza al promover el candidato de producción verificado.
+
+Para recuperar la web anterior, el despliegue original es `dpl_FeaDUgKWLTfiMDcBPcLrD3nKgmss`. Su código está en `5b26a127` y el ensayo separado de reconstrucción es `dpl_CpLnFuAUkhgnUc1Ca1tLJz1FauKv`. El esquema de esta entrega es el del commit anterior. Para ensayar su restauración, ejecutar `npx vitest run tests/backup.test.ts` en un checkout limpio con `npm ci`. La prueba aplica las migraciones a PGlite, cifra una base con registros ficticios y una imagen de muestra, restaura en otra instancia y compara el estado y la imagen. Para el respaldo externo y su activación, ver [Respaldos](RESPALDOS.md).
+
+### 2 de diciembre · aviso de revisión antes de enviar el cierre
+
+Corregido el mensaje «Otro administrador debe revisar el cierre» que aparecía al consultar un turno con conteos terminados pero sin entrega de efectivo confirmada. La revisión muestra ahora «Falta enviar el cierre. El cajero debe confirmar la entrega de efectivo en Turno y caja» y mantiene la consulta sin acciones de aprobación hasta recibir ese envío. El servidor distingue también turno ausente, cierre archivado y caja propia. Autorizar la apertura de otra persona no impide revisar su cierre.
+
+Publicados web `dpl_AuQcPF69e67sKSE9eiVnoizLhf5s`, bundle `/assets/index-BY00dN7g.js`, y función `dexter` **59**. Pasaron **498 pruebas en 67 archivos**, TypeScript, Deno, compilación y formato. Aprobaron **seis casos nuevos** de navegador con y sin ajuste, incluidos intentos desde clientes anteriores, más **18 regresiones** de caja propia, venta entre equipos, timeout sin duplicados y actualización PWA con operaciones pendientes. Los casos nuevos requirieron corregir su preparación para respetar el modo de cuadre y la comparación del segundo conteo; la repetición final aprobó en escritorio, iPhone y Android.
+
+Candidato, dominio público, PWA, salud, CORS y bloqueo anónimo verificados. Los **37 módulos** descargados del servidor coinciden byte por byte con la fuente fija `.local/closing-review-release`. El acceso público respondió HTTP 200 sin errores de JavaScript ni desbordamiento en los tres perfiles. Bypass temporal retirado y cero nuevos comprobados. No se aplicaron migraciones ni comandos de negocio.
+
+Recuperación: web anterior `dpl_8HtmBQFSXvpE2UyiiUpf1P3eWj6d`; servidor anterior en `.local/closing-review-server-before`, descarga publicada en `.local/closing-review-server-published` y manifiesto en `.local/closing-review-release-manifest.json`. Para volver atrás, promover o restaurar el despliegue anterior y desplegar la función desde su copia; repetir `scripts/verify-release.ps1`.
+
 ### 1 de diciembre · Dexter v6.3 anulaciones, inventario y arqueos
 
 Publicada la entrega conjunta V63-01 a V63-06. Las bolsas y paquetes pueden solicitar anulación por unidad, con motivo y aprobación de otro administrador conectado. Se revierten las cantidades originales y se conservan apertura, responsables, conteos y movimientos. Inventario incorpora cuatro acciones explicadas, aperturas del turno y pestañas administrativas persistentes. Caja agrupa arqueos y cierre; los arqueos programados permiten editar/quitar y la apertura personalizada pide exclusivamente los artículos seleccionados. La revisión global compara contado, esperado y diferencia antes de aprobar o rechazar. Ver [validación y operación v6.3](V63-VALIDACION.md).
@@ -163,7 +181,7 @@ Publicada para revisión en **https://dexter-granizados.vercel.app**, bajo `cris
 
 ### Publicación con candidato y promoción
 
-1. Preparar una copia con el código que se va a publicar. Ejecutar `npm run check`, `npm run build` y las pruebas de navegador del flujo afectado. Para cambios de caja o sincronización, comprobar una venta entre dos equipos con historial acumulado, un reintento sin duplicados y la actualización de la PWA con un turno abierto y operaciones pendientes. Las pruebas usan PGlite y datos de ejemplo.
+1. Integrar el PR con `checks` aprobado. En un checkout limpio, ejecutar `git fetch origin main` y `git switch --detach origin/main`. Registrar `git rev-parse HEAD` y comprobar que `git status --porcelain` esté vacío. Ejecutar `npm ci`, `npm run check`, `npm run build` y las pruebas de navegador del flujo afectado sobre ese commit. Para cambios de caja o sincronización, comprobar una venta entre dos equipos con historial acumulado, un reintento sin duplicados y la actualización de la PWA con un turno abierto y operaciones pendientes. Las pruebas usan PGlite y datos de ejemplo.
 2. Guardar el ID del despliegue activo (`npx vercel inspect dexter-granizados.vercel.app --scope crisdevlopez`). Si cambia la función de Supabase, guardar su código activo con `supabase functions download dexter --use-api --workdir <directorio-vacío> --project-ref nglfyhcrpxuuqqnaeevf`. Validar que la función nueva acepta los comandos de la versión web activa y su cola antes de publicarla. Cuando haya cambios de esquema, aplicar primero las migraciones compatibles con las versiones activa y nueva.
 3. Crear el candidato de Vercel con la configuración de producción y conservar el dominio en el despliegue activo. Tomar la URL del resultado.
 
@@ -177,7 +195,7 @@ Publicada para revisión en **https://dexter-granizados.vercel.app**, bajo `cris
    $bundle = ./scripts/verify-release.ps1 -WebOrigin $candidato -ProtectedDeployment
    ```
 
-5. Promover el candidato validado y comprobar que el dominio público sirve ese mismo bundle. Si falla la verificación de la web, volver al despliegue anterior con `npx vercel rollback <id-anterior> --yes --scope crisdevlopez` y verificar de nuevo. Si falla la función, volver a publicar su código anterior mientras el esquema siga siendo compatible.
+5. Volver a consultar `git ls-remote origin refs/heads/main` antes de promover. Si el SHA cambió, preparar el candidato del nuevo commit. Comprobar con `vercel inspect` que el dominio sigue en el despliegue anterior. Promover el candidato validado y comprobar que el dominio público resuelve al ID de ese candidato y sirve el mismo bundle. Registrar el SHA, el PR, ambos IDs, el bundle y la versión de la función en la evidencia de la entrega. Si falla la verificación pública, volver al despliegue anterior con `npx vercel rollback <id-anterior> --yes --scope crisdevlopez` y verificar de nuevo. Si falla la función, volver a publicar su código anterior mientras el esquema siga siendo compatible.
 
    ```powershell
    npx vercel promote $candidato --yes --scope crisdevlopez
