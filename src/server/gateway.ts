@@ -515,7 +515,7 @@ export function createGateway(options: GatewayOptions) {
         for (let attempt = 0; attempt < 5; attempt++) {
           databasePhase = 'load';
           const scoped = scope ? await store.loadCounter(scope) : undefined;
-          const useScoped = scoped && scope && !counterNeedsFullState(scoped.state, scope);
+          const useScoped = scoped && scope && !counterNeedsFullState(scoped, scope);
           const loaded = useScoped
             ? { state: counterState(scoped.state), revision: scoped.revision }
             : await store.load();
@@ -715,7 +715,12 @@ export function createGateway(options: GatewayOptions) {
             return json({ unchanged: true, revision, actor, branch, access, serverAt: now().toISOString() });
         }
         const incremental = route === 'sync' && since !== null && /^\d+$/.test(since) && !!store.loadSync;
-        const loaded = incremental ? await store.loadSync!(Number(since)) : await store.load();
+        const staff = actor.role !== 'admin';
+        const loaded = incremental
+          ? await store.loadSync!(Number(since), staff)
+          : staff && protocol6Snapshot && store.loadStaffSnapshot
+            ? await store.loadStaffSnapshot()
+            : await store.load();
         const state = redactState(
           protocol6Snapshot
             ? operationalHistory(loaded.state, pendingCommandIds, pendingConfigVersions)

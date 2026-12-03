@@ -33,6 +33,8 @@ class FakeSupabase {
       if (args.p_action === 'media_list' || args.p_action === 'notification_status')
         return { data: [], error: null };
     }
+    if (name === 'dexter_branch_read_staff_view')
+      return { data: { state: { flavors: [] }, revision: this.revisions.get(branch) }, error: null };
     if (name === 'dexter_branch_read_state') {
       return {
         data: { state: structuredClone(this.states.get(branch)), revision: this.revisions.get(branch) },
@@ -77,6 +79,17 @@ const backend = (fake: FakeSupabase, branch: string) =>
   new SupabaseBackend(fake as never, (() => fake) as never, branch);
 
 describe('V6 raw backend cache', () => {
+  it('never reuses partial staff data for a complete read on the same worker', async () => {
+    const fake = new FakeSupabase(['a']);
+    const store = backend(fake, 'a');
+    expect((await store.loadStaffSnapshot()).state.flavors).toEqual([]);
+    expect((await store.loadSync(1, true)).state.flavors).toEqual([]);
+    expect((await store.loadSync(1, true)).state.flavors).toEqual([]);
+    expect((await store.load()).state.flavors[0].name).toBe('a');
+    expect((await store.loadStaffSnapshot()).state.flavors[0].name).toBe('a');
+    expect(fake.calls.filter((call) => call === 'dexter_branch_read_staff_view')).toHaveLength(1);
+    expect(fake.calls.filter((call) => call === 'dexter_branch_read_state')).toHaveLength(1);
+  });
   it('does one cold read, reuses warm state, then applies a delta', async () => {
     const fake = new FakeSupabase(['a']);
     const store = backend(fake, 'a');
