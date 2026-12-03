@@ -2,7 +2,14 @@ import { cutoffMinutes, cutoffTime } from './operating-day.ts';
 import { stockBalances } from './engine.ts';
 import { presentations, machines } from './v5-inventory.ts';
 import { candies, candyRecipe, additionRecipe } from './v4-catalog.ts';
-import { permissionLabels } from './access.ts';
+import { expenseCustodianMessage, permissionLabels } from './access.ts';
+import {
+  expenseCorrectionCanApprove,
+  expenseCorrectionLabels,
+  isExpenseCorrection,
+  planExpenseCorrection,
+} from './expense-correction.ts';
+import { v4Notify, type V4Context } from './v4-runtime.ts';
 import {
   DomainError,
   type Actor,
@@ -23,8 +30,14 @@ export interface ApprovalAccess {
 }
 
 type Operation = { state: State; result: Result };
-type Run = (state: State, command: Command, actor: Actor, receivedAt: string) => Operation;
-type Values = Pick<ChangeRecord, 'label' | 'before' | 'after' | 'access'>;
+type Run = (
+  state: State,
+  command: Command,
+  actor: Actor,
+  receivedAt: string,
+  correction?: Pick<V4Context, 'expenseInventoryTiming' | 'expenseCountEffects'>,
+) => Operation;
+type Values = Pick<ChangeRecord, 'label' | 'before' | 'after' | 'access' | 'expenseCorrection'>;
 
 const protectedTypes = new Set<Command['type']>([
   'save_size',
@@ -53,6 +66,7 @@ function requiresChangeApproval(state: State, { type, payload }: Command): boole
       'tank_capacity_correction',
       'supply_catalog',
       'categories',
+      'correct_expense',
       'reclassify_expense',
       'link_logistics',
       'recipe_matrix',
@@ -214,6 +228,15 @@ function changeValues(
   access?: ApprovalAccess,
 ): Values {
   const { referenceId } = candidate.result;
+  if (command.type === 'v4' && command.payload.action === 'correct_expense') {
+    const plan = planExpenseCorrection(state, command.payload, candidate.state.audit.at(-1)!.receivedAt);
+    return {
+      label: expenseCorrectionLabels[plan.action],
+      before: plan.before,
+      after: plan.after,
+      expenseCorrection: { operation: plan.action, businessDate: plan.businessDate, reason: plan.reason },
+    };
+  }
   if (command.type === 'review_blind_opening') {
     const shift = state.shifts.find((s) => s.id === command.payload.shiftId);
     const next = candidate.state.shifts.find((s) => s.id === command.payload.shiftId);
@@ -502,6 +525,18 @@ export function applyChangeApproval(
     }
     check(proposal.by !== actor.id, 'Otro administrador debe aprobar tu propuesta.', 'FORBIDDEN');
     check(!change.votes.some((vote) => vote.by === actor.id), 'Ya aprobaste esta propuesta.');
+    let expenseTiming: V4Context['expenseInventoryTiming'];
+    if (isExpenseCorrection(proposal)) {
+      const plan = planExpenseCorrection(state, change.command.payload, receivedAt);
+      check(expenseCorrectionCanApprove(state, actor.id, plan), expenseCustodianMessage, 'FORBIDDEN');
+      if (plan.action === 'to_purchase') {
+        const timing = command.payload.inventoryTiming;
+        check(timing === 'original' || timing === 'approval', 'Selecciona cuándo ingresará el inventario.');
+        expenseTiming = timing;
+      } else {
+        expenseTiming = 'approval';
+      }
+    }
     const activeAdmin = (key: string) =>
       !access || access.profiles.some((user) => user.id === key && user.active && user.role === 'admin');
     check(activeAdmin(proposal.by), 'La propuesta la hizo un administrador que ya no tiene acceso activo.');
@@ -528,7 +563,10 @@ export function applyChangeApproval(
       shiftId: change.command.shiftId,
       payload: change.command.payload,
     };
-    const applied = run(state, execution, actor, receivedAt);
+    const applied = run(state, execution, actor, receivedAt, {
+      expenseInventoryTiming: expenseTiming,
+      expenseCountEffects: command.payload.expenseCountEffects,
+    });
     const appliedValues = changeValues(state, applied, execution, { ...actor, id: proposal.by }, access);
     const unchanged = change.inventoryDelta
       ? equal(change.inventoryDelta, stockDelta(state, applied, execution))
@@ -538,6 +576,15 @@ export function applyChangeApproval(
       'Los datos cambiaron desde la propuesta. Recházala y crea otra con los valores actuales.',
     );
     finish('approved');
+    if (appliedValues.expenseCorrection && expenseTiming) {
+      const stock = applied.state.stock.find((movement) => movement.eventId === command.id);
+      if (stock) {
+        appliedValues.expenseCorrection.inventoryTiming = expenseTiming;
+        appliedValues.expenseCorrection.stockAt = stock.at;
+      }
+      change.expenseCorrection = appliedValues.expenseCorrection;
+      change.after = appliedValues.after;
+    }
     applied.state.requests = applied.state.requests.map((request) =>
       request.id === proposal.id ? proposal : request,
     );
@@ -570,6 +617,16 @@ export function applyChangeApproval(
     'FORBIDDEN',
   );
   const values = changeValues(state, candidate, command, actor, access);
+  if (values.expenseCorrection)
+    check(
+      !state.requests.some(
+        (request) =>
+          request.status === 'pending' &&
+          request.referenceId === candidate.result.referenceId &&
+          isExpenseCorrection(request),
+      ),
+      'Ya hay una corrección pendiente para este registro.',
+    );
   const inventoryChange = values.label === 'Corrección de inventario';
   if (!inventoryChange) check(!equal(values.before, values.after), 'No hay cambios para guardar.');
   const audit = event(candidate, command);
@@ -612,6 +669,7 @@ export function applyChangeApproval(
     status: 'pending',
     referenceId: candidate.result.referenceId,
     notes: values.label,
+    ...(values.expenseCorrection ? { businessDate: values.expenseCorrection.businessDate } : {}),
     change: {
       ...record,
       command: storedCommand,
@@ -619,6 +677,20 @@ export function applyChangeApproval(
       inventoryDelta,
     },
   });
+  if (values.expenseCorrection) {
+    const plan = planExpenseCorrection(state, command.payload, receivedAt);
+    const category = plan.expense?.category ?? 'Mercancía e insumos';
+    const amount =
+      plan.expense?.amount ??
+      plan.purchase!.items.reduce((sum, line) => sum + line.quantity * line.unitCost, 0);
+    const value = new Intl.NumberFormat('es-CO').format(amount);
+    v4Notify(
+      { state: proposal, command, actor, at: receivedAt },
+      'correccion_gasto',
+      `Corrección pendiente: ${values.label} · ${category} · $${value} del ${values.expenseCorrection.businessDate}.`,
+      command.id,
+    );
+  }
   const message = 'Propuesta enviada. Consulta su estado en Revisiones.';
   proposal.audit.push({
     ...audit,

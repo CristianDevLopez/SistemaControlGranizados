@@ -9,6 +9,12 @@
 
 ## Vercel
 
+### Correcciones de compras y gastos
+
+Desde **Compras y gastos** o el detalle del turno, **Corregir** muestra el efecto antes de enviar la solicitud. Otro administrador, distinto del custodio del pago, decide en **Revisiones → Otros admins**. El registro original sigue vigente hasta la aprobación. Un turno cerrado conserva su conteo original y muestra el ajuste posterior. El archivo `correcciones_compras_gastos.csv` usa el mes contable original y conserva motivo, versiones, solicitante y aprobadores.
+
+Para ampliar este flujo con un reparto de categorías, extiende el plan validado en `src/domain/expense-correction.ts` y su vista previa. El reparto debe conservar un solo pago y la suma original antes de pasar por la misma aprobación.
+
 ### 3 de diciembre · publicación desde main protegido
 
 La web automática de Git `dpl_FeaDUgKWLTfiMDcBPcLrD3nKgmss` sirvió `/assets/index-DMUlrff_.js` desde `5b26a127` después del hotfix del 2 de diciembre. La función 59 ya contenía la corrección. El aviso vuelve al código versionado y GitHub exige el check agregado `checks` de GitHub Actions para integrar un PR actualizado, también a administradores.

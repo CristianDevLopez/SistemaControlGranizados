@@ -191,6 +191,11 @@ export function stockBalances(state: State, at?: string): Record<string, number>
       baseline &&
       baselineCount &&
       Object.hasOwn(baselineCount.items, movement.article) &&
+      !(
+        movement.reason === 'expense_purchase' &&
+        (movement.recordedAt ?? movement.at) >= (baselineCount.receivedAt ?? baselineCount.at) &&
+        !baselineCount.stockEventIds?.includes(movement.eventId)
+      ) &&
       ((baselineCount.global && baselineCount.stockEventIds
         ? movementAt < baselineAt ||
           (movementAt === baselineAt && baselineCount.stockEventIds.includes(movement.eventId))
@@ -445,7 +450,10 @@ export function closingPreview(state: State, shiftId: ID, original?: Count): Clo
       state.expenses
         .filter(
           (e) =>
-            e.shiftId === shiftId && e.source === 'cash' && e.status === 'approved' && e.at > original.at,
+            e.shiftId === shiftId &&
+            e.source === 'cash' &&
+            e.status === 'approved' &&
+            (e.cashAt ?? e.at) > original.at,
         )
         .reduce((n, e) => n + e.amount, 0)
     : cashExpected(state, shiftId);
@@ -504,7 +512,9 @@ export function visibleClosingArticles(state: State, shift: Shift) {
 export function visibleClosingPreview(state: State, shift: Shift): VisibleClosingPreview {
   const balances = stockBalances(state);
   const totals = paymentsByMethod(state, shift.id);
-  const expenses = state.expenses.filter((item) => item.shiftId === shift.id && item.status !== 'rejected');
+  const expenses = state.expenses.filter(
+    (item) => item.shiftId === shift.id && (item.status === 'approved' || item.status === 'pending'),
+  );
   const transfers = state.transfers.filter(
     (item) => item.shiftId === shift.id || item.from === `cash:${shift.id}`,
   );
@@ -699,7 +709,10 @@ export function cashExpected(state: State, shiftId: string, at?: string): number
       .filter((x) => x.shiftId === shiftId && paymentMethod(x) === 'cash' && before(x.at))
       .reduce((n, x) => n + x.amount, 0) -
     state.expenses
-      .filter((x) => x.shiftId === shiftId && x.source === 'cash' && x.status === 'approved' && before(x.at))
+      .filter(
+        (x) =>
+          x.shiftId === shiftId && x.source === 'cash' && x.status === 'approved' && before(x.cashAt ?? x.at),
+      )
       .reduce((n, x) => n + x.amount, 0) +
     state.transfers
       .filter((x) => x.to === `cash:${shiftId}` && x.status === 'confirmed' && before(x.confirmedAt!))
@@ -908,6 +921,7 @@ function applyCommandCore(
   command: Command,
   actor: Actor,
   receivedAt: string,
+  correction?: Pick<import('./v4-runtime.ts').V4Context, 'expenseInventoryTiming' | 'expenseCountEffects'>,
 ): { state: State; result: Result } {
   id(command.id);
   id(command.actorId);
@@ -1245,7 +1259,7 @@ function applyCommandCore(
     const closing = count.kind === 'closing';
     const entries: NonNullable<Count['inventoryDifferences']> = {};
     const purchases = state.shipments
-      .filter((shipment) => shipment.at <= (count.cutoffAt ?? count.at))
+      .filter((shipment) => shipment.status !== 'voided' && shipment.at <= (count.cutoffAt ?? count.at))
       .sort((a, b) => a.at.localeCompare(b.at))
       .flatMap((shipment) => shipment.items);
     for (const [article, delta] of Object.entries(count.differences ?? {})) {
@@ -1563,7 +1577,7 @@ function applyCommandCore(
 
   switch (command.type) {
     case 'v4': {
-      const result = applyV4({ state, command, actor, at: receivedAt });
+      const result = applyV4({ state, command, actor, at: receivedAt, ...correction });
       purchaseDownloads = result.purchaseDownloads;
       ref = result.referenceId;
       message = result.message;
@@ -4201,7 +4215,9 @@ function applyCommandCore(
     case 'receive_shipment': {
       assert(actor.online || actor.primary, 'La recepción del apoyo requiere conexión.');
       const shipment = required(
-        state.shipments.find((x) => x.id === p.shipmentId && x.status !== 'received'),
+        state.shipments.find(
+          (x) => x.id === p.shipmentId && (x.status === 'in_transit' || x.status === 'partial'),
+        ),
         'Envío pendiente',
       );
       const items: Record<string, number> = {},

@@ -158,7 +158,9 @@ export function componentCost(state: State, article: string, at: string): number
     if (lot?.candyLot) return lot.candyLot.unitCost;
   }
 
-  const candidates = state.shipments.filter((s) => s.at <= at).sort((a, b) => b.at.localeCompare(a.at));
+  const candidates = state.shipments
+    .filter((s) => s.status !== 'voided' && s.at <= at)
+    .sort((a, b) => b.at.localeCompare(a.at));
   for (const shipment of candidates) {
     const direct = shipment.items.find((i) => i.article === article);
     if (direct) return direct.unitCost / (candy?.perBag ?? 1);
@@ -181,7 +183,7 @@ export function logistics(state: State) {
   )) {
     const ids = [...new Set(expense.shipmentIds ?? (expense.shipmentId ? [expense.shipmentId] : []))];
     const weights = ids.map((id) => {
-      const shipment = state.shipments.find((s) => s.id === id);
+      const shipment = state.shipments.find((s) => s.id === id && s.status !== 'voided');
       return {
         id,
         value: state.receipts

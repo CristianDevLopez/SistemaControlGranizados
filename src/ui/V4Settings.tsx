@@ -24,6 +24,7 @@ export const telegramTypes = [
   ['traslado', 'Traslado en camino'],
   ['traslado_diferencias', 'Traslado recibido con diferencia'],
   ['gasto_pendiente', 'Gasto pendiente'],
+  ['correccion_gasto', 'Corrección de compra o gasto pendiente'],
   ['daño', 'Daño'],
   ['reported_loss', 'Pérdida reportada'],
   ['anulacion', 'Anulación'],

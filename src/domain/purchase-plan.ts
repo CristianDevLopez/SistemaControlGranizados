@@ -139,6 +139,7 @@ function recentPrices(state: State, at: string) {
   const cutoff = Date.parse(at),
     prices = new Map<string, { price: number; time: number }>();
   for (const s of state.shipments) {
+    if (s.status === 'voided') continue;
     const time = Date.parse(s.at);
     if (time > cutoff) continue;
     for (const item of s.items) {

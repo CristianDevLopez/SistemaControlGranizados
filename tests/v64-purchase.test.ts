@@ -145,6 +145,12 @@ it('V64-04/05 · última compra y cantidades manuales alimentan costo, flete y a
     notes: '',
   };
   s.shipments = [
+    {
+      ...shipment,
+      at: '2026-12-02T19:59:00Z',
+      status: 'voided',
+      items: [{ article: id, quantity: 1, unitCost: 99 }],
+    },
     { ...shipment, at: '2026-12-02T14:30:00-05:00', items: [{ article: id, quantity: 1, unitCost: 21 }] },
     { ...shipment, at: '2026-12-02T19:00:00Z' },
     { ...shipment, at: '2026-12-02T16:00:00-05:00', items: [{ article: id, quantity: 1, unitCost: 42 }] },

@@ -25,6 +25,7 @@ function destination(
     if (
       [
         'opening_void_requested',
+        'correccion_gasto',
         'liquid_alert',
         'reported_loss',
         'rendimiento_dulces',

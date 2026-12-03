@@ -1,3 +1,4 @@
+import { purchaseAdjustedCount } from '../domain/expense-correction.ts';
 import { closingHints } from '../domain/closing-hints.ts';
 import { EvidenceButton } from './EvidenceButton.tsx';
 import { candyAdditions } from '../domain/additions.ts';
@@ -62,7 +63,7 @@ export function V4Closing({ count }: { count: Count }) {
     }
   }
   const cashCorrection = shift.cashCorrections?.at(-1);
-  const baseDisplay = proposed ?? employee;
+  const baseDisplay = purchaseAdjustedCount(state, proposed ?? employee);
   const display =
     cashCorrection && cashCorrection.at > (latest?.at ?? employee.at)
       ? { ...baseDisplay, expectedCash: cashCorrection.expected, difference: cashCorrection.difference }
