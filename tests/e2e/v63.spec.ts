@@ -169,7 +169,7 @@ test('admin: filtros de aperturas, pestañas persistentes y revisión de la anul
   await expect(tabs.first()).toHaveAttribute('aria-selected', 'true');
   await page.getByRole('button', { name: 'Arqueo', exact: true }).click();
   await expect(page.getByRole('dialog', { name: 'Arqueo global a ciegas' })).toBeVisible();
-  await page.keyboard.press('Escape');
+  await page.getByRole('dialog').getByRole('button', { name: 'Cerrar', exact: true }).click();
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await expect(page.getByRole('heading', { name: 'Aperturas y anulaciones', exact: true })).toBeVisible();
   const filters = page.getByRole('group', { name: 'Filtros de aperturas' });

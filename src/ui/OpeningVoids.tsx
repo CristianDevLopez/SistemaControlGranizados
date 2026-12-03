@@ -167,7 +167,11 @@ export function OpeningHistory({ shiftOnly = false }: { shiftOnly?: boolean }) {
             </label>
             <label className="field">
               Turno
-              <select value={filters.shift} onChange={(e) => change('shift', e.target.value)}>
+              <select
+                aria-label="Turno"
+                value={filters.shift}
+                onChange={(e) => change('shift', e.target.value)}
+              >
                 <option value="">Todos los turnos</option>
                 {[...shifts].map(([key, shift]) => (
                   <option key={key} value={key}>
@@ -179,6 +183,7 @@ export function OpeningHistory({ shiftOnly = false }: { shiftOnly?: boolean }) {
             <label className="field">
               Tipo
               <select
+                aria-label="Tipo"
                 value={filters.kind}
                 onChange={(e) => setFilters({ ...filters, kind: e.target.value, article: '' })}
               >
@@ -192,7 +197,11 @@ export function OpeningHistory({ shiftOnly = false }: { shiftOnly?: boolean }) {
             </label>
             <label className="field">
               Artículo
-              <select value={filters.article} onChange={(e) => change('article', e.target.value)}>
+              <select
+                aria-label="Artículo"
+                value={filters.article}
+                onChange={(e) => change('article', e.target.value)}
+              >
                 <option value="">Todos los artículos</option>
                 {[...articles]
                   .sort(([, a], [, b]) => a.localeCompare(b, 'es-CO'))
@@ -205,7 +214,11 @@ export function OpeningHistory({ shiftOnly = false }: { shiftOnly?: boolean }) {
             </label>
             <label className="field">
               Estado
-              <select value={filters.status} onChange={(e) => change('status', e.target.value)}>
+              <select
+                aria-label="Estado"
+                value={filters.status}
+                onChange={(e) => change('status', e.target.value)}
+              >
                 <option value="">Todos los estados</option>
                 {Object.entries(openingStates).map(([key, label]) => (
                   <option key={key} value={key}>

@@ -140,10 +140,7 @@ test('el administrador consulta exportación y avisos desde Configuración', asy
   expect((await download).suggestedFilename()).toMatch(/^dexter-exportacion-.*\.zip$/);
 });
 
-test('el administrador ve primero las diferencias de inventario y puede desplegar el historial', async ({
-  page,
-  request,
-}) => {
+test('el administrador consulta aperturas y mantiene el historial de turnos', async ({ page, request }) => {
   const { state, send } = await cashierCommands(request);
   await send('open_bag', { flavorId: ids.flavor, ounces: 6 });
   const orderId = await send('create_order', {
@@ -165,7 +162,9 @@ test('el administrador ve primero las diferencias de inventario y puede desplega
     .locator('.panel')
     .filter({ has: page.getByRole('heading', { name: 'Aperturas y anulaciones', exact: true }) });
   await expect(
-    openings.getByText('Bolsa de líquido · Sabor de prueba con licor', { exact: true }),
+    openings
+      .locator('.opening-history-row')
+      .getByText('Bolsa de líquido · Sabor de prueba con licor', { exact: true }),
   ).toBeVisible();
 
   await nav(page, 'Hoy');

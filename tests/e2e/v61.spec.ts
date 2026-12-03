@@ -168,7 +168,7 @@ test('reportar pérdida muestra costo, valida evidencia y descuenta al aprobar o
   const grouped = page
     .locator('.panel')
     .filter({ has: page.getByRole('heading', { name: 'Pérdidas reportadas por artículo y motivo' }) });
-  await grouped.getByText(/Vasos sueltos · 16 oz · Otro/).click();
+  await grouped.getByText('Vasos · 16 oz · Otro', { exact: true }).click();
   await grouped.getByText('Historia completa', { exact: true }).click();
   await expect(grouped.getByText(/Revisar cámaras ±1 h/)).toBeVisible();
 });
