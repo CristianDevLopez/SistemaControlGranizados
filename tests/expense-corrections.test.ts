@@ -7,6 +7,7 @@ import {
   purchaseAdjustedCount,
 } from '../src/domain/expense-correction.ts';
 import type { Expense, State } from '../src/domain/types.ts';
+import { purchasePlan } from '../src/domain/purchase-plan.ts';
 import { adminRequests } from '../src/domain/requests.ts';
 import { v4ExportRows } from '../src/lib/v4-export.ts';
 
@@ -147,6 +148,10 @@ describe('correcciones aprobadas de compras y gastos', () => {
         expect(cashExpected(final, ids.shift, countAt)).toBe(cashExpected(state, ids.shift, countAt));
         expect(final.stock.filter((row) => row.eventId === approval.id)).toHaveLength(1);
         expect(stockBalances(final)[article]).toBe(2);
+        expect(purchasePlan(final, NOW).rows.find((r) => r.id === article)).toMatchObject({
+          balance: 2,
+          unitCost: 5000,
+        });
         expect(purchaseAdjustedCount(final, count).differences?.[article]).toBe(
           timing === 'original' ? -2 : 0,
         );
@@ -163,6 +168,10 @@ describe('correcciones aprobadas de compras y gastos', () => {
         expect(undone.shipments[0].status).toBe('voided');
         expect(undone.expenses[0].shipmentId).toBeUndefined();
         expect(stockBalances(undone)[article]).toBe(0);
+        expect(purchasePlan(undone, NOW).rows.find((r) => r.id === article)).toMatchObject({
+          balance: 0,
+          unitCost: null,
+        });
         expect(undone.stock.filter((row) => row.reason === 'purchase_reversal')).toHaveLength(1);
         expect(cashExpected(undone, ids.shift, countAt)).toBe(10000);
       },

@@ -62,6 +62,7 @@ function requiresChangeApproval(state: State, { type, payload }: Command): boole
       'recipe',
       'presentation',
       'inventory_configure',
+      'purchase_configure',
       'tank_capacity_correction',
       'supply_catalog',
       'categories',
@@ -292,6 +293,12 @@ function changeValues(
         },
       };
     }
+    if (p.action === 'purchase_configure')
+      return {
+        label: 'Configuración de pedido',
+        before: { ...state.settings[0].purchase },
+        after: { ...candidate.state.settings[0].purchase },
+      };
     if (p.action === 'inventory_configure' && p.machines) {
       const before: Record<string, unknown> = {},
         after: Record<string, unknown> = {};
@@ -625,6 +632,10 @@ export function applyChangeApproval(
   const audit = event(candidate, command);
   const proposedBy = { by: actor.id, name: actor.name, at: receivedAt };
   const record = { ...values, kind: command.type, proposedBy, votes: [] };
+  if (command.type === 'v4' && command.payload.action === 'purchase_configure') {
+    audit.change = record;
+    return candidate;
+  }
   if (command.type === 'change_access' && command.payload.active === false) {
     audit.change = record;
     audit.referenceId = String(command.payload.targetId);

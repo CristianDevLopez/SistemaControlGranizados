@@ -1,8 +1,9 @@
+import { purchasePlan } from '../src/domain/purchase-plan.ts';
 import { inventoryForecast } from '../src/domain/candy-forecast.ts';
 import { describe, it, expect } from 'vitest';
 import { applyCommand, stockBalances, shiftCountArticles } from '../src/domain/engine.ts';
 import { openingBlock, countExpectedAfterVoids } from '../src/domain/opening-void.ts';
-import { reconcileSealedBags, monthlyOrder, presentations } from '../src/domain/v5-inventory.ts';
+import { reconcileSealedBags, presentations } from '../src/domain/v5-inventory.ts';
 import { employeeView } from '../src/domain/employee-view.ts';
 import { liquidPerformance } from '../src/domain/liquid.ts';
 import { liquidAlertOpeningIds } from '../src/domain/liquid-alerts.ts';
@@ -164,7 +165,8 @@ describe('V63 anulaciones de aperturas', () => {
     ).toBe(true);
     expect(liquidPerformance(s).find((r) => r.flavorId === ids.flavor)?.openedBags).toBe(0);
     expect(
-      monthlyOrder(s, '2026-12-02T22:28:00.000Z').find((r) => r.id === 'sealed_bag:' + ids.flavor)?.daily,
+      purchasePlan(s, '2026-12-02T22:28:00.000Z').rows.find((r) => r.id === 'sealed_bag:' + ids.flavor)
+        ?.demand,
     ).toBe(0);
   });
   it('rechaza solicitudes duplicadas, motivos incompletos y revisiones propias u offline', () => {

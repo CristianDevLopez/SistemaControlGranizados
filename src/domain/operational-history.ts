@@ -22,7 +22,11 @@ export function operationalHistory(
   return {
     ...state,
     audit: state.audit.filter(
-      (row) => needed.has(row.eventId) || latestIds.has(row.id) || !!row.inventoryAdjustment,
+      (row) =>
+        needed.has(row.eventId) ||
+        latestIds.has(row.id) ||
+        !!row.inventoryAdjustment ||
+        !!row.purchaseDownloads,
     ),
     parameters: state.parameters.filter((row) => row.kind === 'catalog' && versions.has(row.version)),
   };

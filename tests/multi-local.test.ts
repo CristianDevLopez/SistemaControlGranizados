@@ -267,3 +267,41 @@ it('el caché solo aplica operaciones del usuario y del local correspondientes',
   expect(belongsToBranch({ actorId: cashier.id, branchId: second }, snapshot)).toBe(false);
   expect(belongsToBranch({ actorId: admin.id }, snapshot)).toBe(false);
 });
+
+it('V64-05 · el servidor registra el pedido solo en el local seleccionado y oculta su historial al cajero', async () => {
+  const snapshot = (await request('snapshot', undefined, admin, second, secondDevice)).body;
+  const articleId =
+    'package:' +
+    snapshot.state.sizes.find((s: { active: boolean; cups: number }) => s.active && s.cups > 0).id;
+  const command = {
+    ...cmd(
+      'v4',
+      { action: 'purchase_download', items: [{ id: articleId, supplierId: 'vasos', quantity: 2 }] },
+      admin,
+    ),
+    shiftId: undefined,
+    deviceId: secondDevice,
+    branchId: second,
+  };
+  const send = () => request('commands', { commands: [command] }, admin, second, secondDevice);
+  const first = (await send()).body.results[0];
+  expect(first.status, JSON.stringify(first)).toBe('accepted');
+  expect((await send()).body.results[0].status).toBe('accepted');
+  expect(
+    (await db.forBranch(second).load()).state.audit.filter(
+      (a) => a.eventId === command.id && a.purchaseDownloads,
+    ),
+  ).toHaveLength(1);
+  expect((await db.forBranch(legacy).load()).state.audit.some((a) => a.eventId === command.id)).toBe(false);
+  expect(
+    (await request('commands', { commands: [{ ...command, branchId: legacy }] }, admin, second, secondDevice))
+      .status,
+  ).toBe(403);
+  const staffCommand = cmd('v4', command.payload, cashier, { branchId: legacy });
+  expect(
+    (await request('commands', { commands: [staffCommand] }, cashier, legacy)).body.results[0],
+  ).toMatchObject({ status: 'conflict', code: 'FORBIDDEN' });
+  const staff = (await request('snapshot', undefined, cashier, legacy)).body;
+  expect(staff.state.settings[0].purchase).toBeUndefined();
+  expect(staff.state.audit.some((a: { purchaseDownloads?: unknown }) => a.purchaseDownloads)).toBe(false);
+});

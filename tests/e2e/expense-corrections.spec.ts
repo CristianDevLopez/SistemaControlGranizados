@@ -50,6 +50,12 @@ async function login(page: Page, actor = admin) {
 
 test('caja conserva acceso al turno sin ver controles de corrección administrativa', async ({ page }) => {
   await page.goto('/');
+  // Una apertura anticipada de IndexedDB crearía la base vacía antes de la migración de Dexie.
+  await expect
+    .poll(() =>
+      page.evaluate(async () => (await indexedDB.databases()).some((db) => db.name === 'dexter-v1')),
+    )
+    .toBe(true);
   await page.evaluate(async (base) => {
     const response = await fetch(base + '/dexter/test-login', {
       method: 'POST',
@@ -57,19 +63,21 @@ test('caja conserva acceso al turno sin ver controles de corrección administrat
       body: JSON.stringify({ email: 'caja@test.invalid' }),
     });
     const { device } = await response.json();
-    await new Promise<void>((resolve, reject) => {
+    const db = await new Promise<IDBDatabase>((resolve, reject) => {
       const open = indexedDB.open('dexter-v1');
       open.onerror = () => reject(open.error);
-      open.onsuccess = () => {
-        const db = open.result;
+      open.onsuccess = () => resolve(open.result);
+    });
+    try {
+      await new Promise<void>((resolve, reject) => {
         const tx = db.transaction('meta', 'readwrite');
         tx.objectStore('meta').put({ key: 'device', value: device });
-        tx.oncomplete = () => {
-          db.close();
-          resolve();
-        };
-      };
-    });
+        tx.oncomplete = () => resolve();
+        tx.onabort = () => reject(tx.error);
+      });
+    } finally {
+      db.close();
+    }
   }, server);
   await page.getByLabel('Usuario', { exact: true }).fill('caja');
   await page.getByLabel('PIN', { exact: true }).fill('123456');

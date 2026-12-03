@@ -134,7 +134,7 @@ export function Settings() {
       ['reference', 'Referencia de inventario'],
       ['presentations', 'Dulces (presentaciones)'],
       ['supplies', 'Insumos'],
-      ['forecast', 'Pedido sugerido'],
+      ['forecast', 'Pedido'],
       ['tolerances', 'Tolerancias y avisos'],
     ],
     purchases: [
