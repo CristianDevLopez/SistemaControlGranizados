@@ -3,6 +3,7 @@ import { hasPermission } from './access.ts';
 import type { Bag, Count, OpeningKind, Package, State } from './types.ts';
 import { v4Move, v4Note, v4Notify, type V4Context } from './v4-runtime.ts';
 import { countProcessIds } from './count-process.ts';
+import { candies } from './v4-catalog.ts';
 
 export const openingVoidReasons = [
   'Se tocó sin querer',
@@ -43,7 +44,7 @@ export function openingName(state: State, opening: Opening) {
     return (
       'Paquete de dulces · ' +
       (state.settings[0].v5?.presentations?.find((p) => p.id === opening.candyLot!.presentationId)?.name ??
-        state.settings[0].v4?.candies?.find((c) => c.id === opening.candyLot!.candyId)?.name ??
+        candies(state).find((c) => c.id === opening.candyLot!.candyId)?.name ??
         'Dulce archivado')
     );
   return (

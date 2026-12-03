@@ -165,10 +165,12 @@ test('reportar pérdida muestra costo, valida evidencia y descuenta al aprobar o
   );
   await page.getByRole('dialog').getByRole('button', { name: 'Cancelar' }).click();
   await page.getByRole('tab', { name: 'Mermas y rendimiento', exact: true }).click();
-  const grouped = page
-    .locator('.panel')
-    .filter({ has: page.getByRole('heading', { name: 'Pérdidas reportadas por artículo y motivo' }) });
-  await grouped.getByText('Vasos · 16 oz · Otro', { exact: true }).click();
+  await expect(
+    page.getByRole('heading', { name: 'Pérdidas reportadas por artículo y motivo' }),
+  ).toBeVisible();
+  const label = page.getByText('Vasos · 16 oz · Otro', { exact: true });
+  const grouped = page.locator('.loss-group').filter({ has: label });
+  await label.click();
   await grouped.getByText('Historia completa', { exact: true }).click();
   await expect(grouped.getByText(/Revisar cámaras ±1 h/)).toBeVisible();
 });

@@ -223,10 +223,10 @@ test('admin: filtros de aperturas, pestañas persistentes y revisión de la anul
   await filters.getByLabel('Estado', { exact: true }).selectOption('voided');
   await expect(page.locator('.opening-history-row')).toHaveCount(1);
   await page.getByText('Ver detalle', { exact: true }).click();
-  await expect(page.getByText(/Aprobación.*Otro administrador/)).toBeVisible();
+  await expect(page.getByText(new RegExp(`Aprobación.*${admin.name}`))).toBeVisible();
 });
 
-test('caja abre dos Gusanitos y un Bombones offline y sincroniza una sola operación', async ({
+test('caja abre dos paquetes de Gusanitos y uno de Bombones offline y sincroniza una sola operación', async ({
   page,
   request,
   context,
