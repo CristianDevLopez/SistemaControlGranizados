@@ -212,6 +212,8 @@ describe('P2 · Gastos y logística', () => {
     state.settings[0].purchase = {
       logistics: { bagsPerBox: 5, freightPerBox: 20000, commissionPerBag: 5000 },
     };
+    expense.category = 'Flete histórico';
+    state.expenses[1].category = 'Comisiones de compras';
     state.expenses.forEach((item) => {
       item.shipmentIds = [shipment.id, second.id];
     });

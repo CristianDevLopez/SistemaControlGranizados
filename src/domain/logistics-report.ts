@@ -23,7 +23,7 @@ export function logistics(state: State, month?: string) {
   const shipments = state.shipments
     .filter((shipment) => shipment.status !== 'voided')
     .map((shipment) => {
-      const receipts = receiptsByShipment.get(shipment.id) ?? [];
+      const receipts = shipment.directPurchase ? [] : (receiptsByShipment.get(shipment.id) ?? []);
       const sent = shipment.items.reduce((sum, item) => sum + item.quantity * item.unitCost, 0);
       let received = shipment.directPurchase ? sent : 0;
       let losses = 0;

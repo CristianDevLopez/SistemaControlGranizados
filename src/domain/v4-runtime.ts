@@ -872,7 +872,12 @@ export function applyV4(ctx: V4Context): {
       const nextCategories = structuredClone(p.categories);
       for (const old of expenseCategories(state)) {
         if (
-          state.expenses.some((e) => e.category === old.name || e.classification?.name === old.name) &&
+          state.expenses.some(
+            (expense) =>
+              expense.category === old.name ||
+              expense.classification?.name === old.name ||
+              expense.splits?.some((part) => part.classification.name === old.name),
+          ) &&
           !p.categories.some((c: any) => c.name === old.name)
         )
           nextCategories.push({ ...old, active: false });
