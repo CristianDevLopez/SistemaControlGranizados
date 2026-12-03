@@ -132,3 +132,31 @@ it('V64-01 recupera apertura pendiente y mantiene el archivo definitivo del cier
     run(s, 'answer_shift_review', { requestId: 'pregunta', notes: 'Respuesta' }, cashier),
   ).toThrow();
 });
+
+it('V64-01 permite cerrar la diferencia de una apertura anterior sin ajustar dinero o inventario', () => {
+  const s = fixture(),
+    shift = s.shifts[0];
+  shift.status = 'closed';
+  shift.openingCountId = 'apertura';
+  s.counts.push({
+    id: 'apertura',
+    shiftId: shift.id,
+    by: cashier.id,
+    kind: 'opening',
+    at: before,
+    items: {},
+    cash: 1010,
+    expectedCash: 1000,
+    difference: 10,
+    notes: 'Prueba',
+  });
+  s.settings[0].rehearsalBaseline = { at: cutoff, countId: 'ref', by: admin.id };
+  expect(adminRequests(s).find((e) => e.item.id === shift.id)?.pending).toBe(true);
+  const payload = { shiftId: shift.id, action: 'resolve_opening', notes: 'Verificado' };
+  expect(() => run(s, 'review_shift', payload, cashier)).toThrow();
+  const result = run(s, 'review_shift', payload, admin);
+  expect(adminRequests(result.state).find((e) => e.item.id === shift.id)).toBeUndefined();
+  expect(result.state.shifts[0].operationsReview?.openingResolution?.by).toBe(admin.id);
+  expect(result.state.stock).toEqual(s.stock);
+  expect(result.state.counts).toEqual(s.counts);
+});

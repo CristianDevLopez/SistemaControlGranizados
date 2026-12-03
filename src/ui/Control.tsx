@@ -1,3 +1,5 @@
+import { legacyOpeningNeedsReview } from '../domain/turn-review.ts';
+import { archivedShiftReview } from '../domain/closing-archive.ts';
 import { OpeningVoidReview } from './OpeningVoids.tsx';
 import { liquidAlertLabels } from './LiquidAlerts.tsx';
 import { operatingDay, recordBusinessDate, OPERATING_DAY_LABEL } from '../domain/operating-day.ts';
@@ -153,6 +155,13 @@ function LegacyControl({
     payload: Record<string, unknown>;
     fields: Field[];
   }>();
+  const reviewWithNote = (title: string, payload: Record<string, unknown>) =>
+    setAction({
+      title,
+      command: 'review_shift',
+      payload,
+      fields: [{ name: 'notes', label: 'Nota de resolución', type: 'textarea', required: true }],
+    });
   const entries = adminRequests(state);
   const visible = entries.filter((item) => (filter === 'all' || item.pending) && item.category === category);
   const entryOrderId = (entry: (typeof entries)[number]) =>
@@ -618,22 +627,10 @@ function LegacyControl({
                             className="button small primary"
                             disabled={!app.online}
                             onClick={() =>
-                              setAction({
-                                title: 'Cerrar diferencia de arqueo',
-                                command: 'review_shift',
-                                payload: {
-                                  shiftId: entry.shift.id,
-                                  countId: entry.item.id,
-                                  action: 'resolve_count',
-                                },
-                                fields: [
-                                  {
-                                    name: 'notes',
-                                    label: 'Nota de resolución',
-                                    type: 'textarea',
-                                    required: true,
-                                  },
-                                ],
+                              reviewWithNote('Cerrar diferencia de arqueo', {
+                                shiftId: entry.shift.id,
+                                countId: entry.item.id,
+                                action: 'resolve_count',
                               })
                             }
                           >
@@ -658,6 +655,20 @@ function LegacyControl({
                         at={entry.at}
                       >
                         <p>{profiles.find((person) => person.id === shift.cashierId)?.name}</p>
+                        {archivedShiftReview(state, shift) && legacyOpeningNeedsReview(state, shift) && (
+                          <button
+                            className="button small primary"
+                            disabled={!app.online}
+                            onClick={() =>
+                              reviewWithNote('Cerrar revisión de apertura', {
+                                shiftId: shift.id,
+                                action: 'resolve_opening',
+                              })
+                            }
+                          >
+                            Cerrar revisión de apertura
+                          </button>
+                        )}
                         {requested ? (
                           <button
                             className="button small primary"
