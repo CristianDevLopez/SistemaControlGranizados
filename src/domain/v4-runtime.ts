@@ -19,6 +19,7 @@ import { currentMerma, inLossPeriod } from './mermas.ts';
 import { closingProposal, resolveClosing, postClosingReview } from './v4-closing.ts';
 import { processLiquidAlerts, resolveLiquidAlert } from './liquid-alerts.ts';
 import { applyOpeningVoid } from './opening-void.ts';
+import { applyExpenseCorrection, type ExpenseInventoryTiming } from './expense-correction.ts';
 
 export type V4Context = {
   state: State;
@@ -27,6 +28,8 @@ export type V4Context = {
   at: string;
   /** Internal second-admin execution of a previously staged closing proposal. */
   approvedClosing?: boolean;
+  expenseInventoryTiming?: ExpenseInventoryTiming;
+  expenseCountEffects?: unknown;
 };
 export function v4Note(value: unknown) {
   assert(
@@ -558,7 +561,12 @@ export function finishV4(before: State, state: State, command: Command, actor: A
       transfer?.status === 'confirmed'
     )
       notice.resolved = {
-        by: target?.liquidAlert || target?.reportedLoss ? 'Sistema' : actor.name,
+        by:
+          target?.liquidAlert || target?.reportedLoss
+            ? 'Sistema'
+            : target?.change?.expenseCorrection
+              ? 'Administrador'
+              : actor.name,
         at,
         eventId: command.id,
         ...(shift?.v4Reviews?.at(-1)?.status === 'rejected'
@@ -590,6 +598,7 @@ export function activateScheduledCatalog(ctx: V4Context) {
   }
 }
 export function applyV4(ctx: V4Context): { referenceId?: string; message: string } {
+  if (ctx.command.payload.action === 'correct_expense') return applyExpenseCorrection(ctx);
   if (['request_opening_void', 'review_opening_void'].includes(String(ctx.command.payload.action)))
     return applyOpeningVoid(ctx);
   const { state, command, actor, at } = ctx;
@@ -882,7 +891,7 @@ export function applyV4(ctx: V4Context): { referenceId?: string; message: string
       break;
     }
     case 'reclassify_expense': {
-      const expense = state.expenses.find((e) => e.id === p.expenseId);
+      const expense = state.expenses.find((e) => e.id === p.expenseId && e.status !== 'voided');
       assert(expense, 'Gasto desconocido.');
       if (p.expectedAmount !== undefined)
         assert(expense.amount === p.expectedAmount, 'El importe del gasto cambió. Revisa el registro.');
@@ -905,7 +914,7 @@ export function applyV4(ctx: V4Context): { referenceId?: string; message: string
       break;
     }
     case 'link_logistics': {
-      const expense = state.expenses.find((e) => e.id === p.expenseId);
+      const expense = state.expenses.find((e) => e.id === p.expenseId && e.status !== 'voided');
       assert(expense, 'Selecciona un gasto.');
       v4Note(p.notes);
       assert(
@@ -953,7 +962,9 @@ export function applyV4(ctx: V4Context): { referenceId?: string; message: string
 function receive(ctx: V4Context) {
   const { state, command, actor, at } = ctx,
     p = command.payload as Record<string, any>;
-  const shipment = state.shipments.find((s) => s.id === p.shipmentId && s.status !== 'received');
+  const shipment = state.shipments.find(
+    (s) => s.id === p.shipmentId && (s.status === 'in_transit' || s.status === 'partial'),
+  );
   assert(shipment, 'Envío pendiente no disponible.');
   const previous = state.receipts.filter((r) => r.shipmentId === shipment.id);
   const items: Record<string, number> = {},
@@ -1041,7 +1052,12 @@ function receive(ctx: V4Context) {
 function reviewReceipt(ctx: V4Context) {
   const { state, actor, at } = ctx,
     p = ctx.command.payload as Record<string, any>;
-  const receipt = state.receipts.find((r) => r.id === p.receiptId && r.v4);
+  const receipt = state.receipts.find(
+    (r) =>
+      r.id === p.receiptId &&
+      r.v4 &&
+      state.shipments.some((s) => s.id === r.shipmentId && s.status !== 'voided'),
+  );
   assert(receipt, 'Recepción no disponible.');
   assert(receipt.by !== actor.id, 'Otro administrador debe revisar tu recepción.', 'FORBIDDEN');
   const article = String(p.article),

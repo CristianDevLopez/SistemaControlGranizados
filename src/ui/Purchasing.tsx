@@ -1,4 +1,3 @@
-import { claudiaCorrection } from '../domain/v6-corrections.ts';
 import { RegisterArticle } from './V5InventorySettings.tsx';
 import { useState } from 'react';
 import { V4Reception } from './V4Reception.tsx';
@@ -10,6 +9,9 @@ import { canWork, hasPermission, isShiftCashier } from '../domain/access.ts';
 import type { Shipment } from '../domain/types.ts';
 import { EvidenceButton } from './EvidenceButton.tsx';
 import { ExpenseApproval } from './ExpenseApproval.tsx';
+import { ExpenseCorrectionActions } from './ExpenseCorrections.tsx';
+import { purchaseForExpense } from '../domain/expense-correction.ts';
+import { recordBusinessDate } from '../domain/operating-day.ts';
 import {
   Badge,
   Empty,
@@ -32,12 +34,17 @@ export function Purchasing() {
     [expenseSource, setExpenseSource] = useState('cash'),
     [shipment, setShipment] = useState(false),
     [receive, setReceive] = useState<Shipment | null>(null),
-    [reclassifyExpense, setReclassifyExpense] = useState<string>(),
     [error, setError] = useState('');
   const [category, setCategory] = useState('');
   const locationOptions = state.locations
     .filter((x) => x.active)
     .map((x) => ({ value: x.id, label: x.name }));
+  const unpaidPurchases = state.shipments.filter(
+    (shipment) =>
+      !state.expenses.some(
+        (expense) => shipment.expenseId === expense.id || shipment.id === expense.shipmentId,
+      ),
+  );
   const purchasePhotos = new Map(state.expenses.map((item) => [item.id, item.evidenceId]));
   const expenseFields: Field[] = [
     {
@@ -122,10 +129,12 @@ export function Purchasing() {
         name: 'shipmentIds',
         label: 'Ligar a compras o envíos (opcional)',
         type: 'multiselect',
-        options: state.shipments.map((s) => ({
-          value: s.id,
-          label: `Compra · ${s.supplier} · ${date(s.at)} · ${s.from}`,
-        })),
+        options: state.shipments
+          .filter((s) => s.status !== 'voided')
+          .map((s) => ({
+            value: s.id,
+            label: `Compra · ${s.supplier} · ${date(s.at)} · ${s.from}`,
+          })),
       });
     if (availableCategories.find((c) => c.name === category)?.group === 'Otros')
       expenseFields.push(
@@ -232,7 +241,7 @@ export function Purchasing() {
                           </td>
                           <td>
                             {admin && photo && <EvidenceButton id={photo} />}
-                            {s.status !== 'received' && (
+                            {(s.status === 'in_transit' || s.status === 'partial') && (
                               <button
                                 className="button small secondary"
                                 disabled={!canReceive || !app.online}
@@ -313,13 +322,13 @@ export function Purchasing() {
         </>
       )}
       {hasPermission(actor, 'expenses') && (
-        <Panel title="Gastos registrados">
-          {state.expenses.length ? (
+        <Panel title="Compras y gastos registrados">
+          {state.expenses.length || (admin && unpaidPurchases.length) ? (
             <div className="table-wrap">
               <table>
                 <thead>
                   <tr>
-                    <th>Gasto</th>
+                    <th>Registro</th>
                     <th>Monto</th>
                     <th>Pagado con</th>
                     <th>Estado</th>
@@ -336,6 +345,13 @@ export function Purchasing() {
                         <small>
                           {date(e.at)} · {profiles.find((x) => x.id === e.by)?.name}
                         </small>
+                        {purchaseForExpense(state, e) && (
+                          <small>
+                            {purchaseForExpense(state, e)?.directPurchase
+                              ? 'Convertido en compra'
+                              : 'Compra · Mercancía e insumos'}
+                          </small>
+                        )}
                         <small>{e.notes}</small>
                         {(e.shipmentId || e.shipmentIds?.length) && (
                           <small>Ligado a {e.shipmentIds?.length ?? 1} compra(s) o envío(s)</small>
@@ -361,16 +377,31 @@ export function Purchasing() {
                       <td>
                         <div className="table-actions">
                           {e.evidenceId && <EvidenceButton id={e.evidenceId} />}
-                          {admin && (
-                            <button className="text-button" onClick={() => setReclassifyExpense(e.id)}>
-                              Reclasificar
-                            </button>
-                          )}
+                          <ExpenseCorrectionActions expense={e} />
                           <ExpenseApproval expense={e} onDecision={(value) => void approve(e.id, value)} />
                         </div>
                       </td>
                     </tr>
                   ))}
+                  {admin &&
+                    unpaidPurchases.toReversed().map((purchase) => (
+                      <tr key={purchase.id}>
+                        <td>
+                          <strong>Compra · {purchase.supplier}</strong>
+                          <small>{date(purchase.at)}</small>
+                        </td>
+                        <td>
+                          {money(
+                            purchase.items.reduce((sum, line) => sum + line.quantity * line.unitCost, 0),
+                          )}
+                        </td>
+                        <td>Pago sin registrar</td>
+                        <td>{stateNames[purchase.status]}</td>
+                        <td>
+                          <ExpenseCorrectionActions shipment={purchase} />
+                        </td>
+                      </tr>
+                    ))}
                 </tbody>
               </table>
             </div>
@@ -410,62 +441,6 @@ export function Purchasing() {
           />
         </Modal>
       )}
-      {reclassifyExpense && (
-        <Modal title="Reclasificar gasto" onClose={() => setReclassifyExpense(undefined)}>
-          <p className="modal-intro">
-            El cambio conserva el gasto original y queda pendiente de aprobación de otro administrador.
-          </p>
-          <FieldsForm
-            fields={[
-              {
-                name: 'category',
-                label: 'Nueva categoría',
-                type: 'select',
-                required: true,
-                value:
-                  claudiaCorrection(state, reclassifyExpense)?.category ??
-                  state.expenses.find((item) => item.id === reclassifyExpense)?.category,
-                options: expenseCategories(state)
-                  .filter((item) => item.active !== false)
-                  .map((item) => ({ value: item.name, label: `${item.group} · ${item.name}` })),
-              },
-              {
-                name: 'shipmentIds',
-                label: 'Ligar a compras o envíos',
-                type: 'multiselect',
-                value:
-                  claudiaCorrection(state, reclassifyExpense)?.shipmentIds ??
-                  state.expenses.find((e) => e.id === reclassifyExpense)?.shipmentIds ??
-                  [],
-                options: state.shipments.map((s) => ({
-                  value: s.id,
-                  label: s.supplier + ' · ' + date(s.at),
-                })),
-              },
-              {
-                name: 'notes',
-                label: 'Motivo de la reclasificación',
-                type: 'textarea',
-                required: true,
-                value: claudiaCorrection(state, reclassifyExpense)?.notes,
-              },
-            ]}
-            onCancel={() => setReclassifyExpense(undefined)}
-            onSubmit={async (values) => {
-              await app.run('v4', {
-                action: 'reclassify_expense',
-                expectedAmount: claudiaCorrection(state, reclassifyExpense)?.expectedAmount,
-                expenseId: reclassifyExpense,
-                category: values.category,
-                shipmentIds: values.shipmentIds,
-                notes: values.notes,
-              });
-              setReclassifyExpense(undefined);
-              app.toast('Reclasificación enviada para aprobación.');
-            }}
-          />
-        </Modal>
-      )}
       {shipment && <ShipmentDialog onClose={() => setShipment(false)} />}
       {receive && <ReceiveDialog shipment={receive} onClose={() => setReceive(null)} />}
     </div>
@@ -485,23 +460,25 @@ function V4Logistics() {
     }).format(new Date()),
   );
   const rows = state.shipments
-    .filter((s) => s.at.slice(0, 7) === month)
+    .filter((s) => s.status !== 'voided' && recordBusinessDate(state, s).slice(0, 7) === month)
     .map((s) => {
       const sent = s.items.reduce((n, i) => n + i.quantity * i.unitCost, 0);
-      const received = state.receipts
-        .filter((r) => r.shipmentId === s.id)
-        .reduce(
-          (n, r) =>
-            n +
-            Object.entries(r.items).reduce(
-              (sum, [article, q]) =>
-                sum +
-                (q - (r.damaged[article] ?? 0) + (r.reviewed?.[article]?.good ?? 0)) *
-                  (s.items.find((i) => i.article === article)?.unitCost ?? 0),
+      const received = s.directPurchase
+        ? sent
+        : state.receipts
+            .filter((r) => r.shipmentId === s.id)
+            .reduce(
+              (n, r) =>
+                n +
+                Object.entries(r.items).reduce(
+                  (sum, [article, q]) =>
+                    sum +
+                    (q - (r.damaged[article] ?? 0) + (r.reviewed?.[article]?.good ?? 0)) *
+                      (s.items.find((i) => i.article === article)?.unitCost ?? 0),
+                  0,
+                ),
               0,
-            ),
-          0,
-        );
+            );
       const losses = state.requests
         .filter(
           (r) =>
@@ -566,7 +543,7 @@ function V4Logistics() {
         </table>
       </div>
       {state.expenses
-        .filter((e) => e.status !== 'rejected')
+        .filter((e) => e.status === 'approved' || e.status === 'pending')
         .map((e) => (
           <div className="list-row" key={e.id}>
             <span>
@@ -586,10 +563,12 @@ function V4Logistics() {
                 label: 'Envíos',
                 type: 'multiselect',
                 value: state.expenses.find((e) => e.id === link)?.shipmentIds ?? [],
-                options: state.shipments.map((s) => ({
-                  value: s.id,
-                  label: date(s.at) + ' · ' + s.from + ' · ' + s.id.slice(0, 8),
-                })),
+                options: state.shipments
+                  .filter((s) => s.status !== 'voided')
+                  .map((s) => ({
+                    value: s.id,
+                    label: date(s.at) + ' · ' + s.from + ' · ' + s.id.slice(0, 8),
+                  })),
               },
               { name: 'notes', label: 'Motivo de la vinculación', type: 'textarea', required: true },
             ]}

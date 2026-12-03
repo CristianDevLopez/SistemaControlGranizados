@@ -11,6 +11,7 @@ import {
 } from './engine.ts';
 import { liquidPortions } from './flavors.ts';
 import type { Count, Shift, Size, State } from './types.ts';
+import { purchaseAdjustedCount } from './expense-correction.ts';
 
 export function shiftTransfers(state: State, shift: Shift) {
   return currentPayments(state.payments).filter(
@@ -125,7 +126,7 @@ export function reconciledCount(state: State, shift: Shift, count: Count) {
     };
   }
   if (shift.blindOpening?.depth || count.kind !== 'closing' || inRehearsalPeriod(state, count.at))
-    return count;
+    return purchaseAdjustedCount(state, count);
   const at = count.cutoffAt ?? count.at;
   const balances = stockBalances(state, at);
   const expected = count.blindAttempt

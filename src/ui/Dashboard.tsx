@@ -93,6 +93,7 @@ export function Dashboard() {
       ['Costo de cortesías COP', data.courtesyCost],
       ['Devoluciones COP', data.refunds],
       ['Gastos aprobados COP', data.expenses],
+      ['Compras aprobadas COP', data.purchases],
       ['Pérdidas al costo COP', data.lossCost],
       ['Recuperación de pérdidas COP', data.lossRecovered],
       ['Pérdida neta COP', data.netLoss],
@@ -447,8 +448,12 @@ export function Dashboard() {
                   <span>Gastos aprobados</span>
                   <strong>{money(data.expenses)}</strong>
                 </div>
+                <div className="dashboard-finance-row">
+                  <span>Compras aprobadas</span>
+                  <strong>{money(data.purchases)}</strong>
+                </div>
                 <p className="dashboard-caption">
-                  Las devoluciones figuran en la fecha en que se registraron. Los gastos incluyen compras y
+                  Las devoluciones figuran en la fecha en que se registraron. Los gastos y compras incluyen
                   pagos desde todas las fuentes.
                 </p>
               </div>

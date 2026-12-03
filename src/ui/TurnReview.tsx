@@ -1,3 +1,4 @@
+import { ExpenseCorrectionActions, ShiftExpenseCorrections } from './ExpenseCorrections.tsx';
 import { OpeningVoidReview } from './OpeningVoids.tsx';
 import { GlobalCountExpected } from './V5Inventory.tsx';
 import { operatingDay, shiftBusinessDate, OPERATING_DAY_LABEL } from '../domain/operating-day.ts';
@@ -368,6 +369,7 @@ export function TurnReview({ shiftId, onClose }: { shiftId?: string; onClose?: (
         (state.settings[0].v4Enabled && shift.closingCountId ? (
           <Modal title="Revisión del cierre" onClose={onClose ?? (() => setSelected(null))}>
             <V4Closing count={state.counts.find((c) => c.id === shift.closingCountId)!} />
+            <ShiftExpenseCorrections shiftId={shift.id} />
           </Modal>
         ) : (
           <Modal title={`Turno de ${name(shift.cashierId)}`} onClose={onClose ?? (() => setSelected(null))}>
@@ -704,6 +706,7 @@ export function TurnReview({ shiftId, onClose }: { shiftId?: string; onClose?: (
                       </span>
                       <div className="button-row">
                         {item.evidenceId && <EvidenceButton id={item.evidenceId} />}
+                        <ExpenseCorrectionActions expense={item} />
                         {!archived && (
                           <ExpenseApproval
                             expense={item}

@@ -7,6 +7,7 @@ import { hasAlcohol, liquidPortions } from './flavors.ts';
 import { candyRecipe, additionRecipe, componentCost } from './v4-catalog.ts';
 import { presentations, packageArticle, reconcileSealedBags } from './v5-inventory.ts';
 import { candies } from './v4-catalog.ts';
+import { purchaseAdjustedCount } from './expense-correction.ts';
 
 function restoreState(target: State, snapshot: State) {
   Object.assign(target, structuredClone(snapshot));
@@ -32,6 +33,7 @@ export function closingProposal(ctx: V4Context) {
   const originalState = ctx.approvedClosing ? undefined : structuredClone(state);
   const employee = state.counts.find((c) => c.id === shift.closingCountId);
   assert(employee, 'Conteo original no disponible.');
+  const adjustedEmployee = purchaseAdjustedCount(state, employee);
   const notes = v4Note(p.notes),
     id = staged?.id ?? eventId(command, 'closing-proposal');
   const proposal: ClosingProposal = {
@@ -52,7 +54,7 @@ export function closingProposal(ctx: V4Context) {
     before: { orders: [], payments: [], stock: [], packages: [], bags: [] },
     expected: {
       cash: cashExpected(state, shift.id, employee.cutoffAt ?? employee.at),
-      items: { ...employee.expectedItems },
+      items: { ...adjustedEmployee.expectedItems },
     },
     adjust: p.adjust !== false,
     ...(staged?.stagedCommand ? { stagedCommand: structuredClone(staged.stagedCommand) } : {}),
@@ -438,6 +440,9 @@ export function closingProposal(ctx: V4Context) {
     by: actor.id,
     at,
     revisesId: employee.id,
+    ...(adjustedEmployee !== employee
+      ? { cutoffAt: employee.cutoffAt ?? employee.at, stockEventIds: adjustedEmployee.stockEventIds }
+      : {}),
     notes,
     expectedCash: proposal.expected.cash,
     expectedItems: proposal.expected.items,

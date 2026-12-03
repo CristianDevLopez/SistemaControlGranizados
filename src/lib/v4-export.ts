@@ -70,7 +70,11 @@ export function exportRange(state: State, range?: ExportRange): State {
     ...selected.receipts.map((r) => r.shipmentId),
     ...selected.expenses.flatMap((e) => e.shipmentIds ?? (e.shipmentId ? [e.shipmentId] : [])),
   ]);
-  selected.shipments = state.shipments.filter((s) => inside(s.at) || shipmentIds.has(s.id));
+  selected.shipments = state.shipments.filter(
+    (s) =>
+      (s.businessDate ? s.businessDate >= range.from && s.businessDate <= range.to : inside(s.at)) ||
+      shipmentIds.has(s.id),
+  );
   const orderIds = new Set([
     ...selected.orders.map((o) => o.id),
     ...selected.payments.map((p) => p.orderId),
@@ -241,15 +245,45 @@ export function v4ExportRows(state: State, range?: ExportRange) {
         .filter((x) => !range || (businessDay(x.at) >= range.from && businessDay(x.at) <= range.to))
         .map((x) => ({ merma_id: r.id, ...localDates(x) })),
     ),
-    gastos_clasificados: selected.expenses.map((e) => ({
-      ...localDates(e as unknown as Record<string, unknown>),
-      businessDate: recordBusinessDate(state, e),
-      grupo: e.classification?.group,
-      categoria: e.classification?.name ?? e.category,
-      costo_o_gasto: e.classification?.nature,
-      fijo_o_variable: e.classification?.behavior,
-      envios: e.shipmentIds ?? (e.shipmentId ? [e.shipmentId] : []),
-    })),
+    correcciones_compras_gastos: selected.requests
+      .filter((request) => request.change?.expenseCorrection)
+      .map((request) => ({
+        id: request.id,
+        registro: request.referenceId,
+        mes_contable: request.change!.expenseCorrection!.businessDate.slice(0, 7),
+        operacion: request.change!.label,
+        motivo: request.change!.expenseCorrection!.reason,
+        estado: request.status,
+        solicitante: request.change!.proposedBy,
+        aprobadores: request.change!.votes,
+        revisado_por: request.reviewedBy,
+        revisado_en: request.reviewedAt,
+        inventario_en: request.change!.expenseCorrection!.stockAt,
+        antes: request.change!.before,
+        despues: request.change!.after,
+      })),
+    gastos_clasificados: selected.expenses
+      .filter(
+        (e) => !e.shipmentId && e.classification?.group !== 'Mercancía e insumos' && e.status !== 'voided',
+      )
+      .map((e) => ({
+        ...localDates(e as unknown as Record<string, unknown>),
+        businessDate: recordBusinessDate(state, e),
+        grupo: e.classification?.group,
+        categoria: e.classification?.name ?? e.category,
+        costo_o_gasto: e.classification?.nature,
+        fijo_o_variable: e.classification?.behavior,
+        envios: e.shipmentIds ?? (e.shipmentId ? [e.shipmentId] : []),
+      })),
+    compras: selected.shipments
+      .filter((s) => s.status !== 'voided')
+      .map((s) => ({
+        ...localDates(s as unknown as Record<string, unknown>),
+        businessDate: recordBusinessDate(state, s),
+        importe:
+          state.expenses.find((expense) => expense.id === s.expenseId)?.amount ??
+          s.items.reduce((sum, item) => sum + item.quantity * item.unitCost, 0),
+      })),
     recepciones_detalle: selected.receipts.flatMap((r) =>
       Object.entries(r.items).map(([article, n]) => ({
         recepcion: r.id,
@@ -263,11 +297,13 @@ export function v4ExportRows(state: State, range?: ExportRange) {
         fecha_utc: r.at,
       })),
     ),
-    logistica: selected.shipments.map((s) => ({
-      envio: s.id,
-      fecha_utc: s.at,
-      fecha_colombia: colombiaDate(s.at),
-      logistica: allocation.allocations.get(s.id) ?? 0,
-    })),
+    logistica: selected.shipments
+      .filter((s) => s.status !== 'voided')
+      .map((s) => ({
+        envio: s.id,
+        fecha_utc: s.at,
+        fecha_colombia: colombiaDate(s.at),
+        logistica: allocation.allocations.get(s.id) ?? 0,
+      })),
   };
 }
