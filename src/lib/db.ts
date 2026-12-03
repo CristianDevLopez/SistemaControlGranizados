@@ -151,6 +151,7 @@ export async function retryLegacyDatabaseConflicts(
   state: Snapshot['state'],
   database = db,
 ) {
+  const canRetry = (code?: string) => code === 'AUDIT_ACTIVE' || isRetryableDatabaseCode(code);
   const reviewed = new Set([
     ...state.requests.filter((request) => request.type === 'sync').map((request) => request.id),
     ...(state.pendingSyncReviewIds ?? []),
@@ -161,7 +162,7 @@ export async function retryLegacyDatabaseConflicts(
       entry.status === 'conflict' &&
       !entry.reviewRecorded &&
       !entry.result?.syncReview &&
-      (isRetryableDatabaseCode(entry.result?.code) || entry.result?.code === 'AUDIT_ACTIVE') &&
+      canRetry(entry.result?.code) &&
       !reviewed.has(entry.id),
   );
   if (!candidates.length) return entries;
@@ -171,7 +172,7 @@ export async function retryLegacyDatabaseConflicts(
     for (const entry of candidates) {
       const current = await database.outbox.get(entry.id);
       if (current?.status !== 'conflict' || current.reviewRecorded || current.result?.syncReview) continue;
-      if (!isRetryableDatabaseCode(current.result?.code)) continue;
+      if (!canRetry(current.result?.code)) continue;
       await database.outbox.update(entry.id, { status: 'pending', result: undefined, message: undefined });
       retried.add(entry.id);
     }

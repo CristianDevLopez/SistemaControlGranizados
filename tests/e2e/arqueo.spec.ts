@@ -87,7 +87,7 @@ async function snapshot(request: APIRequestContext, actor = admin) {
   return (await request.get(server + '/dexter/snapshot', { headers: headers(actor) })).json();
 }
 async function fillAudit(page: Page, cash?: string) {
-  const form = page.getByRole('dialog', { name: /^Arqueo/ });
+  const form = page.getByRole('dialog', { name: /^Arqueo (?:a ciegas|· Segundo conteo)$/ });
   await expect(form).toBeVisible();
   for (const input of await form.getByRole('spinbutton').all()) await input.fill('0');
   if (cash !== undefined) await form.getByLabel(/Efectivo contado/).fill(cash);
@@ -141,7 +141,7 @@ test('el admin inicia el arqueo completo, el cajero cuenta a ciegas y el admin r
   await setup.getByRole('button', { name: 'Iniciar arqueo', exact: true }).click();
   const adminCount = page.getByRole('dialog', { name: 'Arqueo a ciegas' });
   await expect(adminCount).toBeVisible();
-  await adminCount.getByRole('button', { name: 'Volver' }).click();
+  await adminCount.getByRole('button', { name: 'Cancelar', exact: true }).click();
   const snapshot = await (
     await request.get('http://127.0.0.1:5180/dexter/snapshot', {
       headers: {
