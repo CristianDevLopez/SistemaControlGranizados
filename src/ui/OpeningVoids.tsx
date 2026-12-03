@@ -1,6 +1,7 @@
 import { pendingSince } from '../domain/requests.ts';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { inventoryOpenings } from '../domain/inventory.ts';
+import { operatingDay, shiftBusinessDate } from '../domain/operating-day.ts';
 import {
   openingBlock,
   openingKind,
@@ -11,7 +12,6 @@ import {
   type Opening,
 } from '../domain/opening-void.ts';
 import type { Request } from '../domain/types.ts';
-import { operatingShift } from '../domain/employee-view.ts';
 import { useApp } from '../lib/store.tsx';
 import { Badge, Empty, FieldsForm, Modal, Panel, date } from './components.tsx';
 
@@ -33,7 +33,7 @@ export function OpeningVoidButton({ opening }: { opening: Opening }) {
           title={blocked}
           onClick={() => setOpen(true)}
         >
-          {pending ? 'Anulación pendiente' : 'Fue un error'}
+          {pending ? 'Anulación pendiente' : 'Solicitar anulación'}
         </button>
       )}
       {blocked && !opening.voidedAt && <small>{blocked}</small>}
@@ -99,39 +99,172 @@ export function OpeningVoidButton({ opening }: { opening: Opening }) {
   );
 }
 
+const openingKinds = { bag: 'Bolsa de líquido', package: 'Paquete de vasos', candy: 'Paquete de dulces' };
+const openingStates = { valid: 'Válida', pending: 'Anulación pendiente', voided: 'Anulada' };
+
 export function OpeningHistory({ shiftOnly = false }: { shiftOnly?: boolean }) {
-  const { state, profiles } = useApp().data!;
-  const shift = operatingShift(state);
-  const list = shiftOnly ? (shift ? inventoryOpenings(state, shift) : []) : inventoryOpenings(state);
-  const person = (id?: string) => profiles.find((p) => p.id === id)?.name ?? 'Responsable registrado';
+  const { actor, state, profiles } = useApp().data!;
+  const admin = actor.role === 'admin' && !shiftOnly;
+  const ownShift = state.shifts.find((shift) => shift.status === 'open' && shift.cashierId === actor.id);
+  const [filters, setFilters] = useState({ from: '', to: '', shift: '', kind: '', article: '', status: '' });
+  const change = (key: keyof typeof filters, value: string) =>
+    setFilters((previous) => ({ ...previous, [key]: value }));
+  const list = useMemo(() => {
+    const pendingByOpening = new Map(
+      state.requests
+        .filter((request) => request.status === 'pending' && request.openingVoid)
+        .map((request) => [request.openingVoid!.openingId, request]),
+    );
+    return (admin ? inventoryOpenings(state) : ownShift ? inventoryOpenings(state, ownShift) : []).map(
+      (item) => {
+        const pending = pendingByOpening.get(item.id);
+        const status = item.voidedAt ? 'voided' : pending ? 'pending' : 'valid';
+        const day = item.shift
+          ? shiftBusinessDate(state, item.shift)
+          : (item.businessDate ?? operatingDay(state.settings[0], item.openedAt));
+        const articleId = 'sizeId' in item ? item.sizeId : (item.candyLot?.presentationId ?? item.flavorId);
+        return { item, status, pending, day, articleKey: item.openingKind + ':' + articleId } as const;
+      },
+    );
+  }, [admin, ownShift, state]);
+  const shifts = new Map(list.map(({ item }) => [item.shift?.id ?? 'none', item.shift]));
+  const articles = new Map(
+    list
+      .filter(({ item }) => !filters.kind || item.openingKind === filters.kind)
+      .map(({ item, articleKey }) => [articleKey, item.article]),
+  );
+  const from = filters.from;
+  const to = filters.to || from;
+  const filtered = list.filter(
+    ({ item, status, day, articleKey }) =>
+      (!from || day >= from) &&
+      (!to || day <= to) &&
+      (!filters.kind || item.openingKind === filters.kind) &&
+      (!filters.article || filters.article === articleKey) &&
+      (!filters.shift || filters.shift === (item.shift?.id ?? 'none')) &&
+      (!filters.status || filters.status === status),
+  );
+  const people = new Map(profiles.map((profile) => [profile.id, profile.name]));
+  const person = (id: string) => people.get(id) ?? 'Responsable registrado';
+  const invalidRange = from && to && from > to;
   return (
-    <Panel title={shiftOnly ? 'Aperturas de este turno' : 'Aperturas y anulaciones'}>
-      {list.length ? (
-        list.map((item) => {
-          const pending = pendingOpeningVoid(state, item.id),
-            voided = item.openingVoid;
+    <Panel title={admin ? 'Aperturas y anulaciones' : 'Aperturas de este turno'}>
+      {admin && (
+        <>
+          <div className="form-grid" role="group" aria-label="Filtros de aperturas">
+            <label className="field">
+              Fecha inicial (día operativo)
+              <input type="date" value={from} onChange={(e) => change('from', e.target.value)} />
+            </label>
+            <label className="field">
+              Fecha final (opcional)
+              <input
+                type="date"
+                value={filters.to}
+                min={from || undefined}
+                onChange={(e) => change('to', e.target.value)}
+              />
+            </label>
+            <label className="field">
+              Turno
+              <select value={filters.shift} onChange={(e) => change('shift', e.target.value)}>
+                <option value="">Todos los turnos</option>
+                {[...shifts].map(([key, shift]) => (
+                  <option key={key} value={key}>
+                    {shift ? date(shift.openedAt ?? shift.requestedAt) : 'Sin turno vinculado'}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="field">
+              Tipo
+              <select
+                value={filters.kind}
+                onChange={(e) => setFilters({ ...filters, kind: e.target.value, article: '' })}
+              >
+                <option value="">Todos los tipos</option>
+                {Object.entries(openingKinds).map(([key, label]) => (
+                  <option key={key} value={key}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="field">
+              Artículo
+              <select value={filters.article} onChange={(e) => change('article', e.target.value)}>
+                <option value="">Todos los artículos</option>
+                {[...articles]
+                  .sort(([, a], [, b]) => a.localeCompare(b, 'es-CO'))
+                  .map(([key, label]) => (
+                    <option key={key} value={key}>
+                      {label}
+                    </option>
+                  ))}
+              </select>
+            </label>
+            <label className="field">
+              Estado
+              <select value={filters.status} onChange={(e) => change('status', e.target.value)}>
+                <option value="">Todos los estados</option>
+                {Object.entries(openingStates).map(([key, label]) => (
+                  <option key={key} value={key}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+          <p>Deja la fecha final vacía para consultar solo el día inicial.</p>
+        </>
+      )}
+      {invalidRange ? (
+        <p className="form-error" role="alert">
+          La fecha final debe ser igual o posterior a la inicial.
+        </p>
+      ) : filtered.length ? (
+        filtered.map(({ item, status, pending }) => {
+          const voided = item.openingVoid;
           return (
-            <div className="list-row" key={item.id}>
+            <div className="list-row opening-history-row" key={item.id}>
               <div>
                 <strong>{item.article}</strong>
                 <small>{date(item.openedAt)} · Cantidad: 1</small>
-                <Badge tone={item.voidedAt ? 'orange' : pending ? 'orange' : 'green'}>
-                  {item.voidedAt ? 'Anulada' : pending ? 'Anulación pendiente' : 'Registrada'}
-                </Badge>
-                {voided && (
-                  <p>
-                    {voided.reason}
-                    {voided.notes ? ': ' + voided.notes : ''}
-                    <br />
-                    {voided.requestedBy && (
+                <Badge tone={status === 'valid' ? 'green' : 'orange'}>{openingStates[status]}</Badge>
+                {(admin || voided || pending) && (
+                  <details>
+                    <summary>Ver detalle</summary>
+                    {admin && (
+                      <p>
+                        Registró {person(item.by)} ·{' '}
+                        {item.shift ? `Turno del ${date(item.shift.openedAt)}` : 'Sin turno vinculado'}
+                      </p>
+                    )}
+                    {pending && (
+                      <p>
+                        {pending.openingVoid?.reason} {pending.openingVoid?.notes} · {date(pending.at)}
+                        {admin && ` · Solicitó ${person(pending.by)}`}
+                      </p>
+                    )}
+                    {voided && (
                       <>
-                        Solicitó: {person(voided.requestedBy)} · {date(voided.requestedAt)}
-                        <br />
+                        <p>
+                          {voided.reason} {voided.notes}
+                        </p>
+                        {voided.requestedAt && (
+                          <p>
+                            Solicitud · {date(voided.requestedAt)}
+                            {admin && voided.requestedBy && ` · ${person(voided.requestedBy)}`}
+                          </p>
+                        )}
+                        <p>
+                          Aprobación · {date(voided.approvedAt)}
+                          {admin && ` · ${person(voided.approvedBy)}`}
+                          {voided.countId && ' · Reconciliada por conteo'}
+                        </p>
                       </>
                     )}
-                    Aprobó: {person(voided.approvedBy)} · {date(voided.approvedAt)}
-                    {voided.countId && ' · Reconciliada por conteo'}
-                  </p>
+                  </details>
                 )}
               </div>
               <OpeningVoidButton opening={item} />
@@ -139,7 +272,7 @@ export function OpeningHistory({ shiftOnly = false }: { shiftOnly?: boolean }) {
           );
         })
       ) : (
-        <Empty title="Sin aperturas registradas" />
+        <Empty title={list.length ? 'Sin aperturas en este filtro' : 'Sin aperturas registradas'} />
       )}
     </Panel>
   );

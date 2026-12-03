@@ -147,6 +147,8 @@ export function employeeView(full: State, actor: Actor): State {
   const isCashier = active?.cashierId === actor.id && !orderAssistant;
   const onShift = (record: { shiftId?: string; openedAt: string }) =>
     !!active &&
+    isCashier &&
+    hasPermission(actor, 'inventory') &&
     (record.shiftId ? record.shiftId === active.id : !!active.openedAt && record.openedAt >= active.openedAt);
   const audit = settings.auditRequest;
   safe.settings = [

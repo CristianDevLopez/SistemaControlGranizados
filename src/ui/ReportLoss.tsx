@@ -3,14 +3,45 @@ import { useState, useEffect } from 'react';
 import { useApp } from '../lib/store.tsx';
 import { articles } from '../domain/engine.ts';
 import { presentations } from '../domain/v5-inventory.ts';
-import { lossPreview } from '../domain/reported-loss.ts';
-import { FieldsForm, Modal, money, type Field } from './components.tsx';
+import { lossPreview, lossReasons, type ReportedLoss } from '../domain/reported-loss.ts';
+import { addDays, businessDay } from '../domain/business-date.ts';
+import { date, FieldsForm, Modal, money, type Field } from './components.tsx';
+
+const lossTimeFormat = new Intl.DateTimeFormat('es-CO', {
+  timeZone: 'America/Bogota',
+  day: '2-digit',
+  month: 'short',
+  hour: '2-digit',
+  minute: '2-digit',
+  hourCycle: 'h23',
+});
+
+export function ReportedLossTime({ loss }: { loss: ReportedLoss }) {
+  const { actor } = useApp().data!;
+  if (actor.role !== 'admin') return null;
+  const center = loss.occurredAt ? Date.parse(loss.occurredAt) : undefined;
+  if (center === undefined)
+    return (
+      <p>
+        Hora reportada (Colombia) · {date(loss.from)} a {date(loss.until)}
+      </p>
+    );
+  return (
+    <>
+      <p>Hora aproximada (Colombia) · {lossTimeFormat.format(center)}</p>
+      <p>
+        Revisar cámaras ±1 h · {lossTimeFormat.format(center - 3600000)} a{' '}
+        {lossTimeFormat.format(center + 3600000)}
+      </p>
+    </>
+  );
+}
+
 export function ReportLoss({ onClose }: { onClose: () => void }) {
   const app = useApp(),
     { state, actor } = app.data!;
   const [kind, setKind] = useState('served'),
     [mode, setMode] = useState('closed'),
-    [reason, setReason] = useState('Derrame'),
     [values, setValues] = useState<Record<string, any>>({});
   let preview: ReturnType<typeof lossPreview> | undefined;
   try {
@@ -64,7 +95,7 @@ export function ReportLoss({ onClose }: { onClose: () => void }) {
       value: kind,
       options: [
         ['served', 'Granizado servido'],
-        ['open_bag', 'Bolsa abierta (derrame al llenar)'],
+        ['open_bag', 'Bolsa abierta'],
         ['sealed_bag', 'Bolsa sellada'],
         ['cups', 'Vasos vacíos'],
         ['candy', 'Dulces'],
@@ -99,7 +130,7 @@ export function ReportLoss({ onClose }: { onClose: () => void }) {
   if (kind === 'open_bag')
     fields.push({
       name: 'fraction',
-      label: 'Cuánto se regó',
+      label: 'Fracción perdida',
       type: 'select',
       required: true,
       options: [
@@ -152,16 +183,25 @@ export function ReportLoss({ onClose }: { onClose: () => void }) {
     });
   fields.push({
     name: 'reasonType',
-    label: 'Tipo de pérdida',
+    label: 'Motivo',
     type: 'select',
-    value: 'Derrame',
     required: true,
-    options: ['Derrame', 'Mal almacenamiento', 'Otro'].map((value) => ({ value, label: value })),
+    options: lossReasons(kind, values.article),
   });
-  if (reason === 'Otro') fields.push({ name: 'reasonOther', label: '¿Cuál tipo?', required: true });
+  const otherReason = values.reasonType === 'Otro';
   fields.push(
-    { name: 'from', label: 'Desde (hora de Colombia)', type: 'datetime-local', required: true },
-    { name: 'until', label: 'Hasta (hora de Colombia)', type: 'datetime-local', required: true },
+    {
+      name: 'day',
+      label: 'Fecha de la pérdida',
+      type: 'select',
+      value: 'today',
+      required: true,
+      options: [
+        { value: 'today', label: 'Hoy' },
+        { value: 'yesterday', label: 'Ayer' },
+      ],
+    },
+    { name: 'occurredTime', label: 'Hora aproximada (Colombia)', type: 'time', required: true },
     {
       name: 'evidenceId',
       label: (costPreview?.photoRequired ?? actor.role !== 'admin') ? 'Foto obligatoria' : 'Foto (opcional)',
@@ -170,17 +210,14 @@ export function ReportLoss({ onClose }: { onClose: () => void }) {
     },
     {
       name: 'notes',
-      label: 'Nota (obligatoria si no hay foto)',
+      label: otherReason ? 'Nota del motivo' : 'Nota (obligatoria si no hay foto)',
       type: 'textarea',
-      required: !values.evidenceId,
+      required: otherReason || !values.evidenceId,
     },
   );
   return (
     <Modal title="Reportar pérdida" onClose={onClose}>
-      <p>
-        Indica un rango dentro de las últimas 24 horas para revisar las cámaras. Otro administrador aprobará
-        el reporte.
-      </p>
+      <p>Cuéntanos qué pasó y a qué hora, más o menos. Un administrador revisará el reporte.</p>
       {costPreview && (
         <p role="status">
           Costo estimado al precio de compra: {money(Math.round(costPreview.estimatedCost))}
@@ -195,19 +232,20 @@ export function ReportLoss({ onClose }: { onClose: () => void }) {
           setValues(v);
           setKind(v.kind);
           setMode(v.candyMode ?? 'closed');
-          setReason(v.reasonType ?? 'Derrame');
         }}
-        onSubmit={async (v) => {
+        onSubmit={async ({ day, ...v }) => {
           if (actor.role !== 'admin' && app.online && !costPreview)
             throw new Error('Espera el cálculo del costo antes de enviar.');
+          const at = new Date().toISOString();
           const loss = {
             ...v,
             quantity: v.quantity ?? 1,
-            from: new Date(v.from + '-05:00').toISOString(),
-            until: new Date(v.until + '-05:00').toISOString(),
+            occurredOn: addDays(businessDay(at), day === 'yesterday' ? -1 : 0),
           };
-          await app.run('report_damage', { loss });
-          app.toast('Pérdida enviada a otro administrador.');
+          await app.run('report_damage', { loss }, { at });
+          app.toast(
+            app.online ? 'Pérdida registrada para revisión.' : 'Pérdida guardada. Pendiente de sincronizar.',
+          );
           onClose();
         }}
       />

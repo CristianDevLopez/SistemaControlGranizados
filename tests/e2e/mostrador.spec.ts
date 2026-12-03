@@ -160,7 +160,7 @@ test('el administrador ve primero las diferencias de inventario y puede desplega
   ).toBeAttached();
   await expect(page.getByRole('button', { name: 'Registrar inventario inicial' })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Marcar agotada' })).toHaveCount(0);
-  await page.getByRole('tab', { name: 'Mermas y rendimiento', exact: true }).click();
+  await page.getByRole('tab', { name: 'Aperturas', exact: true }).click();
   const openings = page
     .locator('.panel')
     .filter({ has: page.getByRole('heading', { name: 'Aperturas y anulaciones', exact: true }) });

@@ -311,14 +311,18 @@ export function priorOpeningCount(state: State, count: Count, article: string) {
 
 /** Reports ignore the original opening and its compensation, including one unit of a legacy candy batch. */
 export function effectiveOpeningMovements(state: State) {
-  const voided = [...state.bags, ...state.packages].filter((b) => b.voidedAt);
+  const openings = [...state.bags, ...state.packages];
+  const openingIds = new Set(openings.map((opening) => opening.id));
+  const voided = openings.filter((b) => b.voidedAt);
   return state.stock
     .filter((m) => !['open_bag_void', 'open_candy_void', 'open_package_void'].includes(m.reason))
     .map((m) => {
       if (!['open_bag', 'open_candy', 'open_package'].includes(m.reason)) return m;
       let quantity = m.quantity;
       for (const opening of voided) {
-        let matches = opening.openingEffect?.eventId === m.eventId || m.referenceId === opening.id;
+        let matches =
+          m.referenceId === opening.id ||
+          (!openingIds.has(m.referenceId) && opening.openingEffect?.eventId === m.eventId);
         if (
           !matches &&
           m.reason === 'open_candy' &&

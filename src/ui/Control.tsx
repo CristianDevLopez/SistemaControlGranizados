@@ -1,6 +1,7 @@
 import { legacyOpeningNeedsReview } from '../domain/turn-review.ts';
 import { archivedShiftReview } from '../domain/closing-archive.ts';
 import { OpeningVoidReview } from './OpeningVoids.tsx';
+import { ReportedLossTime } from './ReportLoss.tsx';
 import { liquidAlertLabels } from './LiquidAlerts.tsx';
 import { operatingDay, recordBusinessDate, OPERATING_DAY_LABEL } from '../domain/operating-day.ts';
 import { GlobalCountComparison, GlobalCountExpected } from './V5Inventory.tsx';
@@ -485,11 +486,13 @@ function LegacyControl({
                         )}
                         {request.diagnosis && <p>{request.diagnosis}</p>}
                         {request.reportedLoss && (
-                          <p>
-                            {request.reportedLoss.description} · {request.reportedLoss.reason} ·{' '}
-                            {date(request.reportedLoss.from)}–{date(request.reportedLoss.until)} · Costo
-                            estimado {money(Math.round(request.reportedLoss.estimatedCost))}
-                          </p>
+                          <>
+                            <p>
+                              {request.reportedLoss.description} · {request.reportedLoss.reason} · Costo
+                              estimado {money(Math.round(request.reportedLoss.estimatedCost))}
+                            </p>
+                            <ReportedLossTime loss={request.reportedLoss} />
+                          </>
                         )}
                         {request.response && (
                           <p>

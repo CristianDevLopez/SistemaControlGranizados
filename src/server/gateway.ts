@@ -1130,6 +1130,7 @@ export function createGateway(options: GatewayOptions) {
                       'receive',
                       'start_closing',
                       'open_candy',
+                      'open_candy_batch',
                       'request_opening_void',
                       'global_count',
                       'register_article',
