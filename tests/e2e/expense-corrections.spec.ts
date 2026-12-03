@@ -147,11 +147,12 @@ test('edita la nómina desde Compras y gastos y el segundo admin decide en Revis
   }
 });
 
-test('convierte un gasto del turno cerrado, muestra el arqueo y permite rechazar una anulación posterior', async ({
+test('convierte, rechaza, revierte y anula desde compras o desde un turno cerrado', async ({
   page,
   browser,
   request,
 }) => {
+  test.setTimeout(70000);
   const expenseId = await execute(
     request,
     'expense',
@@ -261,6 +262,36 @@ test('convierte un gasto del turno cerrado, muestra el arqueo y permite rechazar
       )
       .toBe('rejected');
     expect(stockBalances((await snapshot(request)).state)[article]).toBe(inventory + 2);
+
+    await page.reload();
+    await expect(row.getByRole('button', { name: 'Corregir', exact: true })).toBeVisible();
+    await row.getByRole('button', { name: 'Corregir', exact: true }).click();
+    await purchase.getByRole('combobox', { name: 'Corrección', exact: true }).selectOption('to_expense');
+    await purchase.getByLabel('Categoría').selectOption('Aseo');
+    await purchase.getByLabel('Motivo de la corrección').fill('La mercancía se registró por error');
+    await purchase.getByRole('button', { name: 'Ver vista previa' }).click();
+    await purchase.getByRole('button', { name: 'Enviar corrección' }).click();
+    await reviewer.reload();
+    await reviewer.getByRole('button', { name: /^Otros admins ·/ }).click();
+    await reviewer.getByRole('button', { name: 'Aprobar', exact: true }).click();
+    await expect.poll(async () => stockBalances((await snapshot(request)).state)[article]).toBe(inventory);
+    expect(cashExpected((await snapshot(request)).state, ids.shift)).toBe(expected);
+
+    await page.reload();
+    await row.getByRole('button', { name: 'Corregir', exact: true }).click();
+    await form.getByRole('combobox', { name: 'Corrección', exact: true }).selectOption('void');
+    await form.getByLabel('Motivo de la corrección').fill('El registro de prueba estaba duplicado');
+    await form.getByRole('button', { name: 'Ver vista previa' }).click();
+    await form.getByRole('button', { name: 'Enviar corrección' }).click();
+    await reviewer.reload();
+    await reviewer.getByRole('button', { name: /^Otros admins ·/ }).click();
+    await reviewer.getByRole('button', { name: 'Aprobar', exact: true }).click();
+    await expect
+      .poll(async () => cashExpected((await snapshot(request)).state, ids.shift))
+      .toBe(expected + 10000);
+    await page.goto('/#review?registro=' + ids.shift);
+    await expect(shift.getByText(/Ajustado por corrección del/)).toBeVisible();
+    expect((await snapshot(request)).state.shifts[0].status).toBe('closed');
   } finally {
     await reviewerContext.close();
   }
