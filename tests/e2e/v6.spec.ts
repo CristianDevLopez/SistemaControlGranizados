@@ -185,10 +185,17 @@ for (const linked of [false, true]) {
     await page.getByRole('button', { name: 'Registrar gasto', exact: true }).click();
     const dialog = page.getByRole('dialog');
     await dialog.getByLabel('Caja o cuenta que pagó', { exact: false }).selectOption(ids.location);
-    await dialog.getByLabel('Categoría', { exact: false }).selectOption('Otros');
-    await dialog.getByLabel('Costo o gasto', { exact: false }).selectOption('Gasto');
-    await dialog.getByLabel('Fijo o variable', { exact: false }).selectOption('Variable');
-    if (linked) await dialog.getByRole('checkbox', { name: /Compra para gasto/ }).check();
+    const category = dialog.getByLabel('Categoría', { exact: false });
+    await category.selectOption('Otros');
+    const shipmentOption = dialog.getByRole('checkbox', { name: /Compra para gasto/ });
+    await expect(shipmentOption).toHaveCount(0);
+    if (linked) {
+      await category.selectOption('Comisión de compra');
+      await shipmentOption.check();
+    } else {
+      await dialog.getByLabel('Costo o gasto', { exact: false }).selectOption('Gasto');
+      await dialog.getByLabel('Fijo o variable', { exact: false }).selectOption('Variable');
+    }
     await dialog.getByLabel('Monto pagado', { exact: false }).fill('12.000');
     await dialog.getByLabel('Proveedor', { exact: false }).fill('Proveedor prueba dinámica');
     await dialog
@@ -199,8 +206,9 @@ for (const linked of [false, true]) {
     await expect
       .poll(async () => {
         const s = await (await request.get(gateway + '/snapshot', { headers })).json();
-        return s.state.expenses.find((e: any) => e.supplier === 'Proveedor prueba dinámica');
+        const expense = s.state.expenses.find((e: any) => e.supplier === 'Proveedor prueba dinámica');
+        return expense && { amount: expense.amount, shipmentIds: expense.shipmentIds ?? [] };
       })
-      .toMatchObject({ amount: 12000, shipmentIds: linked ? [shipment.referenceId] : [] });
+      .toEqual({ amount: 12000, shipmentIds: linked ? [shipment.referenceId] : [] });
   });
 }

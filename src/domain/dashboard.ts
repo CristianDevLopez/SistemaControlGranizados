@@ -1,3 +1,4 @@
+import { expenseParts } from './expense-parts.ts';
 import { recordBusinessDate, shiftBusinessDate, inOperatingGoal } from './operating-day.ts';
 import type { Order, State } from './types.ts';
 import { currentMerma } from './mermas.ts';
@@ -81,15 +82,15 @@ export function dashboardData(state: State, filter: DashboardFilter) {
     (p) => matchesShift(p.shiftId) && inRange(dated(p)),
   );
   const refunds = payments.filter((p) => p.amount < 0).reduce((n, p) => n - p.amount, 0);
-  const approvedOutlays = state.expenses.filter(
-    (e) =>
-      e.status === 'approved' &&
-      e.classification?.nature !== 'Inversión' &&
-      matchesShift(e.shiftId) &&
-      inRange(dated(e)),
-  );
+  const approvedOutlays = state.expenses
+    .filter((e) => e.status === 'approved' && matchesShift(e.shiftId) && inRange(dated(e)))
+    .flatMap((expense) =>
+      expenseParts(state, expense)
+        .filter((part) => part.classification.nature !== 'Inversión')
+        .map((part) => ({ ...part, purchaseId: expense.shipmentId })),
+    );
   const purchases = approvedOutlays
-    .filter((item) => item.shipmentId || item.classification?.group === 'Mercancía e insumos')
+    .filter((item) => item.purchaseId || item.classification.group === 'Mercancía e insumos')
     .reduce((sum, item) => sum + item.amount, 0);
   const expenses = approvedOutlays.reduce((sum, item) => sum + item.amount, 0) - purchases;
   const losses = state.requests.filter(

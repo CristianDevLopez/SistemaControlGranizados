@@ -374,7 +374,9 @@ export function employeeView(full: State, actor: Actor): State {
             }));
       }
       if (hasPermission(actor, 'expenses'))
-        safe.expenses = full.expenses.filter((item) => item.source === 'cash' && item.shiftId === active.id);
+        safe.expenses = full.expenses
+          .filter((item) => item.source === 'cash' && item.shiftId === active.id)
+          .map(({ splits: _splits, shipmentIds: _shipmentIds, ...item }) => item);
       safe.transferDestinations = full.transferDestinations;
       safe.cashHandoffs =
         full.cashHandoffs ??

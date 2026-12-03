@@ -2,7 +2,9 @@ import { recordBusinessDate, shiftBusinessDate } from '../domain/operating-day.t
 import { businessDay, rangeError } from '../domain/business-date.ts';
 import { hasAlcohol, lineFlavorIds } from '../domain/flavors.ts';
 import { isSale, salePayments } from '../domain/payment-methods.ts';
-import { componentCost, logistics } from '../domain/v4-catalog.ts';
+import { componentCost } from '../domain/v4-catalog.ts';
+import { logistics } from '../domain/logistics-report.ts';
+import { expenseParts } from '../domain/expense-parts.ts';
 import { lineTotal } from '../domain/pricing.ts';
 import type { State } from '../domain/types.ts';
 import { currentMerma } from '../domain/mermas.ts';
@@ -266,15 +268,21 @@ export function v4ExportRows(state: State, range?: ExportRange) {
       .filter(
         (e) => !e.shipmentId && e.classification?.group !== 'Mercancía e insumos' && e.status !== 'voided',
       )
-      .map((e) => ({
-        ...localDates(e as unknown as Record<string, unknown>),
-        businessDate: recordBusinessDate(state, e),
-        grupo: e.classification?.group,
-        categoria: e.classification?.name ?? e.category,
-        costo_o_gasto: e.classification?.nature,
-        fijo_o_variable: e.classification?.behavior,
-        envios: e.shipmentIds ?? (e.shipmentId ? [e.shipmentId] : []),
-      })),
+      .flatMap((expense) =>
+        expenseParts(state, expense).map((part) => ({
+          ...localDates(expense as unknown as Record<string, unknown>),
+          id: expense.splits?.length ? expense.id + ':' + part.classification.name : expense.id,
+          pago_id: expense.id,
+          amount: part.amount,
+          businessDate: recordBusinessDate(state, expense),
+          grupo: part.classification.group,
+          categoria: part.classification.name,
+          detalle_parte: part.notes,
+          costo_o_gasto: part.classification.nature,
+          fijo_o_variable: part.classification.behavior,
+          envios: part.shipmentIds ?? [],
+        })),
+      ),
     compras: selected.shipments
       .filter((s) => s.status !== 'voided')
       .map((s) => ({
@@ -297,13 +305,20 @@ export function v4ExportRows(state: State, range?: ExportRange) {
         fecha_utc: r.at,
       })),
     ),
-    logistica: selected.shipments
-      .filter((s) => s.status !== 'voided')
-      .map((s) => ({
-        envio: s.id,
-        fecha_utc: s.at,
-        fecha_colombia: colombiaDate(s.at),
-        logistica: allocation.allocations.get(s.id) ?? 0,
+    logistica: allocation.shipments
+      .filter(({ shipment }) => selected.shipments.some((row) => row.id === shipment.id))
+      .map(({ shipment, costs, sent, received, losses }) => ({
+        envio: shipment.id,
+        proveedor: shipment.supplier,
+        fecha_utc: shipment.at,
+        fecha_colombia: colombiaDate(shipment.at),
+        mercancia_enviada: sent,
+        mercancia_recibida: received,
+        mercancia_perdida: losses,
+        flete: costs.freight,
+        comision: costs.commission,
+        otros: costs.other,
+        logistica: allocation.allocations.get(shipment.id) ?? 0,
       })),
   };
 }

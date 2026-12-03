@@ -1,4 +1,9 @@
-import { assertNewOrderTime, configureCutoff, stampBusinessDates } from './operating-day.ts';
+import {
+  assertNewOrderTime,
+  configureCutoff,
+  recordBusinessDate,
+  stampBusinessDates,
+} from './operating-day.ts';
 import { prepareReportedLoss } from './reported-loss.ts';
 import { tankReading } from './tank-levels.ts';
 import { businessDay } from './business-date.ts';
@@ -794,7 +799,13 @@ export function salesByMethod(state: State, shiftId: ID) {
     ),
   );
 }
-export function locationBalance(state: State, locationId: string): number {
+export function locationBalance(
+  state: State,
+  locationId: string,
+  cutoff?: { before: string; month: string },
+): number {
+  const before = (at: string) => !cutoff || at < cutoff.before;
+  const inPeriod = (row: object) => !cutoff || recordBusinessDate(state, row).slice(0, 7) <= cutoff.month;
   return (
     (state.locations.find((x) => x.id === locationId)?.openingBalance ?? 0) +
     state.payments
@@ -802,6 +813,7 @@ export function locationBalance(state: State, locationId: string): number {
         (x) =>
           paymentMethod(x) === 'transfer' &&
           x.accountId === locationId &&
+          inPeriod(x) &&
           !state.shifts.some(
             (shift) => shift.id === x.shiftId && shift.operationsReview?.verifiedTransfers?.[x.id]?.missing,
           ),
@@ -809,14 +821,35 @@ export function locationBalance(state: State, locationId: string): number {
       .reduce((sum, x) => sum + x.amount, 0) +
     state.transfers
       .filter(
-        (x) => ['confirmed', 'disputed'].includes(x.status) && x.type === 'transfer' && x.to === locationId,
+        (x) =>
+          ['confirmed', 'disputed'].includes(x.status) &&
+          x.type === 'transfer' &&
+          x.to === locationId &&
+          before(x.confirmedAt ?? x.executedAt ?? x.at),
       )
-      .reduce((sum, x) => sum + (x.receivedAmount ?? x.amount), 0) -
+      .reduce(
+        (sum, x) =>
+          sum +
+          (x.receiptCorrection && !before(x.receiptCorrection.at)
+            ? x.receiptCorrection.previousAmount
+            : (x.receivedAmount ?? x.amount)),
+        0,
+      ) -
     state.transfers
-      .filter((x) => x.executedAt && x.from === locationId)
+      .filter(
+        (x) =>
+          x.from === locationId &&
+          ((x.executedAt && before(x.executedAt)) ||
+            (x.cancellation?.originalExecutedAt &&
+              before(x.cancellation.originalExecutedAt) &&
+              !before(x.cancellation.at))),
+      )
       .reduce((sum, x) => sum + x.amount, 0) -
     state.expenses
-      .filter((x) => x.status === 'approved' && x.source === 'treasury' && x.locationId === locationId)
+      .filter(
+        (x) =>
+          x.status === 'approved' && x.source === 'treasury' && x.locationId === locationId && inPeriod(x),
+      )
       .reduce((sum, x) => sum + x.amount, 0)
   );
 }
@@ -4509,6 +4542,7 @@ function applyCommandCore(
       assert(actor.id !== expenseCustodianId(state, expense), expenseCustodianMessage, 'FORBIDDEN');
       expense.status = p.approve === true ? 'approved' : 'rejected';
       expense.approvedBy = actor.id;
+      expense.decidedAt = receivedAt;
       if (expense.status === 'approved' && expense.source === 'personal')
         state.transfers.push({
           id: makeId('reimbursement'),

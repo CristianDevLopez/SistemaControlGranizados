@@ -3,10 +3,14 @@ import { articles, assert, cashExpected, eventId, locationBalance, money, quanti
 import { recordBusinessDate } from './operating-day.ts';
 import type { Expense, Request, Shipment, ShipmentLine, State } from './types.ts';
 import { candies, expenseCategories } from './v4-catalog.ts';
+import { canLinkLogistics, expenseParts } from './expense-parts.ts';
 import { v4Move, v4Note, type V4Context } from './v4-runtime.ts';
 
 export const expenseCorrectionLabels = {
   edit: 'Editar',
+  split: 'Repartir en categorías',
+  undo_split: 'Revertir desglose',
+  link_shipments: 'Vincular envíos',
   void: 'Anular',
   to_purchase: 'Convertir en compra',
   to_expense: 'Convertir en gasto',
@@ -78,6 +82,18 @@ function linesForPurchase(state: State, value: unknown, total: number) {
   return lines;
 }
 
+function shipmentLinks(state: State, input: unknown): string[] {
+  assert(
+    Array.isArray(input) &&
+      input.length <= 100 &&
+      input.every((id) =>
+        state.shipments.some((shipment) => shipment.id === id && shipment.status !== 'voided'),
+      ),
+    'Selecciona envíos disponibles.',
+  );
+  return [...new Set(input)];
+}
+
 export function planExpenseCorrection(state: State, target: Record<string, unknown>, now: string) {
   const action = target.operation as ExpenseCorrectionAction;
   assert(Object.hasOwn(expenseCorrectionLabels, action), 'Selecciona una corrección válida.');
@@ -103,6 +119,11 @@ export function planExpenseCorrection(state: State, target: Record<string, unkno
   assert(action !== 'to_expense' || (purchase && expense), 'Selecciona una compra con pago registrado.');
   assert(action !== 'to_purchase' || (expense && !purchase), 'Selecciona un gasto sin compra asociada.');
 
+  assert(
+    !expense?.splits?.length || !['to_expense', 'to_purchase'].includes(action),
+    'Revierte primero el desglose del gasto.',
+  );
+
   const originalAt = expense?.at ?? purchase!.at;
   const businessDate = recordBusinessDate(state, expense ?? purchase!);
   const nextExpense = expense ? { ...expense } : undefined;
@@ -120,6 +141,68 @@ export function planExpenseCorrection(state: State, target: Record<string, unkno
   for (const movement of contributions)
     inventory[movement.article] = (inventory[movement.article] ?? 0) - movement.quantity;
 
+  if (action === 'split') {
+    assert(expense && nextExpense && !purchase, 'Selecciona un gasto sin compra asociada.');
+    const rows = target.splits;
+    assert(Array.isArray(rows) && rows.length >= 2 && rows.length <= 20, 'Agrega entre 2 y 20 categorías.');
+    const previous = expenseParts(state, expense);
+    const categories = expenseCategories(state);
+    const parts = rows.map((row) => {
+      assert(row && typeof row === 'object', 'Revisa las categorías del desglose.');
+      const classification = categories.find(
+        (category) =>
+          category.name === row.category &&
+          category.active !== false &&
+          category.group !== 'Mercancía e insumos',
+      );
+      assert(classification, 'Selecciona una categoría activa de gasto.');
+      const notes =
+        row.notes === undefined ? undefined : shortText(row.notes, 'Detalle de la parte', 150, true);
+      return {
+        classification: structuredClone(classification),
+        amount: money(row.amount, 'Importe de la categoría'),
+        notes: notes || undefined,
+        shipmentIds: previous.find((part) => part.classification.name === classification.name)?.shipmentIds,
+      };
+    });
+    assert(
+      new Set(parts.map((part) => part.classification.name)).size === parts.length,
+      'Usa categorías diferentes.',
+    );
+    assert(
+      parts.reduce((sum, part) => sum + part.amount, 0) === expense.amount,
+      'El desglose debe sumar exactamente el pago original.',
+    );
+    // A split with a single eligible line can keep the original links if its category changed.
+    const eligible = parts.filter(canLinkLogistics);
+    const links =
+      previous.length === 1 && canLinkLogistics(previous[0]) ? previous[0].shipmentIds : undefined;
+    if (eligible.length === 1 && !eligible[0].shipmentIds?.length && links?.length)
+      eligible[0].shipmentIds = links;
+    nextExpense.splits = parts;
+  }
+  if (action === 'undo_split') {
+    assert(nextExpense?.splits?.length, 'El gasto no tiene un desglose vigente.');
+    delete nextExpense.splits;
+  }
+  if (action === 'link_shipments') {
+    assert(expense && nextExpense && !purchase, 'Selecciona un gasto sin compra asociada.');
+    const part = expenseParts(state, expense).find((line) => line.classification.name === target.category);
+    assert(part && canLinkLogistics(part), 'Solo se vinculan flete, transporte o comisión.');
+    const ids = shipmentLinks(state, target.shipmentIds);
+    assert(
+      ids.length !== (part.shipmentIds?.length ?? 0) || ids.some((id) => !part.shipmentIds?.includes(id)),
+      'No hay cambios para guardar.',
+    );
+    if (expense.splits?.length) {
+      nextExpense.splits = expense.splits.map((line) =>
+        line.classification.name === target.category ? { ...line, shipmentIds: ids } : line,
+      );
+    } else {
+      nextExpense.shipmentIds = ids;
+    }
+  }
+
   if (action === 'void' && nextExpense) nextExpense.status = 'voided';
   if (shouldVoidPurchase) nextPurchase!.status = 'voided';
   if (action === 'to_expense') {
@@ -130,6 +213,7 @@ export function planExpenseCorrection(state: State, target: Record<string, unkno
   if (action === 'edit' || action === 'to_expense' || action === 'to_purchase') {
     const isPurchase = action === 'to_purchase' || (action === 'edit' && !!purchase);
     if (nextExpense && (target.category !== undefined || action !== 'edit')) {
+      assert(!nextExpense.splits?.length, 'Cambia las categorías desde el desglose.');
       const category = expenseCategories(state).find(
         (item) =>
           item.name === target.category &&
@@ -139,7 +223,8 @@ export function planExpenseCorrection(state: State, target: Record<string, unkno
       assert(category, 'Selecciona una categoría activa del grupo correspondiente.');
       nextExpense.category = category.name;
       nextExpense.classification = structuredClone(category);
-      if (action !== 'edit') delete nextExpense.shipmentIds;
+      if (action !== 'edit' || !canLinkLogistics({ classification: category }))
+        delete nextExpense.shipmentIds;
     }
     if (action === 'edit') {
       const at = dateAt(target.at, originalAt, now);
@@ -158,18 +243,25 @@ export function planExpenseCorrection(state: State, target: Record<string, unkno
       if (nextPurchase) Object.assign(nextPurchase, { at, supplier, notes, evidenceId, businessDate });
       if (nextExpense && expense) {
         Object.assign(nextExpense, { at, supplier, notes, evidenceId });
-        if (target.amount !== undefined) nextExpense.amount = money(target.amount);
-        if (target.shipmentIds !== undefined) {
+        if (target.amount !== undefined) {
+          const amount = money(target.amount);
           assert(
-            !isPurchase &&
-              Array.isArray(target.shipmentIds) &&
-              target.shipmentIds.length <= 100 &&
-              target.shipmentIds.every((key) =>
-                state.shipments.some((row) => row.id === key && row.status !== 'voided'),
-              ),
-            'Selecciona compras o envíos disponibles.',
+            !expense.splits?.length || amount === expense.amount,
+            'Revierte el desglose antes de cambiar el pago.',
           );
-          nextExpense.shipmentIds = target.shipmentIds.length ? [...new Set(target.shipmentIds)] : undefined;
+          nextExpense.amount = amount;
+        }
+        // Older clients can still submit the shipment field in an edit.
+        if (target.shipmentIds !== undefined) {
+          const ids = shipmentLinks(state, target.shipmentIds);
+          assert(
+            !ids.length ||
+              (!isPurchase &&
+                !expense.splits?.length &&
+                canLinkLogistics(expenseParts(state, nextExpense)[0])),
+            'Solo se vinculan flete, transporte o comisión.',
+          );
+          if (!expense.splits?.length) nextExpense.shipmentIds = ids.length ? ids : undefined;
         }
         const source = target.source ?? expense.source;
         assert(

@@ -31,6 +31,26 @@ function readSnapshot(value: unknown) {
   return (value ?? {}) as Snapshot;
 }
 
+function shipmentNames(state: State, ids: string[]) {
+  return ids
+    .map((id) => {
+      const row = state.shipments.find((shipment) => shipment.id === id);
+      return row ? row.supplier + ' · ' + date(row.at) : id.slice(0, 8);
+    })
+    .join(' / ');
+}
+
+export function ExpenseSplitDetails({ expense }: { expense?: Expense }) {
+  const { state } = useApp().data!;
+  return expense?.splits?.map((part) => (
+    <small key={part.classification.name}>
+      {part.classification.name} · {money(part.amount)}
+      {part.notes && ' · ' + part.notes}
+      {!!part.shipmentIds?.length && ' · ' + shipmentNames(state, part.shipmentIds)}
+    </small>
+  ));
+}
+
 function SnapshotDetails({ title, value }: { title: string; value: Snapshot }) {
   const { state, profiles } = useApp().data!;
   const { expense, purchase } = value;
@@ -58,6 +78,10 @@ function SnapshotDetails({ title, value }: { title: string; value: Snapshot }) {
         {item.supplier} · {date(item.at)} · {payer} · {stateNames[item.status]}
       </p>
       {item.notes && <p>{item.notes}</p>}
+      <ExpenseSplitDetails expense={expense} />
+      {!expense?.splits?.length && !!expense?.shipmentIds?.length && (
+        <small>Envíos · {shipmentNames(state, expense.shipmentIds)}</small>
+      )}
       <p>
         Registró {profiles.find((row) => row.id === item.by)?.name ?? item.by}
         {expense?.approvedBy &&
@@ -279,7 +303,10 @@ function CorrectionDialog({ target, onClose }: { target: Target; onClose: () => 
   const [error, setError] = useState('');
   const fields: Field[] = [];
   const options: ExpenseCorrectionAction[] = ['edit', 'void'];
-  if (expense) options.push(isPurchase ? 'to_expense' : 'to_purchase');
+  const split = expense?.splits;
+  if (expense && !isPurchase) options.push('split');
+  if (split?.length) options.push('undo_split');
+  else if (expense) options.push(isPurchase ? 'to_expense' : 'to_purchase');
   if (operation === 'edit') {
     fields.push(
       { name: 'supplier', label: 'Proveedor', required: true, value: original.supplier },
@@ -296,29 +323,30 @@ function CorrectionDialog({ target, onClose }: { target: Target; onClose: () => 
       if (!category.options!.some((item) => item.value === expense.category)) {
         category.options!.unshift({ value: expense.category, label: expense.category });
       }
-      fields.push(
-        {
-          name: 'amount',
-          label: 'Monto pagado',
-          type: 'money',
-          required: true,
-          min: 1,
-          value: expense.amount,
-        },
-        category,
-        {
-          name: 'source',
-          label: 'Pagado con',
-          type: 'select',
-          required: true,
-          value: expense.source,
-          options: [
-            { value: 'cash', label: 'Caja del turno' },
-            { value: 'treasury', label: 'Cuenta o caja administrativa' },
-            { value: 'personal', label: 'Bolsillo de administrador' },
-          ],
-        },
-      );
+      if (!split?.length)
+        fields.push(
+          {
+            name: 'amount',
+            label: 'Monto pagado',
+            type: 'money',
+            required: true,
+            min: 1,
+            value: expense.amount,
+          },
+          category,
+        );
+      fields.push({
+        name: 'source',
+        label: 'Pagado con',
+        type: 'select',
+        required: true,
+        value: expense.source,
+        options: [
+          { value: 'cash', label: 'Caja del turno' },
+          { value: 'treasury', label: 'Cuenta o caja administrativa' },
+          { value: 'personal', label: 'Bolsillo de administrador' },
+        ],
+      });
       if (source === 'cash')
         fields.push({
           name: 'shiftId',
@@ -352,16 +380,25 @@ function CorrectionDialog({ target, onClose }: { target: Target; onClose: () => 
     );
     if (original.evidenceId)
       fields.push({ name: 'removePhoto', label: 'Quitar foto actual', type: 'checkbox' });
-    if (expense && !isPurchase) {
-      fields.push({
-        name: 'shipmentIds',
-        label: 'Compras o envíos vinculados',
-        type: 'multiselect',
-        value: expense.shipmentIds ?? [],
-        options: state.shipments
-          .filter((item) => item.status !== 'voided')
-          .map((item) => ({ value: item.id, label: item.supplier + ' · ' + date(item.at) })),
-      });
+  }
+  if (operation === 'split') {
+    for (let i = 0; i < lineCount; i++) {
+      fields.push(
+        {
+          ...categoryField(state, false, split?.[i]?.classification.name),
+          name: 'category' + i,
+          label: 'Categoría ' + (i + 1),
+        },
+        {
+          name: 'amount' + i,
+          label: 'Importe ' + (i + 1),
+          type: 'money',
+          required: true,
+          min: 1,
+          value: split?.[i]?.amount,
+        },
+        { name: 'partNotes' + i, label: 'Detalle ' + (i + 1) + ' (opcional)', value: split?.[i]?.notes },
+      );
     }
   }
   if (operation === 'to_purchase' || operation === 'to_expense') {
@@ -415,9 +452,14 @@ function CorrectionDialog({ target, onClose }: { target: Target; onClose: () => 
         shiftId: input.shiftId,
         notes: input.notes,
         evidenceId: input.evidenceId ?? (input.removePhoto ? null : undefined),
-        shipmentIds: input.shipmentIds,
       });
     }
+    if (operation === 'split')
+      payload.splits = Array.from({ length: lineCount }, (_, i) => ({
+        category: input['category' + i],
+        amount: input['amount' + i],
+        notes: input['partNotes' + i],
+      }));
     if (operation === 'to_purchase')
       payload.items = Array.from({ length: lineCount }, (_, i) => ({
         article: input['article' + i],
@@ -440,9 +482,10 @@ function CorrectionDialog({ target, onClose }: { target: Target; onClose: () => 
       setBusy(false);
     }
   };
-  const enteredTotal = Array.from(
-    { length: lineCount },
-    (_, i) => (Number(values['quantity' + i]) || 0) * (parseMoney(values['unitCost' + i]) ?? 0),
+  const enteredTotal = Array.from({ length: lineCount }, (_, i) =>
+    operation === 'split'
+      ? (parseMoney(values['amount' + i] ?? split?.[i]?.amount) ?? 0)
+      : (Number(values['quantity' + i]) || 0) * (parseMoney(values['unitCost' + i]) ?? 0),
   ).reduce((sum, amount) => sum + amount, 0);
   let plan: ReturnType<typeof planExpenseCorrection> | undefined;
   if (preview) {
@@ -458,11 +501,13 @@ function CorrectionDialog({ target, onClose }: { target: Target; onClose: () => 
         <label className="field">
           Corrección
           <select
+            aria-label="Corrección"
             value={operation}
             onChange={(event) => {
-              setOperation(event.target.value as ExpenseCorrectionAction);
+              const next = event.target.value as ExpenseCorrectionAction;
+              setOperation(next);
               setValues({});
-              setLineCount(1);
+              setLineCount(next === 'split' ? (split?.length ?? 2) : 1);
               setSource(expense?.source ?? 'cash');
               setPreview(undefined);
             }}
@@ -491,23 +536,24 @@ function CorrectionDialog({ target, onClose }: { target: Target; onClose: () => 
             onSubmit={async (input) => valueToPreview(input)}
             submit="Ver vista previa"
           >
-            {operation === 'to_purchase' && (
+            {(operation === 'to_purchase' || operation === 'split') && (
               <div>
                 <p>
-                  Artículos {money(enteredTotal)} · Monto del gasto {money(expense!.amount)}
+                  {operation === 'split' ? 'Desglose' : 'Artículos'} {money(enteredTotal)} · Monto del gasto{' '}
+                  {money(expense!.amount)}
                 </p>
                 <div className="button-row">
                   <button
                     type="button"
                     className="text-button"
-                    disabled={lineCount === 100}
+                    disabled={lineCount >= (operation === 'split' ? 20 : 100)}
                     onClick={() => setLineCount((n) => n + 1)}
                   >
-                    Agregar artículo
+                    {operation === 'split' ? 'Agregar categoría' : 'Agregar artículo'}
                   </button>
-                  {lineCount > 1 && (
+                  {lineCount > (operation === 'split' ? 2 : 1) && (
                     <button type="button" className="text-button" onClick={() => setLineCount((n) => n - 1)}>
-                      Quitar último artículo
+                      {operation === 'split' ? 'Quitar última categoría' : 'Quitar último artículo'}
                     </button>
                   )}
                 </div>
@@ -619,6 +665,7 @@ export function ShiftExpenseCorrections({ shiftId }: { shiftId: string }) {
         <div className="list-row" key={expense.id}>
           <span>
             {expense.category} · {expense.supplier} · {money(expense.amount)} · {stateNames[expense.status]}
+            <ExpenseSplitDetails expense={expense} />
           </span>
           <div className="button-row">
             {expense.evidenceId && <EvidenceButton id={expense.evidenceId} />}

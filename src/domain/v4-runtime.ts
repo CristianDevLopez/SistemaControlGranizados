@@ -1,3 +1,4 @@
+import { canLinkLogistics, expenseParts } from './expense-parts.ts';
 import { configurePurchases, logSupplierDownload } from './purchase-commands.ts';
 import { applyInventoryV5, openCandyPackage } from './v5-inventory.ts';
 import { compareRecordedOrder, matchingSyncRequests, markSyncMatched } from './sync-reconciliation.ts';
@@ -371,9 +372,15 @@ export function finishV4(before: State, state: State, command: Command, actor: A
       }
     }
     const ids = command.payload.shipmentIds;
-    if (Array.isArray(ids)) {
+    if (
+      Array.isArray(ids) &&
+      ids.length &&
+      !expense.shipmentId &&
+      canLinkLogistics(expenseParts(state, expense)[0])
+    ) {
       assert(
-        ids.every((id) => state.shipments.some((s) => s.id === id)),
+        ids.length <= 100 &&
+          ids.every((id) => state.shipments.some((s) => s.id === id && s.status !== 'voided')),
         'Envío desconocido.',
       );
       expense.shipmentIds = [...new Set(ids as string[])];
@@ -900,6 +907,7 @@ export function applyV4(ctx: V4Context): {
     case 'reclassify_expense': {
       const expense = state.expenses.find((e) => e.id === p.expenseId && e.status !== 'voided');
       assert(expense, 'Gasto desconocido.');
+      assert(!expense.splits?.length, 'Cambia las categorías desde el desglose.');
       if (p.expectedAmount !== undefined)
         assert(expense.amount === p.expectedAmount, 'El importe del gasto cambió. Revisa el registro.');
       const category = expenseCategories(state).find((c) => c.name === p.category && c.active !== false);
@@ -910,26 +918,42 @@ export function applyV4(ctx: V4Context): {
       v4Note(p.notes);
       expense.category = category.name;
       expense.classification = structuredClone(category);
+      if (!canLinkLogistics({ classification: category })) delete expense.shipmentIds;
+      expense.correctionVersion = (expense.correctionVersion ?? 0) + 1;
       if (p.shipmentIds !== undefined) {
         assert(
           Array.isArray(p.shipmentIds) &&
             p.shipmentIds.every((id: string) => state.shipments.some((s) => s.id === id)),
           'Compras o envíos desconocidos.',
         );
+        assert(
+          !p.shipmentIds.length || canLinkLogistics({ classification: category }),
+          'Solo se vinculan flete, transporte o comisión.',
+        );
         expense.shipmentIds = [...new Set<string>(p.shipmentIds)];
       }
       break;
     }
     case 'link_logistics': {
-      const expense = state.expenses.find((e) => e.id === p.expenseId && e.status !== 'voided');
-      assert(expense, 'Selecciona un gasto.');
+      const expense = state.expenses.find(
+        (e) => e.id === p.expenseId && ['approved', 'pending'].includes(e.status),
+      );
+      assert(expense && !expense.splits?.length, 'Selecciona un gasto sin desglose.');
+      assert(
+        canLinkLogistics(expenseParts(state, expense)[0]),
+        'Solo se vinculan flete, transporte o comisión.',
+      );
       v4Note(p.notes);
       assert(
         Array.isArray(p.shipmentIds) &&
-          p.shipmentIds.every((id: string) => state.shipments.some((s) => s.id === id)),
+          p.shipmentIds.length <= 100 &&
+          p.shipmentIds.every((id: string) =>
+            state.shipments.some((s) => s.id === id && s.status !== 'voided'),
+          ),
         'Envíos desconocidos.',
       );
       expense.shipmentIds = [...new Set<string>(p.shipmentIds)];
+      expense.correctionVersion = (expense.correctionVersion ?? 0) + 1;
       break;
     }
     case 'review_receipt':
