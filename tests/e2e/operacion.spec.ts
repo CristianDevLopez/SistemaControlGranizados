@@ -18,10 +18,11 @@ async function execute(
   type: CommandType,
   payload: Record<string, unknown>,
   actor = admin,
+  at = new Date().toISOString(),
 ) {
   const s = await snapshot(request);
   const command = cmd(type, payload, actor, {
-    at: new Date().toISOString(),
+    at,
     branchId: s.branch.id,
     shiftId: s.state.shifts.find((shift: any) => shift.status === 'open')?.id,
     configVersion: s.state.settings[0].version,
@@ -1383,5 +1384,90 @@ test('comparte un QR legible y canjea dos de tres cortesías sin consumir la sob
       await expect(page.getByRole('dialog')).toContainText(coupon.code);
   } finally {
     await cash.close();
+  }
+});
+
+test('V64-01 recupera gasto, remanente y propuesta anteriores en los avisos y permite resolverlos', async ({
+  page,
+  request,
+  browser,
+}) => {
+  const old = new Date(Date.now() - 5 * 86400000).toISOString();
+  await request.post('http://127.0.0.1:5180/reset', { data: { v63: true, now: old, shiftOpenedAt: old } });
+  const spent = await execute(
+    request,
+    'expense',
+    {
+      category: 'Personal por días (apoyo)',
+      source: 'treasury',
+      locationId: ids.location,
+      amount: 3400,
+      supplier: 'Proveedor ficticio',
+      notes: 'Gasto anterior ficticio',
+    },
+    admin,
+    old,
+  );
+  const sent = await execute(
+    request,
+    'execute_transfer',
+    { to: ids.location, amount: 3500, notes: 'Remanente ficticio', evidenceId: ids.photo },
+    cashier,
+    old,
+  );
+  const proposal = await execute(
+    request,
+    'v4',
+    { action: 'inventory_configure', deliveryDays: 5, safetyDays: 5 },
+    admin,
+    old,
+  );
+  await request.post('http://127.0.0.1:5180/test/time', { data: { at: new Date().toISOString() } });
+  await login(page, 'other@test.invalid');
+  const strip = page.getByRole('status', { name: 'Solicitudes pendientes' });
+  await strip.getByRole('button', { name: 'Gastos · 1', exact: true }).click();
+  const expense = page.locator('.request-card').filter({ hasText: 'Gasto anterior ficticio' });
+  await expect(expense).toContainText('Pendiente desde');
+  await expense.getByRole('button', { name: 'Aprobar', exact: true }).click();
+  await expect(strip.getByRole('button', { name: /Gastos/ })).toHaveCount(0);
+  await strip.getByRole('button', { name: 'Otros admins · 1', exact: true }).click();
+  const change = page.locator('.request-card').filter({ hasText: 'Configuración de inventario' });
+  await expect(change).toContainText('Pendiente desde');
+  await change.getByRole('button', { name: 'Aprobar', exact: true }).click();
+  await expect(strip.getByRole('button', { name: /Otros admins/ })).toHaveCount(0);
+  const context = await browser.newContext({ viewport: page.viewportSize() ?? undefined });
+  try {
+    const receiver = await context.newPage();
+    await login(receiver, 'admin@test.invalid');
+    await receiver
+      .getByRole('status', { name: 'Solicitudes pendientes' })
+      .getByRole('button', { name: 'Caja · 1', exact: true })
+      .click();
+    const transfer = receiver.locator('.request-card').filter({ hasText: 'Remanente ficticio' });
+    await expect(transfer).toContainText('Pendiente desde');
+    await transfer.getByRole('button', { name: 'Ver movimiento' }).click();
+    await receiver.getByRole('button', { name: 'Confirmar', exact: true }).click();
+    const form = receiver.getByRole('dialog', { name: 'Confirmar recepción' });
+    await form.getByLabel('Monto recibido').fill('3.500');
+    await form.getByRole('button', { name: 'Guardar', exact: true }).click();
+    await expect(form).toHaveCount(0);
+    await expect(receiver.getByRole('status', { name: 'Solicitudes pendientes' })).toHaveCount(0);
+    const { state } = await snapshot(request);
+    expect(state.expenses).toContainEqual(
+      expect.objectContaining({ id: spent.referenceId, status: 'approved', approvedBy: other.id }),
+    );
+    expect(state.transfers).toContainEqual(
+      expect.objectContaining({
+        id: sent.referenceId,
+        status: 'confirmed',
+        receivedAmount: 3500,
+        confirmedBy: admin.id,
+      }),
+    );
+    expect(state.requests).toContainEqual(
+      expect.objectContaining({ id: proposal.referenceId, status: 'approved' }),
+    );
+  } finally {
+    await context.close();
   }
 });

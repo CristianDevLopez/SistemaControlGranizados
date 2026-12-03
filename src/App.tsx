@@ -150,20 +150,15 @@ export function App() {
     pending = app.pending.filter((p) => p.status === 'pending').length + app.photosPending,
     conflicts = app.pending.filter((p) => p.status === 'conflict').length,
     blockers = outboxBlockers(app.pending);
-  const requestCount =
-    actor.role === 'admin'
-      ? adminRequests(state).filter((item) => item.pending).length
-      : employeeRequestCount(state);
-  const pendingByCategory =
-    actor.role === 'admin'
-      ? adminRequests(state).reduce<Partial<Record<keyof typeof requestCategories, number>>>(
-          (counts, item) => {
-            if (item.pending) counts[item.category] = (counts[item.category] ?? 0) + 1;
-            return counts;
-          },
-          {},
-        )
-      : {};
+  const adminPending = actor.role === 'admin' ? adminRequests(state).filter((entry) => entry.pending) : [];
+  const requestCount = actor.role === 'admin' ? adminPending.length : employeeRequestCount(state);
+  const pendingByCategory = adminPending.reduce<Partial<Record<keyof typeof requestCategories, number>>>(
+    (counts, entry) => {
+      counts[entry.category] = (counts[entry.category] ?? 0) + 1;
+      return counts;
+    },
+    {},
+  );
   const sessionActor = app.sessionActor ?? actor;
   const changeView = (role: Role | null) => {
     if (app.changeView(role)) {

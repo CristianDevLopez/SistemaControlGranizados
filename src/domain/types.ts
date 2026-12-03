@@ -751,7 +751,7 @@ export interface State {
     orderNumber?: string;
   })[];
   ownRequests?: Pick<Request, 'id' | 'type' | 'at' | 'status' | 'notes' | 'resolutionNotes'>[];
-  cashHandoffs?: Pick<Transfer, 'id' | 'to' | 'amount' | 'status' | 'notes'>[];
+  cashHandoffs?: (Pick<Transfer, 'id' | 'to' | 'amount' | 'status' | 'notes'> & { at?: string })[];
   sharedShift?: {
     id: ID;
     blocked: boolean;

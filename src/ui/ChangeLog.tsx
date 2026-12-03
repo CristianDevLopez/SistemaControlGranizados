@@ -1,3 +1,4 @@
+import { pendingSince } from '../domain/requests.ts';
 import { useEffect, useState } from 'react';
 import { permissionLabels } from '../domain/access.ts';
 import { articles, eventId } from '../domain/engine.ts';
@@ -232,7 +233,8 @@ export function ChangeRequestCard({ request }: { request: Request }) {
         </Badge>
       </div>
       <p>
-        {change.proposedBy.name} · {date(change.proposedBy.at)}
+        {change.proposedBy.name} ·{' '}
+        {(request.status === 'pending' && pendingSince(request.at)) || date(change.proposedBy.at)}
       </p>
       <Difference change={change} />
       {typeof change.command.payload.notes === 'string' && change.command.payload.notes.trim() && (

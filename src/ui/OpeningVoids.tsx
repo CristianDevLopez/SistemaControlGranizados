@@ -1,3 +1,4 @@
+import { pendingSince } from '../domain/requests.ts';
 import { useState } from 'react';
 import { inventoryOpenings } from '../domain/inventory.ts';
 import {
@@ -162,7 +163,7 @@ export function OpeningVoidReview({ request }: { request: Request }) {
       </p>
       <p>
         Solicitó: {profiles.find((p) => p.id === request.by)?.name ?? 'Responsable registrado'} ·{' '}
-        {date(request.at)}
+        {(request.status === 'pending' && pendingSince(request.at)) || date(request.at)}
       </p>
       <p>
         {request.status === 'pending'

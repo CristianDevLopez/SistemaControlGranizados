@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { requestLabels } from '../domain/requests.ts';
+import { pendingSince, requestLabels, transferPending } from '../domain/requests.ts';
 import type { State } from '../domain/types.ts';
 import { useApp } from '../lib/store.tsx';
 import { OwnClosing } from './OwnClosing.tsx';
@@ -10,7 +10,7 @@ export function employeeRequestCount(state: State) {
     (state.shiftReviewPrompt?.length ?? 0) +
     (state.ownPaymentChanges?.filter((item) => item.status === 'pending').length ?? 0) +
     (state.ownRequests?.filter((item) => item.status === 'pending').length ?? 0) +
-    (state.cashHandoffs?.filter((item) => ['requested', 'in_transit'].includes(item.status)).length ?? 0) +
+    (state.cashHandoffs?.filter((item) => transferPending(item.status)).length ?? 0) +
     state.shifts.filter(
       (shift) =>
         shift.status === 'requested' ||
@@ -41,7 +41,7 @@ export function EmployeeRequests({ onShift }: { onShift: () => void }) {
     <div className="page-stack">
       {opening?.status === 'requested' && (
         <Panel title="Solicitud de apertura de turno">
-          <p>Pendiente de autorización · {date(opening.requestedAt)}</p>
+          <p>Pendiente de autorización · {pendingSince(opening.requestedAt) || date(opening.requestedAt)}</p>
         </Panel>
       )}
       {audits && (
@@ -56,6 +56,7 @@ export function EmployeeRequests({ onShift }: { onShift: () => void }) {
           {state.cashHandoffs.map((item) => (
             <p key={item.id}>
               {item.notes} · {money(item.amount)} · {stateNames[item.status]}
+              {item.at && transferPending(item.status) && <small>{pendingSince(item.at)}</small>}
             </p>
           ))}
           <button className="button secondary" onClick={onShift}>
@@ -69,7 +70,7 @@ export function EmployeeRequests({ onShift }: { onShift: () => void }) {
             <div className="list-row" key={item.id}>
               <div>
                 {item.notes}
-                <small>{date(item.at)}</small>
+                <small>{pendingSince(item.at) || date(item.at)}</small>
               </div>
               <button className="button primary" disabled={!app.online} onClick={() => setPrompt(item)}>
                 Responder
@@ -91,7 +92,9 @@ export function EmployeeRequests({ onShift }: { onShift: () => void }) {
                 {'orderNumber' in item && item.orderNumber && <p>Pedido #{item.orderNumber}</p>}
                 <p>{item.notes}</p>
                 {item.resolutionNotes && <p>{item.resolutionNotes}</p>}
-                {item.at && <small>{date(item.at)}</small>}
+                {item.at && (
+                  <small>{(item.status === 'pending' && pendingSince(item.at)) || date(item.at)}</small>
+                )}
               </article>
             ))}
           </div>
