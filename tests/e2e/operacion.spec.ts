@@ -134,7 +134,8 @@ test('la corrección de inventario pide el saldo definitivo y el cuadre aplica e
 }) => {
   await login(page, 'admin@test.invalid');
   await nav(page, 'Inventario');
-  await page.getByRole('button', { name: 'Proponer corrección de inventario', exact: true }).first().click();
+  await page.getByRole('tab', { name: 'Saldos', exact: true }).click();
+  await page.getByRole('button', { name: 'Proponer corrección de inventario', exact: true }).click();
   const dialog = page.getByRole('dialog');
   await dialog.getByLabel('Artículo', { exact: false }).selectOption('coronita');
   await dialog.getByLabel('Cantidad final en inventario').fill('15');
