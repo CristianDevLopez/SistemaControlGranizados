@@ -50,17 +50,26 @@ const dayIndex = (day: string) => new Date(day + 'T12:00:00Z').getUTCDay();
 const week = () => Array<number>(7).fill(0);
 
 function weeklySales(state: State, at: string, today: string) {
+  const cutoff = Date.parse(at);
   const first = addDays(today, -27),
     result = new Map<string, number[]>();
   const sizes = new Map(state.sizes.map((s) => [s.id, s]));
   const observedDays = new Set(
     state.shifts
-      .filter((s) => s.openedAt && s.openedAt <= at && ['open', 'closed', 'provisional'].includes(s.status))
+      .filter(
+        (s) =>
+          s.openedAt &&
+          Date.parse(s.openedAt) <= cutoff &&
+          ['open', 'closed', 'provisional'].includes(s.status),
+      )
       .map((s) => shiftBusinessDate(state, s))
       .filter((d) => d >= first && d <= today),
   );
   for (const order of state.orders) {
-    if (!['paid', 'void_requested'].includes(order.status) || (order.paidAt ?? order.createdAt) > at)
+    if (
+      !['paid', 'void_requested'].includes(order.status) ||
+      Date.parse(order.paidAt ?? order.createdAt) > cutoff
+    )
       continue;
     const day = order.businessDate ?? recordBusinessDate(state, order);
     if (day < first || day > today) continue;
@@ -127,12 +136,14 @@ export function purchaseArticles(state: State): Article[] {
 }
 
 function recentPrices(state: State, at: string) {
-  const prices = new Map<string, { price: number; at: string }>();
+  const cutoff = Date.parse(at),
+    prices = new Map<string, { price: number; time: number }>();
   for (const s of state.shipments) {
-    if (s.at > at) continue;
+    const time = Date.parse(s.at);
+    if (time > cutoff) continue;
     for (const item of s.items) {
-      if (!prices.has(item.article) || s.at >= prices.get(item.article)!.at)
-        prices.set(item.article, { price: item.unitCost, at: s.at });
+      if (time >= (prices.get(item.article)?.time ?? -Infinity))
+        prices.set(item.article, { price: item.unitCost, time });
     }
   }
   return prices;
@@ -170,7 +181,9 @@ export function purchaseHistory(state: State, at: string) {
     articles = purchaseArticles(state);
   const measured = new Map(
     candyPerformance(state).map((p) => {
-      const samples = p.intervals.filter((i) => i.to <= at && i.sold > 0 && i.contents > 0);
+      const samples = p.intervals.filter(
+        (i) => Date.parse(i.to) <= Date.parse(at) && i.sold > 0 && i.contents > 0,
+      );
       return [
         p.presentationId,
         samples.length
@@ -180,12 +193,19 @@ export function purchaseHistory(state: State, at: string) {
     }),
   );
   // A candy can have several package sizes. Buy the most recent active presentation and use all available contents once.
+  const latestPackPrice = (presentationId: string, candyId: string) => {
+    const pack = prices.get(packageArticle(presentationId));
+    // Las compras anteriores a las presentaciones identificaban el paquete habitual por su dulce.
+    const legacy = presentationId === candyId ? prices.get(candyId) : undefined;
+    return legacy && legacy.time > (pack?.time ?? -Infinity) ? legacy : pack;
+  };
   const preferred = new Map<string, string>();
   for (const p of packs.filter((p) => p.active)) {
     const current = preferred.get(p.candyId);
     if (
       !current ||
-      (prices.get(packageArticle(p.id))?.at ?? '') > (prices.get(packageArticle(current))?.at ?? '')
+      (latestPackPrice(p.id, p.candyId)?.time ?? -Infinity) >
+        (latestPackPrice(current, p.candyId)?.time ?? -Infinity)
     )
       preferred.set(p.candyId, p.id);
   }
@@ -211,7 +231,7 @@ export function purchaseHistory(state: State, at: string) {
       balance += (balances[source] ?? 0) / settings.cupPackageUnits;
       factor = settings.cupPackageUnits / (1 + (config?.cupWastePercent ?? 4) / 100);
       const loosePrice = prices.get(source);
-      if (loosePrice && loosePrice.at > (prices.get(a.id)?.at ?? ''))
+      if (loosePrice && loosePrice.time > (prices.get(a.id)?.time ?? -Infinity))
         cost = loosePrice.price * settings.cupPackageUnits;
     } else if (a.group === 'candy') {
       const p = packs.find((p) => packageArticle(p.id) === a.id)!;
@@ -225,9 +245,7 @@ export function purchaseHistory(state: State, at: string) {
             ((balances[packageArticle(alt.id)] ?? 0) * alt.contents * (measured.get(alt.id) ?? 1)) / factor;
         }
       }
-      // Historic purchases identified a default candy package by its candy article.
-      const legacy = prices.get(p.candyId);
-      if (legacy && p.id === p.candyId && legacy.at > (prices.get(a.id)?.at ?? '')) cost = legacy.price;
+      cost = latestPackPrice(p.id, p.candyId)?.price ?? null;
     }
     const rates = (sales.get(source) ?? week()).map((n) => n / factor);
     return { ...a, balance, rates, unitCost: cost, measuredYield };

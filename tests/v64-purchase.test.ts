@@ -144,7 +144,11 @@ it('V64-04/05 · última compra y cantidades manuales alimentan costo, flete y a
     status: 'received' as const,
     notes: '',
   };
-  s.shipments = [{ ...shipment, at, items: [{ article: id, quantity: 1, unitCost: 21 }] }, shipment];
+  s.shipments = [
+    { ...shipment, at: '2026-12-02T14:30:00-05:00', items: [{ article: id, quantity: 1, unitCost: 21 }] },
+    { ...shipment, at: '2026-12-02T19:00:00Z' },
+    { ...shipment, at: '2026-12-02T16:00:00-05:00', items: [{ article: id, quantity: 1, unitCost: 42 }] },
+  ];
   expect(item(s, id).unitCost).toBe(21);
   const rows = purchasePlan(s, at, 8).rows;
   const overrides = Object.fromEntries(rows.map((r) => [r.id, 0]));
