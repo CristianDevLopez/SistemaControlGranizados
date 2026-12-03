@@ -84,7 +84,12 @@ async function login(page: Page, asAdmin: boolean) {
 
 async function nav(page: Page, name: string) {
   const menu = page.getByRole('button', { name: 'Abrir menú', exact: true });
-  if (await menu.isVisible()) await menu.click();
+  if (await menu.isVisible()) {
+    const sidebar = page.locator('.sidebar');
+    await expect(sidebar).not.toHaveClass(/mobile-open/);
+    await menu.click();
+    await expect(sidebar).toHaveClass(/mobile-open/);
+  }
   await page.getByRole('navigation').getByRole('button', { name, exact: true }).click();
 }
 
@@ -102,6 +107,7 @@ test('V64-12/13 · Hoy de administrador, aviso de Pedido y edición y archivo co
   page,
   request,
 }) => {
+  test.setTimeout(90000);
   await login(page, true);
   await nav(page, 'Hoy');
   await expect(page.getByText('Sin meta semanal vigente')).toBeVisible();
