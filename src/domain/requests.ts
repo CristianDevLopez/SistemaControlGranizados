@@ -1,6 +1,12 @@
-import { inRehearsalPeriod, rehearsalRequest, rehearsalShift } from './closing-archive.ts';
-import { countHasDifferences, countInventoryAdjustment } from './engine.ts';
-import { legacyOpeningNeedsReview, reviewCounts, shiftTransfers } from './turn-review.ts';
+import { addDays, businessDay } from './business-date.ts';
+import { inRehearsalPeriod, archivedRequest, rehearsalShift, shiftReviewPending } from './closing-archive.ts';
+import { countHasDifferences } from './engine.ts';
+import {
+  legacyOpeningNeedsReview,
+  pendingInventoryAudit,
+  reviewCounts,
+  shiftTransfers,
+} from './turn-review.ts';
 import type { Count, Expense, Payment, Request, Shift, State, Transfer } from './types.ts';
 
 export const requestCategories = {
@@ -57,11 +63,20 @@ export function shiftRequestLabel(shift: Shift) {
   return 'Revisión de apertura o arqueo';
 }
 
+export function pendingSince(at: string, today = businessDay()) {
+  const day = businessDay(at);
+  return day < addDays(today, -3) ? `Pendiente desde ${day}` : undefined;
+}
+
+export function transferPending(status: Transfer['status']) {
+  return status === 'requested' || status === 'in_transit' || status === 'disputed';
+}
+
 export function adminRequests(state: State) {
   const queue: InboxEntry[] = [];
   for (const item of state.requests) {
     if (item.merma) continue;
-    if (!rehearsalRequest(state, item))
+    if (!archivedRequest(state, item))
       queue.push({
         source: 'request',
         item,
@@ -80,17 +95,19 @@ export function adminRequests(state: State) {
       });
   }
   for (const item of state.shifts) {
-    if (item.closingArchive || rehearsalShift(state, item)) continue;
+    if (item.closingArchive) continue;
+    const historical = rehearsalShift(state, item);
     for (const payment of shiftTransfers(state, item)) {
+      const pending =
+        !item.operationsReview?.verifiedTransfers?.[payment.id] && item.closingReview?.status !== 'approved';
+      if (!pending && inRehearsalPeriod(state, payment.at)) continue;
       queue.push({
         source: 'sale_transfer',
         item: payment,
         shift: item,
         at: payment.at,
         category: 'payments',
-        pending:
-          !item.operationsReview?.verifiedTransfers?.[payment.id] &&
-          item.closingReview?.status !== 'approved',
+        pending,
       });
     }
     for (const count of reviewCounts(state, item)) {
@@ -102,25 +119,19 @@ export function adminRequests(state: State) {
         !countHasDifferences(count)
       )
         continue;
+      const pending = pendingInventoryAudit(state, item, count);
+      if (!pending && inRehearsalPeriod(state, count.at)) continue;
       queue.push({
         source: 'inventory_count',
         item: count,
         shift: item,
         at: count.at,
         category: 'operations',
-        pending:
-          !item.operationsReview?.countResolutions?.[count.id] && !countInventoryAdjustment(state, count.id),
+        pending,
       });
     }
-    const pending =
-      item.v4Reviews?.at(-1)?.status === 'pending' ||
-      item.status === 'requested' ||
-      item.closingReview?.status === 'pending' ||
-      item.closingReview?.status === 'returned' ||
-      item.blindClosing?.status === 'recount' ||
-      legacyOpeningNeedsReview(state, item) ||
-      ['review', 'audit', 'authorized', 'recount'].includes(item.blindOpening?.status ?? '');
-    if (pending || item.closingReview?.status === 'approved' || item.authorizedBy)
+    const pending = shiftReviewPending(item) || legacyOpeningNeedsReview(state, item);
+    if (pending || (!historical && (item.closingReview?.status === 'approved' || item.authorizedBy)))
       queue.push({
         source: 'shift',
         item,
@@ -130,22 +141,24 @@ export function adminRequests(state: State) {
       });
   }
   for (const item of state.transfers) {
-    if (!inRehearsalPeriod(state, item.at))
+    const pending = transferPending(item.status);
+    if (pending || !inRehearsalPeriod(state, item.at))
       queue.push({
         source: 'transfer',
         item,
         at: item.at,
-        pending: item.status === 'requested' || item.status === 'in_transit',
+        pending,
         category: item.type === 'reimbursement' ? 'expenses' : 'shifts',
       });
   }
   for (const item of state.expenses) {
-    if (!inRehearsalPeriod(state, item.at))
+    const pending = item.status === 'pending';
+    if (pending || !inRehearsalPeriod(state, item.at))
       queue.push({
         source: 'expense',
         item,
         at: item.at,
-        pending: item.status === 'pending',
+        pending,
         category: 'expenses',
       });
   }

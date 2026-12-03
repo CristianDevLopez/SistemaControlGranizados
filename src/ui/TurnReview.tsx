@@ -5,7 +5,7 @@ import { V4Closing } from './V4Closing.tsx';
 import { orderedFlavors } from '../domain/flavors.ts';
 import { useState } from 'react';
 import { businessDay, periodStart } from '../domain/business-date.ts';
-import { inRehearsalPeriod, rehearsalShift } from '../domain/closing-archive.ts';
+import { archivedRequest, archivedShiftReview, rehearsalShift } from '../domain/closing-archive.ts';
 import {
   compensatedInventory,
   approvedInventoryUpdatesSince,
@@ -110,7 +110,7 @@ export function TurnReview({ shiftId, onClose }: { shiftId?: string; onClose?: (
     .sort((a, b) => (b.openedAt ?? b.requestedAt).localeCompare(a.openedAt ?? a.requestedAt));
   const shift = state.shifts.find((item) => item.id === selected);
   const approvedCash = shift && reviewedClosingCashInDrawer(state, shift);
-  const archived = !!shift && (rehearsalShift(state, shift) || !!shift.closingArchive);
+  const archived = !!shift && archivedShiftReview(state, shift);
   const counts = shift ? reviewCounts(state, shift, archived || history === 'rehearsal') : [];
   const filteredCounts = counts.filter((count) => kind === 'all' || count.kind === kind);
   const counted =
@@ -606,7 +606,7 @@ export function TurnReview({ shiftId, onClose }: { shiftId?: string; onClose?: (
                 {state.requests
                   .filter(
                     (request) =>
-                      (archived || !inRehearsalPeriod(state, request.at)) &&
+                      (archived || !archivedRequest(state, request)) &&
                       ((request.openingVoid &&
                         [...state.bags, ...state.packages].some(
                           (b) => b.id === request.openingVoid!.openingId && b.shiftId === shift.id,

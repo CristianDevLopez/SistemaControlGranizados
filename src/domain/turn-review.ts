@@ -1,8 +1,9 @@
-import { inRehearsalPeriod, rehearsalShift } from './closing-archive.ts';
+import { inRehearsalPeriod, archivedShiftReview, shiftReviewPending } from './closing-archive.ts';
 import {
   cashExpected,
   closingPreview,
   countHasDifferences,
+  countInventoryAdjustment,
   currentPayments,
   paymentMethod,
   stockBalances,
@@ -17,6 +18,31 @@ export function shiftTransfers(state: State, shift: Shift) {
   );
 }
 
+export function pendingInventoryAudit(state: State, shift: Shift, count: Count) {
+  return (
+    count.kind === 'audit' &&
+    !count.global &&
+    !shift.blindOpening?.auditCountIds?.includes(count.id) &&
+    Object.keys(count.items).length > 0 &&
+    countHasDifferences(count) &&
+    !shift.operationsReview?.countResolutions?.[count.id] &&
+    !countInventoryAdjustment(state, count.id)
+  );
+}
+
+function pendingReviewCount(state: State, shift: Shift, count: Count) {
+  if (shift.closingArchive) return false;
+  if (pendingInventoryAudit(state, shift, count)) return true;
+  if (count.id === shift.openingCountId && !shift.blindOpening && !shift.operationsReview?.openingResolution)
+    return shift.closingReview?.status !== 'approved' && countHasDifferences(count);
+  return (
+    shiftReviewPending(shift) &&
+    (count.id === shift.openingCountId ||
+      count.id === shift.closingCountId ||
+      shift.blindOpening?.auditCountIds?.includes(count.id))
+  );
+}
+
 export function reviewCounts(state: State, shift: Shift, archived = false) {
   return state.counts
     .filter(
@@ -26,42 +52,33 @@ export function reviewCounts(state: State, shift: Shift, archived = false) {
           count.kind === 'opening' ||
           count.kind === 'closing' ||
           shift.blindOpening?.auditCountIds?.includes(count.id)) &&
-        (archived || !inRehearsalPeriod(state, count.at)),
+        (archived || !inRehearsalPeriod(state, count.at) || pendingReviewCount(state, shift, count)),
     )
     .sort((a, b) => a.at.localeCompare(b.at));
 }
 
 export function reviewIsPending(state: State, shift: Shift) {
-  if (shift.v4Reviews?.at(-1)?.status === 'pending') return true;
-  if (shift.closingArchive || rehearsalShift(state, shift)) return false;
-  if (shift.closingFlow && shift.closingReview?.status !== 'approved') return true;
-  if (['review', 'audit', 'authorized'].includes(shift.blindOpening?.status ?? '')) return true;
+  if (shift.closingArchive) return false;
+  if (shiftReviewPending(shift)) return true;
+  if (!archivedShiftReview(state, shift) && shift.closingFlow && shift.closingReview?.status !== 'approved')
+    return true;
   if (legacyOpeningNeedsReview(state, shift) || closingNeedsReview(state, shift)) return true;
   const counts = reviewCounts(state, shift);
-  if (
-    counts.some(
-      (count) =>
-        !count.global &&
-        count.kind === 'audit' &&
-        countHasDifferences(count) &&
-        !shift.operationsReview?.countResolutions?.[count.id],
-    )
-  )
-    return true;
+  if (counts.some((count) => pendingInventoryAudit(state, shift, count))) return true;
   if (
     state.requests.some(
       (request) =>
         request.type === 'difference' &&
         request.status === 'pending' &&
-        !inRehearsalPeriod(state, request.at) &&
         counts.some((count) => count.id === request.referenceId),
     )
   )
     return true;
   return (
-    shiftTransfers(state, shift).some(
-      (payment) => !shift.operationsReview?.verifiedTransfers?.[payment.id],
-    ) ||
+    (shift.closingReview?.status !== 'approved' &&
+      shiftTransfers(state, shift).some(
+        (payment) => !shift.operationsReview?.verifiedTransfers?.[payment.id],
+      )) ||
     state.requests.some(
       (request) =>
         request.type === 'payment_change' &&
