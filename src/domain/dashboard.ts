@@ -81,15 +81,17 @@ export function dashboardData(state: State, filter: DashboardFilter) {
     (p) => matchesShift(p.shiftId) && inRange(dated(p)),
   );
   const refunds = payments.filter((p) => p.amount < 0).reduce((n, p) => n - p.amount, 0);
-  const expenses = state.expenses
-    .filter(
-      (e) =>
-        e.status === 'approved' &&
-        e.classification?.nature !== 'Inversión' &&
-        matchesShift(e.shiftId) &&
-        inRange(dated(e)),
-    )
-    .reduce((n, e) => n + e.amount, 0);
+  const approvedOutlays = state.expenses.filter(
+    (e) =>
+      e.status === 'approved' &&
+      e.classification?.nature !== 'Inversión' &&
+      matchesShift(e.shiftId) &&
+      inRange(dated(e)),
+  );
+  const purchases = approvedOutlays
+    .filter((item) => item.shipmentId || item.classification?.group === 'Mercancía e insumos')
+    .reduce((sum, item) => sum + item.amount, 0);
+  const expenses = approvedOutlays.reduce((sum, item) => sum + item.amount, 0) - purchases;
   const losses = state.requests.filter(
     (r) => currentMerma(state, r) && matchesShift(r.merma!.shiftId) && inRange(dated(r)),
   );
@@ -256,6 +258,7 @@ export function dashboardData(state: State, filter: DashboardFilter) {
     methods,
     refunds,
     expenses,
+    purchases,
     lossCost,
     lossRecovered,
     netLoss: lossCost - lossRecovered,

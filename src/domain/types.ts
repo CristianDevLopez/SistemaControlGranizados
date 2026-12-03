@@ -234,7 +234,15 @@ export interface Shift {
   v5GlobalStatus?: 'counting' | 'review' | 'approved';
   v5GlobalRequestId?: ID;
   handoffDifferences?: Record<ID, number>;
-  cashCorrections?: { eventId: ID; at: string; by: ID; orderId: ID; expected: number; difference: number }[];
+  cashCorrections?: {
+    eventId: ID;
+    at: string;
+    by: ID;
+    orderId?: ID;
+    expenseId?: ID;
+    expected: number;
+    difference: number;
+  }[];
   v4ClosingStarted?: boolean;
   v4EmployeeAdjusted?: boolean;
   v4Reviews?: import('./v4-types.ts').ClosingProposal[];
@@ -395,6 +403,9 @@ export interface ShipmentLine {
   unitCost: number;
 }
 export interface Shipment {
+  businessDate?: string;
+  correctionVersion?: number;
+  directPurchase?: boolean;
   id: ID;
   by: ID;
   from: 'Medellín' | 'Tarazá';
@@ -403,7 +414,7 @@ export interface Shipment {
   expenseId?: ID;
   evidenceId?: ID;
   at: string;
-  status: 'in_transit' | 'partial' | 'received';
+  status: 'in_transit' | 'partial' | 'received' | 'voided';
   notes: string;
 }
 export interface Receipt {
@@ -423,6 +434,8 @@ export interface Receipt {
   notes: string;
 }
 export interface Expense {
+  correctionVersion?: number;
+  cashAt?: string;
   businessDate?: string;
   classification?: import('./v4-types.ts').ExpenseCategory;
   shipmentIds?: ID[];
@@ -437,7 +450,7 @@ export interface Expense {
   notes: string;
   evidenceId?: ID;
   shiftId?: ID;
-  status: 'pending' | 'approved' | 'rejected';
+  status: 'pending' | 'approved' | 'rejected' | 'voided';
   approvedBy?: ID;
   shipmentId?: ID;
 }
@@ -590,6 +603,13 @@ export interface ChangeVote {
   at: string;
 }
 export interface ChangeRecord {
+  expenseCorrection?: {
+    operation: import('./expense-correction.ts').ExpenseCorrectionAction;
+    businessDate: string;
+    reason: string;
+    inventoryTiming?: import('./expense-correction.ts').ExpenseInventoryTiming;
+    stockAt?: string;
+  };
   kind: CommandType;
   label: string;
   before: Record<string, unknown> | null;

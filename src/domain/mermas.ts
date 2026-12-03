@@ -32,9 +32,12 @@ export function mermaDate(state: State, request: Request): string {
 }
 
 export function currentMerma(state: State, request: Request) {
+  const receiptId = request.merma?.receiptId;
+  const shipmentId = receiptId && state.receipts.find((row) => row.id === receiptId)?.shipmentId;
   return (
     !!request.merma &&
     !request.merma.superseded &&
+    (!shipmentId || !state.shipments.some((row) => row.id === shipmentId && row.status === 'voided')) &&
     inLossPeriod(state, request.merma.posterior ? request.at : mermaDate(state, request))
   );
 }

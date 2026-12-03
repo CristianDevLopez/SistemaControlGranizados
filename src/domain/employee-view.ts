@@ -65,7 +65,9 @@ export function turnMoneyCards(state: State, shift: Shift) {
   for (const account of state.locations)
     if (Object.hasOwn(salesTotals.byAccount, account.id) && !closingAccounts.has(account.id))
       methods.push({ id: `transfer:${account.id}`, account });
-  const expenses = state.expenses.filter((item) => item.shiftId === shift.id && item.status !== 'rejected');
+  const expenses = state.expenses.filter(
+    (item) => item.shiftId === shift.id && (item.status === 'approved' || item.status === 'pending'),
+  );
   const handoffs = state.transfers.filter(
     (item) =>
       item.status !== 'cancelled' &&
@@ -296,7 +298,7 @@ export function employeeView(full: State, actor: Actor): State {
     syncReviews.filter((request) => request.status === 'pending').map((request) => request.id);
   if (settings.v4Enabled && hasPermission(actor, 'inventory')) {
     safe.shipments = full.shipments
-      .filter((s) => s.status !== 'received')
+      .filter((s) => s.status === 'in_transit' || s.status === 'partial')
       .map((s) => ({
         ...s,
         by: '',
@@ -346,7 +348,7 @@ export function employeeView(full: State, actor: Actor): State {
       if (hasPermission(actor, 'inventory')) {
         if (!settings.v4Enabled)
           safe.shipments = full.shipments
-            .filter((item) => item.status !== 'received')
+            .filter((item) => item.status === 'in_transit' || item.status === 'partial')
             .map(({ id, from, supplier, at, status }) => ({
               id,
               from,
@@ -497,7 +499,11 @@ export function employeeView(full: State, actor: Actor): State {
               ? cashExpected(full, shift.id)
               : undefined,
           expenses: full.expenses
-            .filter((expense) => expense.shiftId === shift.id && expense.status !== 'rejected')
+            .filter(
+              (expense) =>
+                expense.shiftId === shift.id &&
+                (expense.status === 'approved' || expense.status === 'pending'),
+            )
             .reduce((total, expense) => total + expense.amount, 0),
           handoffs: full.transfers
             .filter((transfer) => transfer.from === `cash:${shift.id}`)

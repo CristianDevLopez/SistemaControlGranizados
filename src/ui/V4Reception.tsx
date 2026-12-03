@@ -21,7 +21,7 @@ export function V4Reception() {
       a.name + (candies(state).some((c) => c.id === a.id) ? ' (bolsas)' : ''),
     ]),
   );
-  const waiting = state.shipments.filter((s) => s.status !== 'received');
+  const waiting = state.shipments.filter((s) => s.status === 'in_transit' || s.status === 'partial');
   const remaining = (s: Shipment, article: string) =>
     Math.max(
       0,

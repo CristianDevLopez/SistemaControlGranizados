@@ -1,3 +1,5 @@
+import { ExpenseCorrectionReview } from './ExpenseCorrections.tsx';
+import { isExpenseCorrection } from '../domain/expense-correction.ts';
 import { pendingSince } from '../domain/requests.ts';
 import { useEffect, useState } from 'react';
 import { permissionLabels } from '../domain/access.ts';
@@ -199,6 +201,14 @@ export function Difference({ change }: { change: Pick<ChangeRecord, 'before' | '
 }
 
 export function ChangeRequestCard({ request }: { request: Request }) {
+  return isExpenseCorrection(request) ? (
+    <ExpenseCorrectionReview request={request} />
+  ) : (
+    <StandardChangeRequestCard request={request} />
+  );
+}
+
+function StandardChangeRequestCard({ request }: { request: Request }) {
   const app = useApp();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
