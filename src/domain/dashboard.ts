@@ -1,4 +1,6 @@
-import { recordBusinessDate, shiftBusinessDate, inOperatingGoal } from './operating-day.ts';
+import { recordBusinessDate, shiftBusinessDate } from './operating-day.ts';
+import { goalOccurrences } from './goals.ts';
+import { saleCups, saleHour } from './today.ts';
 import type { Order, State } from './types.ts';
 import { currentMerma } from './mermas.ts';
 import { currentPayments, isSale, paymentTotals, salePayments } from './payment-methods.ts';
@@ -8,11 +10,6 @@ import { addDays, businessDay, rangeError } from './business-date.ts';
 export { addDays, businessDay, rangeError } from './business-date.ts';
 
 const DAY = 86400000;
-const hourFormatter = new Intl.DateTimeFormat('en-GB', {
-  timeZone: 'America/Bogota',
-  hour: '2-digit',
-  hourCycle: 'h23',
-});
 
 export type DashboardPeriod = 'today' | 'week' | 'month' | 'year' | 'custom';
 export interface DashboardFilter {
@@ -116,6 +113,8 @@ export function dashboardData(state: State, filter: DashboardFilter) {
     { key: string; name: string; size: string; units: number; amount: number }
   >();
   const hours = Array.from({ length: 24 }, (_, hour) => ({ hour, amount: 0, tickets: 0 }));
+  const goalSales = new Map<string, { amount: number; cups: number }>();
+  const sizeCups = new Map(state.sizes.map((size) => [size.id, size.cups]));
   const catalog = orderedFlavors(state.flavors);
   const flavorNames = new Map(catalog.map((f) => [f.id, f.name]));
   const flavorRanks = new Map(catalog.map(({ id }, index) => [id, index]));
@@ -136,7 +135,7 @@ export function dashboardData(state: State, filter: DashboardFilter) {
     bucket.amount += o.total;
     bucket.tickets++;
     bucket.units += o.lines.reduce((n, l) => n + l.quantity, 0);
-    const hour = Number(hourFormatter.format(new Date(o.paidAt!)));
+    const hour = saleHour(o.paidAt!);
     hours[hour].amount += o.total;
     hours[hour].tickets++;
     const shiftOrders = shifts.get(o.shiftId) ?? [];
@@ -201,14 +200,26 @@ export function dashboardData(state: State, filter: DashboardFilter) {
     })),
   ];
   const issues = state.orders.filter((o) => matchesShift(o.shiftId) && inRange(dated(o)));
-  const goals = filter.shiftId
-    ? []
-    : state.goals
-        .filter((g) => Date.parse(g.startsAt) < end && Date.parse(g.endsAt) > start)
-        .map((g) => ({
-          ...g,
-          actual: summarizeSales(state.orders.filter((o) => isSale(o) && inOperatingGoal(state, o, g))),
-        }));
+  const occurrences = filter.shiftId ? [] : goalOccurrences(state.goals, filter.from, filter.to);
+  if (occurrences.length) {
+    for (const order of state.orders) {
+      if (!isSale(order)) continue;
+      const day = recordBusinessDate(state, order);
+      const totals = goalSales.get(day) ?? { amount: 0, cups: 0 };
+      totals.amount += order.total;
+      totals.cups += saleCups(order, sizeCups);
+      goalSales.set(day, totals);
+    }
+  }
+  const goals = occurrences.map((goal) => {
+    const actual = { amount: 0, cups: 0 };
+    for (const [day, totals] of goalSales) {
+      if (day < goal.from || day > goal.to) continue;
+      actual.amount += totals.amount;
+      actual.cups += totals.cups;
+    }
+    return { ...goal, actual };
+  });
   const summary = summarizeSales(sales);
   const ranked = (map: typeof sizes) =>
     Array.from(map, ([key, bucket]) => ({ key, ...bucket })).sort(

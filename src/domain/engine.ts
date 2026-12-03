@@ -1,7 +1,9 @@
-import { assertNewOrderTime, configureCutoff, stampBusinessDates } from './operating-day.ts';
+import { assertNewOrderTime, configureCutoff, operatingDay, stampBusinessDates } from './operating-day.ts';
 import { prepareReportedLoss } from './reported-loss.ts';
 import { tankReading } from './tank-levels.ts';
-import { businessDay } from './business-date.ts';
+import { addDays, businessDay, periodStart } from './business-date.ts';
+import { goalDates, goalTerms } from './goals.ts';
+import { updateTodayCups } from './today.ts';
 import { compareRecordedOrder, matchingSyncRequests, markSyncMatched } from './sync-reconciliation.ts';
 import {
   presentations,
@@ -913,6 +915,7 @@ export function applyCommand(
   const result = applyChangeApproval(original, command, actor, receivedAt, access, applyCommandCore);
   finishV4(original, result.state, command, actor, receivedAt);
   stampBusinessDates(original, result.state);
+  updateTodayCups(original, result.state);
   return result;
 }
 
@@ -5038,20 +5041,66 @@ function applyCommandCore(
     }
     case 'save_goal': {
       admin(actor);
+      const existing =
+        p.goalId === undefined
+          ? undefined
+          : required(
+              state.goals.find((g) => g.id === id(p.goalId)),
+              'Meta',
+            );
+      if (existing) {
+        assert(!existing.archive, 'La meta está archivada.');
+        assert(
+          p.goalRevision === (existing.history?.length ?? 0),
+          'La meta cambió. Abre de nuevo el formulario.',
+        );
+      }
+      if (p.action === 'archive') {
+        assert(existing, 'Selecciona la meta que quieres archivar.');
+        existing.archive = { by: actor.id, at: receivedAt };
+        ref = existing.id;
+        break;
+      }
       const startsAt = isoDate(p.startsAt, 'Fecha del período'),
         endsAt = isoDate(p.endsAt, 'Fecha del período');
       assert(['week', 'month'].includes(p.period) && endsAt > startsAt, 'Período inválido.');
-      ref = makeId('goal');
-      state.goals.push({
-        id: ref,
+      assert(p.repeatWeekly === undefined || typeof p.repeatWeekly === 'boolean', 'Repetición inválida.');
+      const repeatWeekly = p.repeatWeekly === true;
+      const weekFrom = periodStart(operatingDay(state.settings[0], receivedAt), 'week');
+      const { from, to } = goalDates({ startsAt, endsAt });
+      if (repeatWeekly) {
+        assert(
+          p.period === 'week' && from === periodStart(from, 'week') && to === addDays(from, 6),
+          'La primera semana debe empezar un lunes y terminar el domingo.',
+        );
+        assert(
+          !state.goals.some((g) => g.id !== existing?.id && !g.archive && g.repeatWeekly),
+          'Ya existe una meta semanal repetida. Edita o archiva esa meta para continuar.',
+        );
+      }
+      const terms = {
         period: p.period,
         startsAt,
         endsAt,
         cups: quantity(p.cups, 'Meta en vasos', 1000000, true),
         amount: money(p.amount, 'Meta en pesos', true),
-        by: actor.id,
-        at: receivedAt,
-      });
+        repeatWeekly,
+        repeatFrom: repeatWeekly ? (existing && weekFrom > from ? weekFrom : from) : undefined,
+      };
+      if (existing) {
+        (existing.history ??= []).push({
+          before: goalTerms(existing),
+          after: terms,
+          by: actor.id,
+          at: receivedAt,
+          weekFrom,
+        });
+        Object.assign(existing, terms);
+        ref = existing.id;
+      } else {
+        ref = makeId('goal');
+        state.goals.push({ ...terms, id: ref, by: actor.id, at: receivedAt });
+      }
       break;
     }
     case 'register_attachment': {
@@ -5142,8 +5191,8 @@ function applyCommandCore(
   };
 }
 
-export function redactState(full: State, actor: Actor): State {
-  if (actor.role !== 'admin') return structuredClone(employeeView(full, actor));
+export function redactState(full: State, actor: Actor, at?: string): State {
+  if (actor.role !== 'admin') return structuredClone(employeeView(full, actor, at));
   const state = structuredClone(full);
   state.orders = state.orders.filter((order) => order.cashHandoff !== 'draft' || order.sellerId === actor.id);
   for (const transfer of state.transfers) {
