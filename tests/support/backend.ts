@@ -2,7 +2,7 @@ import { PGlite } from '@electric-sql/pglite';
 import { readFile, readdir } from 'node:fs/promises';
 import type { Session } from '@supabase/supabase-js';
 import type { AuthIdentity, Backend, DeviceSecret } from '../../src/server/backend.ts';
-import type { CounterScope, StateChanges } from '../../src/server/counter-state.ts';
+import type { CounterScope, CounterSnapshot, StateChanges } from '../../src/server/counter-state.ts';
 import { COLLECTIONS, type Command, type Profile, type Result, type State } from '../../src/domain/types.ts';
 import { sha256, pinHash } from '../../src/server/crypto.ts';
 import { admin, other, cashier, support, owner, ids, fixture } from './fixture.ts';
@@ -171,12 +171,21 @@ export class PgBackend implements Backend {
     return (await this.security('revision')).revision as number;
   }
   async loadCounter(scope: CounterScope) {
-    return (
-      await this.db.query<{ value: { state: StateChanges; revision: number } }>(
-        'select public.dexter_branch_read_counter(coalesce($1,private.legacy_branch()),$2) as value',
-        [this.branchId ?? null, scope],
-      )
-    ).rows[0].value;
+    const read = async (name: string) =>
+      (
+        await this.db.query<{ value: CounterSnapshot }>(
+          `select public.${name}(coalesce($1,private.legacy_branch()),$2) as value`,
+          [this.branchId ?? null, scope],
+        )
+      ).rows[0].value;
+    if (scope.checkout) {
+      try {
+        return await read('dexter_branch_read_checkout');
+      } catch (error) {
+        if ((error as { code?: string }).code !== '42883') throw error;
+      }
+    }
+    return read('dexter_branch_read_counter');
   }
   async receipt(id: string) {
     const r = await this.db.query<any>(

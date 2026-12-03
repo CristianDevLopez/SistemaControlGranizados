@@ -2,6 +2,7 @@ import { id, syncOrderId } from '../domain/engine.ts';
 import { COLLECTIONS, type Collection, type Command, type State } from '../domain/types.ts';
 
 export type StateChanges = Partial<Pick<State, Collection>>;
+export type CounterSnapshot = { state: StateChanges; revision: number; checkoutContext?: boolean };
 
 const counterCommands = new Set<Command['type']>([
   'create_order',
@@ -45,7 +46,9 @@ export function counterScope(command: Command) {
   const checkout = command.type === 'pay' || command.type === 'redeem_coupon';
   const codes =
     checkout && Array.isArray(payload.codes)
-      ? payload.codes.slice(0, 10).flatMap((code) => (typeof code === 'string' ? [code.trim()] : []))
+      ? payload.codes
+          .slice(0, 10)
+          .flatMap((code) => (typeof code === 'string' ? [code.trim().toUpperCase()] : []))
       : [];
   return {
     commandId: command.id,
@@ -62,15 +65,15 @@ export function counterScope(command: Command) {
 
 export type CounterScope = NonNullable<ReturnType<typeof counterScope>>;
 
-export function counterNeedsFullState(state: StateChanges, scope: CounterScope) {
+export function counterNeedsFullState({ state, checkoutContext }: CounterSnapshot, scope: CounterScope) {
+  if (!scope.checkout || checkoutContext) return false;
   return (
-    (scope.checkout && state.settings?.[0]?.v4Enabled === true) ||
-    (scope.checkout &&
-      state.orders?.some(
-        (order) =>
-          order.id === scope.orderId &&
-          (order.paymentCredit !== undefined || order.replacesId || order.carriedCouponFromId),
-      ))
+    state.settings?.[0]?.v4Enabled === true ||
+    state.orders?.some(
+      (order) =>
+        order.id === scope.orderId &&
+        (order.paymentCredit !== undefined || order.replacesId || order.carriedCouponFromId),
+    )
   );
 }
 

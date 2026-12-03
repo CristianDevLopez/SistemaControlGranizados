@@ -131,6 +131,8 @@ En producción, el contexto inicial agregado midió 50.528 bytes y el contexto s
 
 ### Seguimiento de Supabase Free
 
+El [informe de transferencia de v6.4](EGRESS-V64.md) detalla el perfil por operación, la medición diaria de las 15:00 de Colombia y la decisión del 26 de diciembre de 2026.
+
 La medición inicial del panel del 29 de noviembre muestra 7,269 GB en el ciclo 9 de noviembre–9 de diciembre. El panel puede retrasar su actualización hasta una hora. Los agregados y la medición del panel se conservan en `.local/egress-monitoring`. Ejecutar `supabase db query --linked --file scripts/measure-egress.sql` para obtener fecha, pedidos, lecturas completas, lecturas del mostrador y salud reciente del programador. Comparar contadores únicamente si `stats_reset` coincide. Las fechas se interpretan en Colombia.
 
 Se creó el seguimiento local `medir-consumo-de-dexter-free` en este hilo, a las 15:00 de Colombia, con cuatro ejecuciones: una base y tres intervalos diarios. Requiere que el equipo y la aplicación puedan ejecutar la automatización. Se consultará el panel con el perfil Edge CritianDevLopez. Si falta alguna muestra, registrarla como faltante y ampliar la observación sin inventar resultados. La meta es un promedio máximo de 130 MB/día y una proyección máxima de 4 GB por ciclo. Si reaparecen lecturas completas periódicas sin actividad, corregir su causa. Tras tres jornadas comparables, si se supera la meta, implementar la segunda entrega autorizada: sincronización incremental compatible, retiradas de registros visibles, recuperación completa y cobros v4 acotados con equivalencia probada. Si cumple, conservar la versión y pasar a revisión semanal. El consumo mensual real queda pendiente de estas mediciones.

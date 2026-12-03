@@ -1,6 +1,7 @@
 import type { Session, SupabaseClient } from '@supabase/supabase-js';
 import type { Command, Device, Profile, Result, State } from '../domain/types.ts';
-import type { CounterScope, StateChanges } from './counter-state.ts';
+import type { CounterScope, CounterSnapshot, StateChanges } from './counter-state.ts';
+import { counterState } from './counter-state.ts';
 import {
   applyRawDelta,
   changedIds,
@@ -29,7 +30,11 @@ export interface Backend {
   devices(): Promise<DeviceSecret[]>;
   saveDevice(device: DeviceSecret): Promise<void>;
   setPrimary(id: string): Promise<void>;
-  loadSync?(since: number): Promise<{ state: State; revision: number; changedIds: Record<string, string[]> }>;
+  loadSync?(
+    since: number,
+    staff?: boolean,
+  ): Promise<{ state: State; revision: number; changedIds: Record<string, string[]> }>;
+  loadStaffSnapshot?(): Promise<RawSnapshot>;
   loadHistory?(
     before?: number,
     limit?: number,
@@ -39,7 +44,7 @@ export interface Backend {
     nextBefore?: number;
   }>;
   load(): Promise<{ state: State; revision: number }>;
-  loadCounter(scope: CounterScope): Promise<{ state: StateChanges; revision: number }>;
+  loadCounter(scope: CounterScope): Promise<CounterSnapshot>;
   revision(): Promise<number>;
   receipt(id: string): Promise<{ actorId: string; result: Result } | null>;
   commit(revision: number, command: Command, state: StateChanges, result: Result): Promise<Result>;
@@ -179,21 +184,37 @@ export class SupabaseBackend implements Backend {
       ),
     ) as RawDelta;
   }
-  private async rawSnapshot(): Promise<RawSnapshot> {
-    const targetRevision = await this.revision();
+  private hasWarmFullSnapshot() {
     const entry = this.rawCache.peek(this.cacheKey());
+    return !!entry?.snapshot && Date.now() - entry.loadedAt <= RAW_CACHE_TTL_MS;
+  }
+  private async readStaffView(bootstrap: boolean): Promise<RawSnapshot> {
+    const result = await this.client.rpc('dexter_branch_read_staff_view', {
+      p_branch: this.branchId,
+      p_bootstrap: bootstrap,
+    });
+    if (result.error?.code === 'PGRST202') return this.readRawState();
+    const raw = checked(result) as RawSnapshot;
+    return { revision: raw.revision, state: counterState(raw.state) };
+  }
+  private async rawSnapshot(staff = false): Promise<RawSnapshot> {
+    const scoped = staff && !!this.branchId && !this.hasWarmFullSnapshot();
+    const key = scoped ? 'staff:' + this.cacheKey() : this.cacheKey();
+    const reload = () => (scoped ? this.readStaffView(false) : this.readRawState());
+    const targetRevision = await this.revision();
+    const entry = this.rawCache.peek(key);
     const usable =
       !!entry?.snapshot &&
       Date.now() - entry.loadedAt <= RAW_CACHE_TTL_MS &&
       entry.snapshot.revision <= targetRevision;
-    return this.rawCache.resolve(this.cacheKey(), async (previous) => {
+    return this.rawCache.resolve(key, async (previous) => {
       if (usable && previous) {
         if (previous.revision === targetRevision) return previous;
         const delta = await this.readRawDelta(previous.revision);
-        if (delta.revision < previous.revision) return this.readRawState();
+        if (delta.revision < previous.revision) return reload();
         return applyRawDelta(previous, delta);
       }
-      return this.readRawState();
+      return reload();
     });
   }
   private async enrich(raw: RawSnapshot) {
@@ -203,7 +224,7 @@ export class SupabaseBackend implements Backend {
       ...a,
       ...uploads.find((u: any) => u.id === a.id),
     }));
-    const dispatch = await this.security('notification_status');
+    const dispatch = state.notifications.length ? await this.security('notification_status') : [];
     state.notifications = state.notifications.map((n: any) => ({
       ...n,
       ...dispatch.find((d: any) => d.id === n.id),
@@ -213,13 +234,22 @@ export class SupabaseBackend implements Backend {
   async load() {
     return this.enrich(await this.rawSnapshot());
   }
-  async loadSync(since: number) {
-    let raw = await this.rawSnapshot();
+  async loadStaffSnapshot() {
+    if (!this.branchId || this.hasWarmFullSnapshot()) return this.load();
+    const raw = await this.readStaffView(true);
+    // This bootstrap contains every input used by subsequent staff deltas.
+    // Always read new bootstrap clocks, but don't displace an in-flight refresh.
+    const key = 'staff:' + this.cacheKey();
+    if (!this.rawCache.peek(key)) await this.rawCache.resolve(key, async () => raw);
+    return this.enrich(raw);
+  }
+  async loadSync(since: number, staff = false) {
+    let raw = await this.rawSnapshot(staff);
     let delta: RawDelta = { revision: raw.revision };
     for (let attempt = 0; attempt < 2 && raw.revision > since; attempt++) {
       delta = await this.readRawDelta(Math.min(raw.revision, since));
       if (delta.revision < raw.revision) {
-        raw = await this.rawSnapshot();
+        raw = await this.rawSnapshot(staff);
         continue;
       }
       if (delta.revision > raw.revision) raw = applyRawDelta(raw, delta);
@@ -249,12 +279,21 @@ export class SupabaseBackend implements Backend {
     return (await this.security('revision')).revision as number;
   }
   async loadCounter(scope: CounterScope) {
-    return checked(
-      await this.client.rpc('dexter_branch_read_counter', {
-        p_branch: this.branchId,
-        p_scope: scope,
-      }),
-    ) as { state: StateChanges; revision: number };
+    const cached = scope.checkout && this.rawCache.peek(this.cacheKey());
+    if (
+      cached &&
+      cached.snapshot?.state.settings[0]?.v4Enabled &&
+      Date.now() - cached.loadedAt <= RAW_CACHE_TTL_MS
+    ) {
+      // load() rechecks the database revision before using this worker's copy.
+      return { ...(await this.load()), checkoutContext: true };
+    }
+    const args = { p_branch: this.branchId, p_scope: scope };
+    if (scope.checkout) {
+      const result = await this.client.rpc('dexter_branch_read_checkout', args);
+      if (result.error?.code !== 'PGRST202') return checked(result) as CounterSnapshot;
+    }
+    return checked(await this.client.rpc('dexter_branch_read_counter', args)) as CounterSnapshot;
   }
   async receipt(id: string) {
     let query = this.client.from('command_receipts').select('actor_id,result').eq('id', id);
