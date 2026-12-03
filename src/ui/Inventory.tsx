@@ -341,7 +341,6 @@ export function Inventory() {
   return (
     <div className="page-stack">
       <div className="page-toolbar">
-        <h2>Inventario</h2>
         {addingPackages && <AddPackages onClose={() => setAddingPackages(false)} />}
         <div className="inventory-actions">
           {actions.map(({ key, label, text, Icon, disabled, run }) => (

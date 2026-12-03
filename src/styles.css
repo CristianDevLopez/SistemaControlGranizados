@@ -3436,7 +3436,7 @@ td > .flavor-photo-badge {
   width: 100%;
 }
 .inventory-actions {
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 192px), 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 170px), 1fr));
 }
 .inventory-actions > div,
 .action-cards > section {
@@ -3453,6 +3453,7 @@ td > .flavor-photo-badge {
 }
 .button.inventory-action {
   width: 100%;
+  min-height: 56px;
   justify-content: flex-start;
   color: #fff;
   background: var(--inventory-action-color);
