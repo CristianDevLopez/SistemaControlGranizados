@@ -1,6 +1,7 @@
 import { shiftBusinessDate, shiftExpiresAt } from './operating-day.ts';
 import { cashExpected, closingPaymentMethods, paymentsByMethod } from './engine.ts';
 import { shiftSales } from './turn-review.ts';
+import { todayData } from './today.ts';
 
 import { initialState } from './initial.ts';
 import { openingBlock } from './opening-void.ts';
@@ -139,7 +140,7 @@ export function turnMoneyCards(state: State, shift: Shift) {
 }
 
 /** Allowlist the operational data sent to a cashier or assistant, including the offline copy. */
-export function employeeView(full: State, actor: Actor): State {
+export function employeeView(full: State, actor: Actor, at = new Date().toISOString()): State {
   const safe = initialState();
   const settings = full.settings[0];
   const active = full.shifts.find((shift) => shift.status === 'open') ?? operatingShift(full);
@@ -220,6 +221,7 @@ export function employeeView(full: State, actor: Actor): State {
   ];
   safe.flavors = full.flavors;
   safe.sizes = full.sizes;
+  safe.todayCups = full.todayCups ?? todayData(full, at).cups;
   safe.orders = full.orders
     .filter(
       (order) =>

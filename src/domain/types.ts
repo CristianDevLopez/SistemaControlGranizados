@@ -657,15 +657,21 @@ export interface ChangeProposal extends ChangeRecord {
   requiredApprovals: 1 | 2;
   inventoryDelta?: Record<string, number>;
 }
-export interface Goal {
-  id: ID;
+export interface GoalTerms {
   period: 'week' | 'month';
   startsAt: string;
   endsAt: string;
   cups: number;
   amount: number;
+  repeatWeekly?: boolean;
+  repeatFrom?: string;
+}
+export interface Goal extends GoalTerms {
+  id: ID;
   by: ID;
   at: string;
+  history?: { by: ID; at: string; weekFrom: string; before: GoalTerms; after: GoalTerms }[];
+  archive?: { by: ID; at: string };
 }
 export interface ParameterVersion {
   id: ID;
@@ -828,6 +834,7 @@ export interface State {
   transferSummary?: { name: string; amount: number }[];
   /** Proyección operativa para mostrador, sin movimientos privados de inventario. */
   cupBalances?: Record<string, number>;
+  todayCups?: import('./today.ts').TodayCups;
   settings: Settings[];
   flavors: Flavor[];
   sizes: Size[];

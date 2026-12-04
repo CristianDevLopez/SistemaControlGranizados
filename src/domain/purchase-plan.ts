@@ -270,13 +270,19 @@ export function projectPurchase(history: ReturnType<typeof purchaseHistory>, hor
     today,
     target,
     nextOrder: addDays(target, -lead - reserve),
-    firstOrder: dueDates[0] ?? null,
+    firstOrder: dueDates.at(0) ?? null,
     local,
     rows,
   };
 }
 export function purchasePlan(state: State, at: string, horizon = 44) {
   return projectPurchase(purchaseHistory(state, at), horizon);
+}
+export function purchaseNoticeDate({
+  today,
+  firstOrder,
+}: Pick<ReturnType<typeof purchasePlan>, 'today' | 'firstOrder'>) {
+  return firstOrder && firstOrder <= addDays(today, 3) ? firstOrder : null;
 }
 export type PurchaseRow = ReturnType<typeof purchasePlan>['rows'][number];
 export function orderAmounts(rows: PurchaseRow[], overrides: Record<string, number>, rules: LogisticsRules) {

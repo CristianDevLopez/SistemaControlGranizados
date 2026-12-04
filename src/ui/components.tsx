@@ -117,6 +117,13 @@ export const date = (value?: string) =>
     : '—';
 export const utc = (value: string) =>
   new Date(`${value.length === 10 ? `${value}T00:00` : value}-05:00`).toISOString();
+const calendarFormatter = new Intl.DateTimeFormat('es-CO', {
+  timeZone: 'UTC',
+  day: 'numeric',
+  month: 'short',
+  year: 'numeric',
+});
+export const calendarDate = (day: string) => calendarFormatter.format(new Date(day + 'T12:00:00Z'));
 export const localDateTime = (date = new Date()) =>
   new Intl.DateTimeFormat('sv-SE', {
     timeZone: 'America/Bogota',
