@@ -220,9 +220,9 @@ test('convierte, rechaza, revierte y anula desde compras o desde un turno cerrad
   await form.getByRole('combobox', { name: 'Corrección', exact: true }).selectOption('to_purchase');
   await expect(form.getByRole('option', { name: 'Convertir en costo (compra)' })).toBeAttached();
   await form.getByLabel('Categoría de compra').selectOption('Vasos y desechables');
-  const articles = form.getByLabel('Artículo', { exact: true });
-  const quantities = form.getByLabel('Cantidad', { exact: true });
-  const costs = form.getByLabel('Costo unitario', { exact: true });
+  const articles = form.getByRole('combobox', { name: 'Artículo', exact: true });
+  const quantities = form.getByRole('spinbutton', { name: 'Cantidad', exact: true });
+  const costs = form.getByRole('textbox', { name: 'Costo unitario', exact: true });
   const add = form.getByRole('button', { name: 'Agregar artículo' });
   await articles.first().selectOption(article);
   await quantities.first().fill('2');
