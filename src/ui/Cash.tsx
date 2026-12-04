@@ -1,4 +1,5 @@
 import { CashActions } from './CashActions.tsx';
+import { CashProfitDeliveries } from './ProfitDistributions.tsx';
 import { operatingDay, shiftBusinessDate } from '../domain/operating-day.ts';
 import { MorningReadings, morningReadingsFromForm } from './TankReadings.tsx';
 import { GlobalCountDialog } from './V5Inventory.tsx';
@@ -801,6 +802,7 @@ function EmployeeCash() {
           {active?.status === 'open' && !auditId && (
             <TurnMoney cards={state.ownTurnSummary?.find((item) => item.shiftId === active.id)?.cards} />
           )}
+          <CashProfitDeliveries blocked={!canHandoff} />
           {canHandoff && (destinations.length > 0 || !!state.cashHandoffs?.length) && (
             <Panel
               title="Entregas de efectivo desde caja"

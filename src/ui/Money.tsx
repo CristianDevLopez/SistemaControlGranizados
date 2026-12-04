@@ -25,6 +25,7 @@ import {
 } from './components.tsx';
 import { isNequiAccount, transferAccountName } from './payment-labels.ts';
 import { EvidenceButton } from './EvidenceButton.tsx';
+import { ProfitMovements, ProfitReport } from './ProfitDistributions.tsx';
 
 const sections = [
   ['balances', 'Saldos'],
@@ -44,9 +45,19 @@ export function Money({
   const { actor, profiles, state } = app.data!;
   const current = financialMonth(state);
   const [month, setMonth] = useState(current);
+  const [newProfit, setNewProfit] = useState(false);
+  const [movementAccount, setMovementAccount] = useState('');
   const [tab, setTab] = useState<(typeof sections)[number][0]>('balances');
-  const transfers = state.transfers.filter((item) =>
-    transferId ? item.id === transferId : transferInMonth(state, item, month),
+  const transfers = state.transfers.filter(
+    (item) =>
+      !item.profitShare &&
+      (transferId
+        ? item.id === transferId
+        : transferInMonth(state, item, month) &&
+          (!movementAccount ||
+            [item.from, item.to].some((key) =>
+              movementAccount === 'cash' ? key.startsWith('cash:') : key === movementAccount,
+            ))),
   );
   const active = state.shifts.find((shift) => shift.status === 'open');
   const balances = !transferId && tab === 'balances' ? moneyBalances(state, month) : undefined;
@@ -98,16 +109,6 @@ export function Money({
   const cashIds = new Set(
     state.locations.filter((location) => location.type === 'treasury').map(({ id }) => id),
   );
-  const profits = new Map<string, Map<string, number>>();
-  for (const transfer of tab === 'profits' ? transfers : []) {
-    if (transfer.type !== 'profit' || transfer.status !== 'confirmed') continue;
-    const destinations = profits.get(transfer.recipientId) ?? new Map<string, number>();
-    destinations.set(
-      transfer.to,
-      (destinations.get(transfer.to) ?? 0) + (transfer.receivedAmount ?? transfer.amount),
-    );
-    profits.set(transfer.recipientId, destinations);
-  }
   const outlays = !transferId && tab === 'outlays' ? outlaysByOrigin(state, month) : [];
   const remittances = balances ? pendingRemittances(state, transfers) : [];
   const [form, setForm] = useState<{
@@ -165,17 +166,19 @@ export function Money({
               </button>
             ))}
           </div>
-          <label className="field">
-            Mes
-            <input
-              type="month"
-              max={current}
-              value={month}
-              onChange={(event) => {
-                if (event.target.value && event.target.value <= current) setMonth(event.target.value);
-              }}
-            />
-          </label>
+          {tab !== 'profits' && (
+            <label className="field">
+              Mes
+              <input
+                type="month"
+                max={current}
+                value={month}
+                onChange={(event) => {
+                  if (event.target.value && event.target.value <= current) setMonth(event.target.value);
+                }}
+              />
+            </label>
+          )}
         </>
       )}
       {balances && (
@@ -266,21 +269,10 @@ export function Money({
                 </button>
                 <button
                   className="button secondary"
-                  disabled={!app.online || !locations.length}
-                  onClick={() =>
-                    setForm({
-                      title: 'Solicitar salida por utilidad',
-                      command: 'request_transfer',
-                      extra: { type: 'profit', from: 'treasury' },
-                      fields: [
-                        { name: 'to', label: 'Destino', type: 'select', required: true, options },
-                        { name: 'amount', label: 'Monto', type: 'money', min: 1, required: true },
-                        { name: 'notes', label: 'Concepto', type: 'textarea', required: true },
-                      ],
-                    })
-                  }
+                  disabled={!app.online}
+                  onClick={() => setNewProfit(true)}
                 >
-                  Solicitar utilidad
+                  Repartir utilidades
                 </button>
               </div>
             )
@@ -290,6 +282,29 @@ export function Money({
             Entre cuentas bajo tu custodia, el traslado queda confirmado al ejecutarlo. Si el destino
             pertenece a otro administrador, ese custodio confirma la recepción.
           </p>
+          {!transferId && (
+            <label className="field">
+              Cuenta o caja
+              <select value={movementAccount} onChange={(event) => setMovementAccount(event.target.value)}>
+                <option value="">Todas</option>
+                <option value="cash">Caja del turno</option>
+                {state.locations.map((location) => (
+                  <option key={location.id} value={location.id}>
+                    {location.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          <ProfitMovements
+            transferId={transferId}
+            account={movementAccount}
+            hasOtherMovements={transfers.length > 0}
+            month={month}
+            current={current}
+            creating={newProfit}
+            closeCreation={() => setNewProfit(false)}
+          />
           {transfers.length ? (
             <div className="table-wrap">
               <table>
@@ -566,9 +581,7 @@ export function Money({
                 </tbody>
               </table>
             </div>
-          ) : (
-            <Empty title="Sin movimientos registrados" />
-          )}
+          ) : null}
         </Panel>
       )}
       {!transferId && tab === 'outlays' && (
@@ -609,40 +622,7 @@ export function Money({
           )}
         </Panel>
       )}
-      {!transferId && tab === 'profits' && (
-        <Panel title="Utilidades retiradas por socio">
-          {profits.size ? (
-            <div className="table-wrap">
-              <table>
-                <thead>
-                  <tr>
-                    <th>Socio</th>
-                    <th>Total recibido</th>
-                    <th>Destino de los retiros confirmados</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {[...profits].map(([beneficiary, destinations]) => (
-                    <tr key={beneficiary}>
-                      <td>{byName(beneficiary)}</td>
-                      <td>{money([...destinations.values()].reduce((sum, amount) => sum + amount, 0))}</td>
-                      <td>
-                        {[...destinations].map(([destination, amount]) => (
-                          <small key={destination}>
-                            {locationName(destination)} · {money(amount)}
-                          </small>
-                        ))}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          ) : (
-            <Empty title="Sin retiros de utilidad confirmados" />
-          )}
-        </Panel>
-      )}
+      {!transferId && tab === 'profits' && <ProfitReport />}
       {form && (
         <Modal title={form.title} onClose={() => setForm(null)}>
           <FieldsForm

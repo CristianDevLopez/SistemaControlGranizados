@@ -1,0 +1,176 @@
+import { readFile } from 'node:fs/promises';
+import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
+import { admin, cmd, ids } from '../support/fixture.ts';
+import { previousProfitPeriod } from '../../src/domain/profit-distributions.ts';
+import type { Snapshot } from '../../src/domain/types.ts';
+
+const origin = 'http://127.0.0.1:5180';
+const headers = {
+  authorization: 'Bearer ' + admin.id,
+  'x-device-id': admin.deviceId,
+  'x-device-token': 'test-device-token',
+};
+
+async function snapshot(request: APIRequestContext): Promise<Snapshot> {
+  const response = await request.get(origin + '/dexter/snapshot', { headers });
+  expect(response.ok()).toBe(true);
+  return response.json();
+}
+
+async function openMoney(page: Page, email?: string) {
+  if (email) {
+    await page.goto('/');
+    await page.getByRole('button', { name: 'Administrador', exact: true }).click();
+    await page.getByLabel('Correo electrónico').fill(email);
+    await page.getByLabel('Contraseña', { exact: true }).fill('test-password-only');
+    await page.getByRole('button', { name: 'Continuar', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'Hagamos un gran día.' })).toBeVisible();
+  }
+  const menu = page.getByRole('button', { name: 'Abrir menú', exact: true });
+  if ((page.viewportSize()?.width ?? 1280) <= 900) await menu.click();
+  await page.getByRole('navigation').getByRole('button', { name: 'Dinero', exact: true }).click();
+  await page.getByRole('button', { name: 'Entregas, retiros y consignaciones', exact: true }).click();
+}
+
+const dialog = (page: Page) => page.getByRole('dialog');
+const profitTable = (page: Page) =>
+  page.getByRole('table', { name: 'Reparto de utilidades · Noviembre 2026' });
+const partner = (page: Page, person: string) =>
+  profitTable(page).getByRole('row').filter({ hasText: person });
+
+async function approve(page: Page) {
+  await page.getByRole('button', { name: 'Revisar y aprobar' }).click();
+  await expect(dialog(page).getByText('Ya repartido en el período')).toBeVisible();
+  await dialog(page).getByRole('button', { name: 'Aprobar reparto' }).click();
+  await expect(dialog(page)).toHaveCount(0);
+}
+
+test('reparte noviembre, registra comprobantes, confirma por socio y exporta el período', async ({
+  page,
+  browser,
+  request,
+}) => {
+  test.setTimeout(100_000);
+  expect((await request.post(origin + '/reset')).ok()).toBe(true);
+  const before = await snapshot(request);
+  const opening = await request.post(origin + '/dexter/commands', {
+    headers,
+    data: {
+      commands: [
+        cmd(
+          'save_location',
+          {
+            name: 'Gallo banco',
+            type: 'bank',
+            bank: 'Banco de prueba',
+            account: '1234',
+            custodianId: ids.admin,
+            openingBalance: 2500000,
+          },
+          admin,
+          {
+            at: before.serverAt,
+            branchId: before.branch?.id,
+            configVersion: before.state.settings[0].version,
+          },
+        ),
+      ],
+    },
+  });
+  const account = (await opening.json()).results[0];
+  expect(account.status).toBe('accepted');
+  await openMoney(page, 'admin@test.invalid');
+  await page.getByRole('button', { name: 'Repartir utilidades' }).click();
+  await expect(dialog(page).getByLabel('Período')).toHaveValue(previousProfitPeriod(before.serverAt));
+  await expect(dialog(page).getByRole('button', { name: 'Solicitar reparto' })).toBeDisabled();
+  await dialog(page).getByLabel('Período').fill('2026-11');
+  await dialog(page).getByRole('combobox', { name: 'Origen', exact: true }).selectOption(account.referenceId);
+  await dialog(page).getByRole('button', { name: 'Partes iguales' }).click();
+  await dialog(page).getByLabel('Total a repartir').fill('2.600.000');
+  await dialog(page).getByRole('button', { name: 'Dividir total' }).click();
+  await expect(dialog(page).getByRole('alert')).toHaveText('El total supera el saldo del origen.');
+  await expect(dialog(page).getByRole('button', { name: 'Solicitar reparto' })).toBeDisabled();
+  await dialog(page).getByRole('button', { name: 'Partes iguales' }).click();
+  await dialog(page).getByLabel('Total a repartir').fill('2.400.000');
+  await dialog(page).getByRole('button', { name: 'Dividir total' }).click();
+  await dialog(page).getByRole('button', { name: 'Solicitar reparto' }).click();
+  await expect(dialog(page)).toHaveCount(0);
+  await approve(page);
+  await expect(page.getByText('1 de 2 aprobaciones')).toBeVisible();
+  await expect(profitTable(page).getByRole('button', { name: 'Registrar entrega' })).toHaveCount(0);
+
+  const second = await browser.newContext({ viewport: page.viewportSize() ?? undefined });
+  const third = await browser.newContext({ viewport: page.viewportSize() ?? undefined });
+  try {
+    const daniel = await second.newPage();
+    await openMoney(daniel, 'other@test.invalid');
+    await approve(daniel);
+    await expect(daniel.getByText('2 de 2 aprobaciones')).toBeVisible();
+    await page.reload();
+    await openMoney(page);
+    for (const person of ['Administrador de prueba', 'Otro administrador', 'Tercer administrador']) {
+      const row = partner(page, person);
+      await row.getByRole('button', { name: 'Registrar entrega' }).click();
+      await dialog(page).locator('input[type=file]').setInputFiles('public/dexter.jpg');
+      await dialog(page).getByRole('button', { name: 'Registrar entrega' }).click();
+      await expect(dialog(page)).toHaveCount(0);
+      await expect(row).toContainText(person === 'Administrador de prueba' ? 'Recibida' : 'Entregada');
+    }
+    await daniel.reload();
+    await openMoney(daniel);
+    await expect(partner(daniel, 'Otro administrador')).toContainText(/800[.\s]000/);
+    await partner(daniel, 'Otro administrador').getByRole('button', { name: 'Confirmar recepción' }).click();
+    await dialog(daniel).getByRole('button', { name: 'Confirmar recepción' }).click();
+    await expect(dialog(daniel)).toHaveCount(0);
+    const jhoan = await third.newPage();
+    await openMoney(jhoan, 'third@test.invalid');
+    await partner(jhoan, 'Tercer administrador').getByRole('button', { name: 'Confirmar recepción' }).click();
+    await dialog(jhoan).getByRole('button', { name: 'Confirmar recepción' }).click();
+    await expect(dialog(jhoan)).toHaveCount(0);
+    const after = await snapshot(request);
+    const movements = after.state.transfers.filter((line) => line.profitShare);
+    expect(movements.map((line) => line.status)).toEqual(['confirmed', 'confirmed', 'confirmed']);
+    expect(
+      movements.every(
+        (line) =>
+          line.amount === 800000 &&
+          line.from === account.referenceId &&
+          after.state.attachments.some((item) => item.id === line.evidenceId && item.status === 'uploaded'),
+      ),
+    ).toBe(true);
+    expect(after.state.expenses).toEqual(before.state.expenses);
+    expect(after.state.payments).toEqual(before.state.payments);
+
+    await page.getByRole('button', { name: 'Saldos', exact: true }).click();
+    await expect(page.getByText('Saldo en Gallo banco').locator('..')).toContainText(/100[.\s]000/);
+    await page.getByRole('button', { name: 'Utilidades por socio', exact: true }).click();
+    await expect(page.getByRole('row', { name: /Noviembre 2026/ })).toContainText(/2[.\s]400[.\s]000/);
+    await page.getByRole('button', { name: 'Noviembre 2026', exact: true }).click();
+    await expect(page.getByRole('listitem').filter({ hasText: 'Gallo banco' })).toHaveCount(3);
+    const downloadEvent = page.waitForEvent('download');
+    await page.getByRole('button', { name: 'Exportar CSV' }).click();
+    const download = await downloadEvent;
+    expect(download.suggestedFilename()).toBe('utilidades-por-socio.csv');
+    expect(await readFile((await download.path())!, 'utf8')).toContain(
+      '"Noviembre 2026","Otro administrador","800000","Gallo banco"',
+    );
+    await page.getByRole('button', { name: 'Entregas, retiros y consignaciones', exact: true }).click();
+    await page.getByRole('button', { name: 'Repartir utilidades' }).click();
+    await dialog(page).getByLabel('Período').fill('2026-11');
+    await dialog(page)
+      .getByRole('combobox', { name: 'Origen', exact: true })
+      .selectOption(account.referenceId);
+    await dialog(page).getByLabel('Administrador de prueba', { exact: true }).fill('50.000');
+    await dialog(page).getByRole('button', { name: 'Solicitar reparto' }).click();
+    await expect(dialog(page)).toHaveCount(0);
+    await page.getByRole('button', { name: 'Revisar y aprobar' }).click();
+    await expect(dialog(page).getByText(/Total ya repartido.*2[.\s]400[.\s]000/)).toBeVisible();
+    await dialog(page).getByRole('button', { name: 'Cancelar', exact: true }).click();
+    await page.getByRole('button', { name: 'Anular solicitud' }).click();
+    await dialog(page).getByLabel('Motivo').fill('Ya se había entregado');
+    await dialog(page).getByRole('button', { name: 'Anular solicitud' }).click();
+    await expect(page.getByText(/Anuló.*Ya se había entregado/)).toBeVisible();
+  } finally {
+    await Promise.all([second.close(), third.close()]);
+  }
+});
