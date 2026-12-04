@@ -562,7 +562,15 @@ export function ProfitMovements({
             key={operation.action}
             fields={
               operation.action === 'deliver'
-                ? [{ name: 'evidenceId', label: 'Comprobante', type: 'photo', required: true }]
+                ? [
+                    {
+                      name: 'evidenceId',
+                      label: 'Comprobante',
+                      type: 'photo',
+                      required: true,
+                      requireUpload: true,
+                    },
+                  ]
                 : operation.action === 'cancel'
                   ? [{ name: 'note', label: 'Motivo', type: 'textarea', required: true }]
                   : []
@@ -746,7 +754,15 @@ export function CashProfitDeliveries({ blocked }: { blocked: boolean }) {
             {selected.recipientName} · {money(selected.amount)}
           </p>
           <FieldsForm
-            fields={[{ name: 'evidenceId', label: 'Comprobante', type: 'photo', required: true }]}
+            fields={[
+              {
+                name: 'evidenceId',
+                label: 'Comprobante',
+                type: 'photo',
+                required: true,
+                requireUpload: true,
+              },
+            ]}
             onCancel={() => setSelectedId(undefined)}
             onSubmit={async (values) => {
               await run('deliver', { ...values, transferId: selected.id });
