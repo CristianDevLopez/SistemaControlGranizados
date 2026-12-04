@@ -851,11 +851,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         mime: blob.type,
         status: 'pending',
       });
-      await run(
-        'register_attachment',
-        { id: key, name: file.name, mime: blob.type, size: blob.size },
-        { onlineOnly: requireUpload },
-      );
+      await run('register_attachment', { id: key, name: file.name, mime: blob.type, size: blob.size });
       if (requireUpload) {
         for (let attempt = 0; attempt < 2 && (await db.photos.get(key)); attempt++) await sync(true);
         if (await db.photos.get(key))
