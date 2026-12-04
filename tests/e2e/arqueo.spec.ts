@@ -199,7 +199,7 @@ test('el admin inicia el arqueo completo, el cajero cuenta a ciegas y el admin r
     await expect(review).toContainText('Corte del conteo');
     const cashRow = review
       .getByRole('row')
-      .filter({ has: page.getByRole('cell', { name: 'Efectivo', exact: true }) });
+      .filter({ has: page.getByRole('rowheader', { name: 'Efectivo', exact: true }) });
     await expect(cashRow).toContainText('21.000');
     await expect(cashRow).toContainText('20.000');
     await expect(cashRow.getByRole('cell').last()).toContainText('1.000');
