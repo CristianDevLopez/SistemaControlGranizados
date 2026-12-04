@@ -28,8 +28,7 @@ export const permissionLabels: Record<Permission, string> = {
 export const roleGuide = {
   admin:
     'Administra catálogo, usuarios y cortesías. Revisa turnos y propone cambios de precios, permisos e inventario.',
-  encargado:
-    'En su turno y equipo principal, cobra y cuadra la caja. Fuera de esa caja, toma y envía pedidos.',
+  encargado: 'En su turno y equipo de caja, cobra y cuadra. Fuera de esa caja, toma y envía pedidos.',
   apoyo:
     'Toma, edita y envía pedidos y registra entregas desde celular, tablet u otro dispositivo conectado. Nunca cobra ni mueve dinero.',
 };

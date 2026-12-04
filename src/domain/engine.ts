@@ -1161,7 +1161,7 @@ function applyCommandCore(
         command,
         receivedAt,
         {
-          cash: scheduled.cash,
+          cash: scheduled.cash || !!actor.registerAuthorizedBy,
           items: scheduled.items,
           payments: [],
           scope: scheduled.scope,
@@ -1832,8 +1832,10 @@ function applyCommandCore(
         'Completa el arqueo antes de abrir el turno.',
         'AUDIT_ACTIVE',
       );
-      const directOpening = actor.role === 'admin' && actor.online;
-      if (directOpening) admin(actor);
+      const adminOpening = actor.role === 'admin' && actor.online;
+      const registerOpening = actor.online && !!actor.registerAuthorizedBy && actor.role === 'encargado';
+      const directOpening = adminOpening || registerOpening;
+      if (adminOpening) admin(actor);
       else
         assert(
           actor.role !== 'apoyo' && actor.primary,
@@ -1866,10 +1868,13 @@ function applyCommandCore(
         deviceId: actor.deviceId,
         status: directOpening ? 'open' : 'requested',
         requestedAt: command.at,
-        ...(directOpening ? { openedAt: command.at, authorizedBy: actor.id } : {}),
+        ...(directOpening
+          ? { openedAt: command.at, authorizedBy: actor.registerAuthorizedBy ?? actor.id }
+          : {}),
+        ...(registerOpening && last?.deviceId === actor.deviceId ? { previousRegisterShiftId: last.id } : {}),
         blindOpening: { status: 'pending', depth },
         reconcileClosingId,
-        base: openingExpectedCash(state) ?? (directOpening ? money(p.base ?? 0, 'Base', true) : 0),
+        base: openingExpectedCash(state) ?? (adminOpening ? money(p.base ?? 0, 'Base', true) : 0),
         openingSkipped: false,
       };
       state.shifts.push(shift);
@@ -1881,6 +1886,8 @@ function applyCommandCore(
           }
         assignReturnedCash(state, shift);
         configureOpeningCount(shift, p.openingItems);
+        if (registerOpening && shift.blindOpening?.selection) shift.blindOpening.selection.cash = true;
+        if (registerOpening) message = 'Turno abierto. Presenta el conteo a ciegas para empezar a cobrar.';
       }
       break;
     }
@@ -2194,11 +2201,14 @@ function applyCommandCore(
         'Completa el arqueo solicitado antes de continuar.',
         settings.auditRequest?.scope ? 'AUDIT_ACTIVE' : 'VALIDATION',
       );
+      if (kind === 'closing' && actor.registerAuthorizedBy)
+        assert(p.blind === true, 'Presenta el cierre de Caja del local a ciegas.', 'FORBIDDEN');
       if (kind === 'closing')
         assert(
           !settings.nextClosingAudit || shift.v4ClosingStarted || shift.closingCountId,
           'Inicia el cierre desde Turno y caja para presentar el arqueo programado.',
         );
+      const countedBy = actor.registerAuthorizedBy ? '' : ` · ${actor.name}`;
       const current = kind === 'opening' ? shift.blindOpening : shift.blindClosing;
       const recount =
         kind === 'closing'
@@ -2237,7 +2247,7 @@ function applyCommandCore(
           expected.expectedCash,
           p.blind === true ? attempt : undefined,
         );
-        notify('mermas', `Conteo de cierre enviado · ${actor.name} · conteo ${attempt}.`);
+        notify('mermas', `Conteo de cierre enviado${countedBy} · conteo ${attempt}.`);
         count.visibleClosing = true;
         shift.visibleClosing = true;
         count.expectedPayments = expected.expectedPayments;
@@ -2353,8 +2363,8 @@ function applyCommandCore(
         notify(
           'mermas',
           kind === 'closing'
-            ? `Cierre enviado · ${actor.name} · ${outstanding ? 'con diferencias' : 'sin diferencias'} · conteo ${attempt}.`
-            : `Apertura enviada · ${actor.name} · ${outstanding ? 'con diferencias' : 'sin diferencias'} · conteo ${attempt}.`,
+            ? `Cierre enviado${countedBy} · ${outstanding ? 'con diferencias' : 'sin diferencias'} · conteo ${attempt}.`
+            : `Apertura enviada${countedBy} · ${outstanding ? 'con diferencias' : 'sin diferencias'} · conteo ${attempt}.`,
         );
       break;
     }
@@ -2594,7 +2604,12 @@ function applyCommandCore(
       if (countHasDifferences(count)) {
         opening.status = 'review';
         outcome = 'COUNT_REVIEW';
-        notify('mermas', `El arqueo de apertura del turno de ${actor.name} requiere revisión.`);
+        notify(
+          'mermas',
+          actor.registerAuthorizedBy
+            ? 'El arqueo de apertura requiere revisión.'
+            : `El arqueo de apertura del turno de ${actor.name} requiere revisión.`,
+        );
       } else {
         opening.status = 'reviewed';
         shift.openedAt ??= command.at;

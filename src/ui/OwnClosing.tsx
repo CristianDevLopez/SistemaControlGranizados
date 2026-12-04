@@ -10,7 +10,6 @@ import {
 } from '../domain/engine.ts';
 import type { Count } from '../domain/types.ts';
 import { useApp } from '../lib/store.tsx';
-import { logout } from '../lib/api.ts';
 import { FieldsForm, Modal, Panel, date, money, stateNames } from './components.tsx';
 
 function differences(count: Count) {
@@ -248,9 +247,9 @@ export function OwnClosing({ requestsOnly = false, day }: { requestsOnly?: boole
               onClick={async () => {
                 setLogoutAfterClosing(false);
                 try {
-                  await logout();
-                } finally {
-                  app.reset();
+                  await app.leave();
+                } catch (error) {
+                  app.toast((error as Error).message);
                 }
               }}
             >

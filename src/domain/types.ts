@@ -17,6 +17,7 @@ export interface Actor extends Profile {
   superAdmin?: boolean;
   deviceId: ID;
   primary: boolean;
+  registerAuthorizedBy?: ID;
   online: boolean;
   aal: 'aal1' | 'aal2';
   offlineAdminId?: ID;
@@ -278,6 +279,7 @@ export interface Shift {
   closingSupplies?: string[];
   visibleClosing?: boolean;
   reconcileClosingId?: ID;
+  previousRegisterShiftId?: ID;
   id: ID;
   cashierId: ID;
   deviceId: ID;
@@ -812,6 +814,7 @@ export interface State {
   })[];
   ownRequests?: Pick<Request, 'id' | 'type' | 'at' | 'status' | 'notes' | 'resolutionNotes'>[];
   cashHandoffs?: (Pick<Transfer, 'id' | 'to' | 'amount' | 'status' | 'notes'> & { at?: string })[];
+  registerClosingPending?: boolean;
   sharedShift?: {
     id: ID;
     blocked: boolean;
@@ -990,7 +993,8 @@ export interface Snapshot {
 export interface Device {
   id: ID;
   branchId?: ID;
-  userId: ID;
+  userId?: ID;
+  registerAuthorizedBy?: ID;
   name: string;
   active: boolean;
   primary: boolean;

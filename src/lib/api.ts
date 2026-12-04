@@ -24,6 +24,7 @@ export class ApiError extends Error {
   }
 }
 let testToken: string | undefined;
+let testUserId: string | undefined;
 let previewRole: Role | null = null;
 export const previewReadOnlyMessage =
   'Esta vista es de consulta. Cambia a Administrador o Superadministrador para guardar cambios.';
@@ -43,7 +44,8 @@ export async function setActiveBranch(id: string, userId: string) {
 export async function session(): Promise<Session | null> {
   if (testGateway) {
     testToken ??= await getMeta<string>('test-token');
-    return testToken ? ({ access_token: testToken, user: { id: testToken } } as Session) : null;
+    testUserId ??= await getMeta<string>('test-user');
+    return testToken ? ({ access_token: testToken, user: { id: testUserId ?? testToken } } as Session) : null;
   }
   return (await supabase?.auth.getSession())?.data.session ?? null;
 }
@@ -57,7 +59,9 @@ export async function api<T = any>(path: string, body?: unknown): Promise<T> {
   const selection = current ? await getActiveBranch(current.user.id) : undefined;
   const branchId = selection?.userId === current?.user.id ? selection?.id : undefined;
   const legacyDevice = await getMeta<DeviceCredential>('device');
+  const register = await getMeta<LocalRegisterCredential>('local-register');
   const device =
+    (register?.branchId === branchId && register?.lastUser?.id === current?.user.id ? register : undefined) ??
     (branchId ? await getMeta<DeviceCredential>(`device:${branchId}:${current?.user.id}`) : undefined) ??
     (legacyDevice && (!branchId || legacyDevice.branchId === branchId || !legacyDevice.branchId)
       ? legacyDevice
@@ -99,7 +103,9 @@ export async function loginAdmin(email: string, password: string) {
   if (testGateway) {
     const data = await api('test-login', { email, password });
     testToken = data.token;
+    testUserId = data.token;
     await setMeta('test-token', testToken);
+    await setMeta('test-user', testUserId);
     await setMeta('device', data.device);
     return;
   }
@@ -111,14 +117,94 @@ export async function loginGoogle() {
   await requireGoogleProvider(url!, publicKey!);
   await signInAdminWithGoogle(supabase, window.location.origin);
 }
+interface LocalRegisterCredential extends DeviceCredential {
+  branchId: string;
+  confirmed: boolean;
+  lastUser?: { id: string; username: string };
+}
+
+export async function localRegister() {
+  return getMeta<LocalRegisterCredential>('local-register');
+}
+
+export async function registerLocalCash(branchId: string) {
+  const register = await db.transaction('rw', db.meta, async () => {
+    const saved = await localRegister();
+    if (saved) return saved;
+    const created: LocalRegisterCredential = {
+      id: crypto.randomUUID(),
+      token: Array.from(crypto.getRandomValues(new Uint8Array(32)), (byte) =>
+        byte.toString(16).padStart(2, '0'),
+      ).join(''),
+      branchId,
+      confirmed: false,
+    };
+    await setMeta('local-register', created);
+    return created;
+  });
+  if (register.branchId !== branchId) throw new Error('Esta tablet está vinculada a otro local.');
+  const [commands, photos] = await Promise.all([db.outbox.toArray(), db.photos.toArray()]);
+  if (
+    commands.some((entry) => entry.branchId === branchId && ['pending', 'conflict'].includes(entry.status)) ||
+    photos.some((photo) => photo.branchId === branchId && photo.status === 'pending')
+  )
+    throw new Error('Sincroniza los registros y fotos pendientes antes de registrar la caja.');
+  await api('devices/register-local', { deviceId: register.id, token: register.token });
+  await setMeta('local-register', { ...register, confirmed: true });
+}
+
+export async function registerHasPending(deviceId: string) {
+  const [commands, photos] = await Promise.all([db.outbox.toArray(), db.photos.toArray()]);
+  return (
+    commands.some(
+      (entry) => entry.command.deviceId === deviceId && ['pending', 'conflict'].includes(entry.status),
+    ) || photos.some((photo) => photo.registerDeviceId === deviceId && photo.status === 'pending')
+  );
+}
+
 export async function loginPin(data: Record<string, unknown>) {
-  const device = await getMeta<DeviceCredential>('device'),
-    result = await api('login-pin', { ...data, deviceId: device?.id, deviceToken: device?.token });
+  const register = await localRegister();
+  const username = String(data.username ?? '')
+    .trim()
+    .toLowerCase();
+  const usingRegister = register?.confirmed && !data.enrollmentCode;
+  if (
+    register?.lastUser &&
+    register.lastUser.username !== username &&
+    (await registerHasPending(register.id))
+  ) {
+    throw new Error(
+      'El cajero anterior debe sincronizar los registros pendientes de esta caja antes del relevo.',
+    );
+  }
+  const device = usingRegister ? register : await getMeta<DeviceCredential>('device');
+  const result = await api('login-pin', {
+    ...data,
+    username,
+    deviceId: device?.id,
+    deviceToken: device?.token,
+  });
+  if (
+    usingRegister &&
+    (!result.localRegister || result.branchId !== register.branchId || result.deviceId !== register.id)
+  ) {
+    throw new Error('La Caja del local no está disponible. Vuelve a intentar con conexión.');
+  }
+  if (result.branchId) await setActiveBranch(result.branchId, result.profile.id);
+  if (usingRegister) {
+    await setMeta('local-register', { ...register, lastUser: { id: result.profile.id, username } });
+  } else if (register?.lastUser?.id === result.profile.id) {
+    await setMeta('local-register', { ...register, lastUser: undefined });
+  }
   if (testGateway) {
     testToken = result.session.access_token;
+    testUserId = result.profile.id;
     await setMeta('test-token', testToken);
-  } else await supabase!.auth.setSession(result.session);
-  if (result.branchId) await setActiveBranch(result.branchId, result.profile.id);
+    await setMeta('test-user', testUserId);
+  } else {
+    const saved = await supabase!.auth.setSession(result.session);
+    if (saved.error) throw saved.error;
+  }
   if (result.deviceToken) await saveDeviceCredential({ id: result.deviceId, token: result.deviceToken });
   return result;
 }
@@ -150,14 +236,16 @@ export async function ensureBranch(): Promise<Access> {
   if (device && !device.branchId && branch.id === access.legacyBranchId) await saveDeviceCredential(device);
   return access;
 }
-export async function logout() {
+export async function logout(localOnly = false) {
   setPreviewRole(null);
   testToken = undefined;
-  await dbTokenClear();
-  if (supabase) await supabase.auth.signOut();
-}
-async function dbTokenClear() {
+  testUserId = undefined;
   await setMeta('test-token', null);
+  await setMeta('test-user', null);
+  if (supabase) {
+    const { error } = await supabase.auth.signOut({ scope: localOnly ? 'local' : 'global' });
+    if (error) throw error;
+  }
 }
 export async function sendCommands(commands: Command[]): Promise<{ results: Result[]; serverAt: string }> {
   return api('commands', { commands });

@@ -122,7 +122,7 @@ export class PgBackend implements Backend {
   async devices() {
     return (
       await this.db.query<DeviceSecret>(
-        'select id,branch_id as "branchId",user_id as "userId",name,active,is_primary as primary,token_hash as "tokenHash" from public.devices where $1::uuid is null or branch_id=$1',
+        `select id,branch_id as "branchId",user_id as "userId",to_jsonb(devices)->>'register_authorized_by' as "registerAuthorizedBy",name,active,is_primary as primary,token_hash as "tokenHash" from public.devices where $1::uuid is null or branch_id=$1`,
         [this.branchId ?? null],
       )
     ).rows;
@@ -194,11 +194,23 @@ export class PgBackend implements Backend {
     );
     return r.rows[0] ?? null;
   }
-  async commit(revision: number, command: Command, state: StateChanges, result: Result) {
+  async commit(
+    revision: number,
+    command: Command,
+    state: StateChanges,
+    result: Result,
+    registerSession?: string,
+  ) {
     return (
       await this.db.query<{ value: Result }>(
         'select public.dexter_branch_commit(coalesce($5,private.legacy_branch()),$1,$2,$3,$4)as value',
-        [revision, command, state, result, this.branchId ?? null],
+        [
+          revision,
+          registerSession ? { ...command, _registerSession: registerSession } : command,
+          state,
+          result,
+          this.branchId ?? null,
+        ],
       )
     ).rows[0].value;
   }
@@ -235,9 +247,10 @@ export class PgBackend implements Backend {
     await this.db.query('delete from auth.users where id=$1', [id]);
   }
   async pinSession(id: string) {
-    this.tokens.set(id, { id, aal: 'aal1' });
+    const sessionId = crypto.randomUUID();
+    this.tokens.set(sessionId, { id, aal: 'aal1', sessionId });
     return {
-      access_token: id,
+      access_token: sessionId,
       refresh_token: 'test-refresh',
       token_type: 'bearer',
       expires_in: 3600,

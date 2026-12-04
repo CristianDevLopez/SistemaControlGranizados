@@ -7,6 +7,7 @@ import { PgBackend } from './backend.ts';
 import { createGateway } from '../../src/server/gateway.ts';
 import { admin, cashier, other, support, owner, ids, NOW } from './fixture.ts';
 import { businessDay } from '../../src/domain/business-date.ts';
+import { pinHash } from '../../src/server/crypto.ts';
 let backend = await PgBackend.create();
 let testNow: string | undefined;
 let pauseCommands = false;
@@ -78,6 +79,17 @@ createServer(async (req, res) => {
       const options = body.length ? JSON.parse(body.toString()) : {};
       testNow = options.now;
       await alignShiftClock(options.shiftOpenedAt);
+      if (options.registerHandoff) {
+        await backend.db.exec('delete from public.shifts');
+        await backend.db.query("update private.branch_members set role='encargado' where user_id=$1", [
+          support.id,
+        ]);
+        await backend.security('staff_set', {
+          userId: support.id,
+          salt: 'test-register',
+          hash: await pinHash('654321', 'test-register'),
+        });
+      }
       if (options.v4 === true)
         await backend.db.query('update public.settings set data=data||$1', [
           { v4Enabled: true, v4: { lossDays: 30, candyTolerance: 0.1, lowStockDays: 3 } },

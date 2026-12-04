@@ -24,7 +24,7 @@ import {
 } from 'lucide-react';
 import { useApp } from './lib/store.tsx';
 import { useAppUpdate } from './lib/app-update.ts';
-import { logout, supabase } from './lib/api.ts';
+import { supabase } from './lib/api.ts';
 import { recoveryPath } from './lib/recovery.ts';
 import { Login, PinChange } from './ui/Login.tsx';
 import { PasswordRecovery } from './ui/PasswordRecovery.tsx';
@@ -78,6 +78,8 @@ export function App() {
     [mobile, setMobile] = useState(false),
     [syncOpen, setSyncOpen] = useState(false),
     [exit, setExit] = useState(false);
+  const [exitError, setExitError] = useState('');
+  const [leaving, setLeaving] = useState(false);
   const [updating, setUpdating] = useState(false),
     [openSyncReviews, setOpenSyncReviews] = useState(false),
     [openRequestCategory, setOpenRequestCategory] = useState<keyof typeof requestCategories | null>(null),
@@ -174,9 +176,16 @@ export function App() {
     setMobile(false);
   };
   const leave = async () => {
-    await logout();
-    app.reset();
-    setExit(false);
+    setExitError('');
+    setLeaving(true);
+    try {
+      await app.leave();
+      setExit(false);
+    } catch (error) {
+      setExitError((error as Error).message);
+    } finally {
+      setLeaving(false);
+    }
   };
   return (
     <div className="app-shell" inert={updating}>
@@ -735,9 +744,11 @@ export function App() {
         <Modal title="Cambiar de usuario" onClose={() => setExit(false)}>
           <div className="detail-content">
             <p>
-              {app.pending.length
-                ? 'Hay registros pendientes. Permanecerán en este navegador y deberán sincronizarse al volver con el mismo usuario.'
-                : 'Tu actividad sincronizada queda guardada en el negocio.'}
+              {sessionActor.registerAuthorizedBy
+                ? 'Para entregar la caja, termina y sincroniza tu cierre. El siguiente cajero ingresará con su PIN y contará la apertura.'
+                : app.pending.length
+                  ? 'Hay registros pendientes. Permanecerán en este navegador y deberán sincronizarse al volver con el mismo usuario.'
+                  : 'Tu actividad sincronizada queda guardada en el negocio.'}
             </p>
             {sessionActor.role === 'admin' && (
               <button
@@ -751,11 +762,22 @@ export function App() {
                 Recuperar mi contraseña
               </button>
             )}
+            {exitError && (
+              <p className="form-error" role="alert">
+                {exitError}
+              </p>
+            )}
             <div className="form-actions">
-              <button className="button secondary" onClick={() => setExit(false)}>
+              <button
+                className="button secondary"
+                onClick={() => {
+                  setExitError('');
+                  setExit(false);
+                }}
+              >
                 Continuar aquí
               </button>
-              <button className="button primary" onClick={() => void leave()}>
+              <button className="button primary" disabled={leaving} onClick={() => void leave()}>
                 Cerrar sesión
               </button>
             </div>
