@@ -41,6 +41,8 @@ import {
   session,
   getActiveBranch,
   setActiveBranch,
+  logout,
+  registerHasPending,
 } from './api.ts';
 import {
   db,
@@ -87,6 +89,7 @@ interface AppContext {
   photo: (file: File) => Promise<string>;
   unlockOffline: (pin: string) => Promise<boolean>;
   authorizeOffline: (shiftId: string, pin: string, permitId: string) => Promise<Result>;
+  leave: () => Promise<void>;
   reset: () => void;
   toast: (message: string) => void;
 }
@@ -250,6 +253,47 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setPhotosPending(0);
     resetRetry();
   }, [resetRetry]);
+  const leave = useCallback(async () => {
+    const actor = current.current?.actor;
+    if (!actor?.registerAuthorizedBy) {
+      await logout();
+      reset();
+      return;
+    }
+    if (!online || !navigator.onLine) throw new Error('Conéctate para cambiar de cajero.');
+    if (switchingBranch.current || localWrites.current || installingUpdate.current)
+      throw new Error('Espera a que termine la operación en curso.');
+    switchingBranch.current = true;
+    try {
+      await syncDone.current;
+      if ((await session())?.user.id !== actor.id)
+        throw new Error('La sesión de caja cambió. Vuelve a ingresar.');
+      if (await registerHasPending(actor.deviceId))
+        throw new Error('Sincroniza los registros y las fotos de esta caja antes del relevo.');
+      if (
+        current.current?.state.shifts.some(
+          (shift) =>
+            shift.deviceId === actor.deviceId &&
+            shift.cashierId === actor.id &&
+            ['open', 'provisional'].includes(shift.status),
+        )
+      )
+        throw new Error('Termina el cierre de tu turno antes de cambiar de cajero.');
+      try {
+        await api('devices/register-signout', {});
+      } catch (error) {
+        if (
+          !(error instanceof ApiError) ||
+          !['DEVICE_REVOKED', 'USER_REVOKED', 'UNAUTHORIZED'].includes(error.code)
+        )
+          throw error;
+      }
+      await logout(true);
+      reset();
+    } finally {
+      switchingBranch.current = false;
+    }
+  }, [online, reset]);
   const revokeCachedAccess = useCallback(
     async (error: unknown) => {
       const saved = current.current;
@@ -257,7 +301,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         !saved ||
         switchingBranch.current ||
         !(error instanceof ApiError) ||
-        !['DEVICE_REVOKED', 'USER_REVOKED', 'NO_BRANCHES'].includes(error.code)
+        !['DEVICE_REVOKED', 'REGISTER_SESSION_REVOKED', 'USER_REVOKED', 'NO_BRANCHES'].includes(error.code)
       )
         return false;
       reset();
@@ -575,6 +619,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
         try {
           const snapshot = current.current;
           if (!snapshot) throw new Error('Inicia sesión.');
+          if (snapshot.actor.registerAuthorizedBy && (await session())?.user.id !== snapshot.actor.id)
+            throw new Error('La sesión de caja cambió. Vuelve a ingresar para registrar la operación.');
           const orderAssistant = isOrderAssistant(snapshot.actor, snapshot.state);
           if (
             orderAssistant &&
@@ -601,7 +647,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
             (type === 'v4' && payload.action === 'review_opening_void') ||
             ((type === 'open_bag' || type === 'open_package') && payload.correction === true) ||
             (type === 'count' && payload.preview !== undefined) ||
-            (type === 'request_shift' && snapshot.actor.role === 'admin' && isOnline) ||
+            (type === 'request_shift' &&
+              (snapshot.actor.role === 'admin' || snapshot.actor.registerAuthorizedBy) &&
+              isOnline) ||
             orderAssistant ||
             snapshot.actor.role === 'apoyo' ||
             type === 'redeem_coupon' ||
@@ -615,6 +663,20 @@ export function AppProvider({ children }: { children: ReactNode }) {
           const treasuryExpense =
             (type === 'expense' && payload.source === 'treasury') ||
             (type === 'create_shipment' && payload.paidWith === 'treasury');
+          if (
+            snapshot.actor.registerAuthorizedBy &&
+            ['request_shift', 'submit_blind_count', 'submit_closing'].includes(type) &&
+            (await db.outbox.toArray()).some(
+              (entry) =>
+                belongsToBranch(entry, snapshot) &&
+                awaitsSync(entry) &&
+                entry.command.type === type &&
+                entry.command.shiftId === shift?.id,
+            )
+          )
+            throw new Error(
+              'Este paso del relevo está pendiente. Sincroniza y espera su confirmación antes de repetirlo.',
+            );
           const command: Command = {
             id: crypto.randomUUID(),
             branchId: snapshot.actor.branchId,
@@ -716,6 +778,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
               actorId: snapshot.actor.id,
               sequence,
               command,
+              ...(snapshot.actor.registerAuthorizedBy ? { registerDeviceId: snapshot.actor.deviceId } : {}),
               optimistic,
               status: 'pending',
             });
@@ -777,10 +840,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
       if (preview.current) throw new Error(previewReadOnlyMessage);
       if (branchId !== current.current?.actor.branchId || switchingBranch.current || installingUpdate.current)
         throw new Error('El local cambió. Selecciona la fotografía de nuevo.');
+      const actor = current.current!.actor;
       await db.photos.add({
         id: key,
         branchId,
-        actorId: current.current!.actor.id,
+        actorId: actor.id,
+        ...(actor.registerAuthorizedBy ? { registerDeviceId: actor.deviceId } : {}),
         bytes: await blob.arrayBuffer(),
         mime: blob.type,
         status: 'pending',
@@ -802,6 +867,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
       if (
         !saved ||
         !cached?.actor.primary ||
+        (cached.actor.registerAuthorizedBy &&
+          (cached.actor.id !== user?.id || cached.actor.requiresPinChange)) ||
         saved.userId !== cached.actor.id ||
         (saved.branchId !== undefined && saved.branchId !== cached.actor.branchId) ||
         !constantEqual(await pinHash(pin, saved.salt), saved.hash)
@@ -1011,6 +1078,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         photo,
         unlockOffline,
         authorizeOffline,
+        leave,
         reset,
         toast,
       }}

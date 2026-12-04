@@ -230,6 +230,15 @@ export function employeeView(full: State, actor: Actor, at = new Date().toISOStr
     )
     .map(publicOrder);
   if (!orderAssistant) safe.orderPaymentMethods = orderPaymentLabels(full, safe.orders);
+  if (actor.registerAuthorizedBy) {
+    safe.registerClosingPending =
+      full.registerClosingPending ||
+      full.shifts.some(
+        (shift) =>
+          !archivedShiftReview(full, shift) &&
+          ['pending', 'returned'].includes(shift.closingReview?.status ?? ''),
+      );
+  }
   safe.shifts = full.shifts
     .filter((shift) => shift.cashierId === actor.id)
     .map(
@@ -257,6 +266,7 @@ export function employeeView(full: State, actor: Actor, at = new Date().toISOStr
           openingCountId: shift.openingCountId,
           closingCountMode: shift.closingCountMode,
           reconcileClosingId: shift.reconcileClosingId,
+          previousRegisterShiftId: shift.previousRegisterShiftId,
           closingSupplies: shift.closingSupplies,
           visibleClosing: shift.visibleClosing,
           v4ClosingStarted: shift.v4ClosingStarted,
@@ -277,6 +287,7 @@ export function employeeView(full: State, actor: Actor, at = new Date().toISOStr
                 depth: shift.blindOpening.depth,
                 items: shift.blindOpening.items,
                 selection: shift.blindOpening.selection,
+                countIds: shift.blindOpening.countIds,
                 ...(shift.id === active?.id && shift.blindOpening.audit
                   ? {
                       audit: {

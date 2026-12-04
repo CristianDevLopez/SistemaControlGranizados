@@ -255,6 +255,16 @@ Esto también funciona desde Superadministrador y desde su vista Administrador, 
 
 El encargado sigue solicitando apertura desde el equipo principal para que un admin la autorice. La contingencia offline conserva el registro del equipo principal y la autorización presencial existente; abrir directamente como admin requiere conexión.
 
+## Caja del local y relevo
+
+1. Con el turno anterior terminado y la cola sincronizada, un administrador abre **Configuración → Equipo → Dispositivos → Registrar Caja del local**. Después de confirmar, cierra sesión. El registro queda en ese navegador, para ese local.
+2. Cada encargado con permiso para abrir y cerrar entra con su usuario y PIN. En **Mi turno**, abre la caja y cuenta la apertura. Solo quien abrió puede cobrar desde el equipo de su turno.
+3. El cajero saliente usa **Cerrar para relevo**, presenta el conteo ciego y confirma la entrega de efectivo. El cierre pasa a revisión administrativa. Tras sincronizar los pendientes, el cajero cierra sesión.
+4. El siguiente cajero ingresa con su propio PIN. Cuando el cierre anterior esté confirmado, abre otro turno y cuenta la apertura. El historial conserva ambos turnos, sus responsables y sus conteos.
+5. Si se corta la conexión, vuelve con el mismo usuario y sincroniza los registros y fotos antes de cambiar de cajero. Los pasos enviados se retoman desde el turno guardado. Al desactivar la tablet o cambiar los permisos o el PIN, el servidor verifica el acceso de nuevo al conectar. Conserva la cola para conciliación.
+
+Para volver a una versión anterior a Caja del local, termina los relevos y sincroniza la cola desde la versión que los admite. Conserva la migración al restaurar la web y función anteriores para que el registro siga disponible al volver a publicar.
+
 ## Compras, gastos y traslados de dinero
 
 - Para pagar un gasto desde una cuenta del negocio, un administrador entra a **Compras y gastos → Registrar gasto**, elige **Cuenta administrativa o caja principal** y selecciona la cuenta que pagó. Puede registrarlo con o sin turno abierto. Cuando lo aprueba un administrador distinto del custodio de la cuenta, Dexter descuenta el gasto de esa cuenta y el gasto queda fuera del cuadre de caja.

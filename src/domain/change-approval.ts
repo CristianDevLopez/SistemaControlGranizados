@@ -156,7 +156,12 @@ function accessValues(state: State, command: Command, actor: Actor, access?: App
   }
   check(kind === 'device', 'Tipo de acceso inválido.');
   const target = access.devices.find((device) => device.id === targetId);
-  check(target && target.userId !== access.privateOwnerId, 'Dispositivo no disponible.', 'FORBIDDEN');
+  check(
+    target && (!target.userId || target.userId !== access.privateOwnerId),
+    'Dispositivo no disponible.',
+    'FORBIDDEN',
+  );
+  check(!target.registerAuthorizedBy || primary === undefined, 'La Caja del local ya tiene acceso de caja.');
   check(role === undefined && permissions === undefined, 'Opciones de dispositivo inválidas.');
   check(primary === undefined || primary === true, 'Equipo principal inválido.');
   check(active !== false || primary === undefined, 'Desactiva el equipo en una operación independiente.');

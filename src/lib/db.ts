@@ -10,6 +10,7 @@ export interface OutboxEntry {
   sequence: number;
   command: Command;
   optimistic: boolean;
+  registerDeviceId?: string;
   status: 'pending' | 'acknowledged' | 'conflict' | 'reconciled' | 'rejected';
   result?: Result;
   message?: string;
@@ -90,6 +91,7 @@ export interface LocalPhoto {
   id: string;
   branchId?: string;
   actorId: string;
+  registerDeviceId?: string;
   bytes?: ArrayBuffer;
   mime?: string;
   blob?: Blob;
@@ -252,10 +254,16 @@ export interface OfflineAuthorizer {
   encrypted: string;
 }
 export type CachedSnapshot = Snapshot;
-export function belongsToBranch(entry: { actorId: string; branchId?: string }, snapshot: Snapshot | null) {
+export function belongsToBranch(
+  entry: { actorId: string; branchId?: string; registerDeviceId?: string; command?: Command },
+  snapshot: Snapshot | null,
+) {
   return (
     !!snapshot &&
     entry.actorId === snapshot.actor.id &&
+    (!entry.registerDeviceId || entry.registerDeviceId === snapshot.actor.deviceId) &&
+    (!snapshot.actor.registerAuthorizedBy ||
+      (entry.registerDeviceId ?? entry.command?.deviceId) === snapshot.actor.deviceId) &&
     (entry.branchId ?? snapshot.access?.legacyBranchId) === snapshot.actor.branchId
   );
 }

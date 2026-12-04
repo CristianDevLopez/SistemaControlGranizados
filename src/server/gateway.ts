@@ -120,6 +120,7 @@ export function createGateway(options: GatewayOptions) {
           syncProtocol: 6,
           scopedCounter: true,
           supplierOrders: true,
+          localRegister: true,
         });
       if (route === 'superadmin/setup') {
         await rate(`owner-setup:${ip}`, 5, 900);
@@ -241,7 +242,10 @@ export function createGateway(options: GatewayOptions) {
           await store.saveDevice(device);
         } else {
           device = (await store.devices()).find(
-            (x) => x.id === body.deviceId && x.active && (x.userId === profile.id || x.primary === true),
+            (x) =>
+              x.id === body.deviceId &&
+              x.active &&
+              (x.userId === profile.id || x.primary || x.registerAuthorizedBy),
           );
           assert(
             device &&
@@ -257,7 +261,46 @@ export function createGateway(options: GatewayOptions) {
             'Sin acceso operativo al local.',
             'FORBIDDEN',
           );
-          if (device.primary && device.userId !== profile.id) {
+          if (device.registerAuthorizedBy) {
+            assert(
+              branchProfile.role === 'encargado' && hasPermission(branchProfile, 'shifts'),
+              'Caja del local requiere permiso para abrir y cerrar turno.',
+              'FORBIDDEN',
+            );
+            const session = await store.pinSession(profile.id);
+            const identity = await store.verifyUser(session.access_token);
+            assert(
+              identity?.id === profile.id && identity.sessionId,
+              'La sesión de caja no está disponible.',
+              'UNAUTHORIZED',
+            );
+            const binding = await store.security('register_bind', {
+              deviceId: device.id,
+              userId: profile.id,
+              sessionId: identity.sessionId,
+              tokenHash: device.tokenHash,
+              pinHash: secret.pin_hash,
+            });
+            assert(
+              !binding?.shiftOpen,
+              'El cajero de este turno debe terminar el cierre antes del relevo.',
+              'REGISTER_BUSY',
+            );
+            assert(
+              binding?.ok,
+              'La Caja del local o el acceso del cajero ya no están autorizados.',
+              'FORBIDDEN',
+            );
+            return json({
+              session,
+              branchId: store.branchId,
+              deviceId: device.id,
+              localRegister: true,
+              profile: branchProfile,
+              requiresPinChange: secret.requiresPinChange === true,
+            });
+          }
+          if (device.primary && device.userId && device.userId !== profile.id) {
             const previous = await store.profile(device.userId);
             await store.saveDevice({ ...device, userId: profile.id });
             await store.securityAudit(
@@ -462,7 +505,9 @@ export function createGateway(options: GatewayOptions) {
         );
       } else {
         device = allDevices.find(
-          (x) => x.id === deviceId && (x.userId === profile.id || profile.role === 'admin'),
+          (x) =>
+            x.id === deviceId &&
+            (x.registerAuthorizedBy || x.userId === profile.id || profile.role === 'admin'),
         );
         assert(
           device && deviceToken && constantEqual(await sha256(deviceToken), device.tokenHash),
@@ -475,20 +520,64 @@ export function createGateway(options: GatewayOptions) {
           'DEVICE_REVOKED',
         );
       }
-      const requiresPinChange =
-        profile.role === 'admin'
-          ? false
-          : (await store.security('staff_pin_status', { userId: profile.id }))?.requiresPinChange === true;
+      if (route === 'devices/register-signout' && device.registerAuthorizedBy) {
+        assert(req.method === 'POST', 'Método no permitido.');
+        await store.security('register_release', {
+          deviceId: device.id,
+          userId: profile.id,
+          sessionId: identity.sessionId,
+        });
+        return json({ ok: true });
+      }
+      let requiresPinChange = false;
+      if (device.registerAuthorizedBy) {
+        const binding = await store.security('register_verify', {
+          deviceId: device.id,
+          userId: profile.id,
+          sessionId: identity.sessionId,
+        });
+        assert(
+          binding?.ok,
+          'Vuelve a ingresar con tu usuario y PIN en Caja del local.',
+          'REGISTER_SESSION_REVOKED',
+        );
+        requiresPinChange = binding.requiresPinChange === true;
+      } else if (profile.role !== 'admin') {
+        requiresPinChange =
+          (await store.security('staff_pin_status', { userId: profile.id }))?.requiresPinChange === true;
+      }
       const actor: Actor = {
         ...profile,
         ...(requiresPinChange ? { requiresPinChange: true } : {}),
         branchId: branch.id,
         ...(isSuperAdmin ? { superAdmin: true } : {}),
         deviceId: device.id,
-        primary: device.primary,
+        primary: device.primary || !!device.registerAuthorizedBy,
+        registerAuthorizedBy: device.registerAuthorizedBy,
         online: true,
         aal: identity.aal,
       };
+      if (route === 'devices/register-local') {
+        admin();
+        assert(req.method === 'POST', 'Método no permitido.');
+        assert(
+          typeof body.token === 'string' && /^[a-f0-9]{64}$/.test(body.token),
+          'La clave del equipo es inválida.',
+        );
+        const registerId = id(body.deviceId, 'Caja del local');
+        const registered = await store.security('register_enroll', {
+          deviceId: registerId,
+          userId: profile.id,
+          tokenHash: await sha256(body.token),
+        });
+        assert(
+          !registered?.shiftOpen,
+          'Cierra y sincroniza el turno antes de registrar esta tablet.',
+          'REGISTER_BUSY',
+        );
+        assert(registered?.ok, 'La Caja del local está desactivada o pertenece a otro local.', 'FORBIDDEN');
+        return json({ deviceId: registerId, branchId: branch.id });
+      }
       if (route === 'users/change-pin') {
         assert(profile.role !== 'admin', 'Los administradores recuperan su acceso por correo.', 'FORBIDDEN');
         assert(typeof body.pin === 'string' && /^\d{6}$/.test(body.pin), 'El PIN debe tener seis dígitos.');
@@ -609,7 +698,13 @@ export function createGateway(options: GatewayOptions) {
           try {
             const state = counterChanges(loaded.state, applied.state);
             databasePhase = 'commit';
-            return await store.commit(loaded.revision, command, state, applied.result);
+            return await store.commit(
+              loaded.revision,
+              command,
+              state,
+              applied.result,
+              context.registerAuthorizedBy ? identity.sessionId : undefined,
+            );
           } catch (error) {
             if (
               (error as { code?: string }).code !== '40001' &&
@@ -647,7 +742,7 @@ export function createGateway(options: GatewayOptions) {
       };
       const publicDevices = (all: DeviceSecret[]): Device[] =>
         all
-          .filter((x) => x.userId !== ownerId)
+          .filter((x) => !x.userId || x.userId !== ownerId)
           .filter((x) => profile.role === 'admin' || x.userId === profile.id)
           .map(({ tokenHash: _, ...d }) => d);
       if (route === 'sync-check') {
@@ -852,7 +947,7 @@ export function createGateway(options: GatewayOptions) {
         assert(
           shift &&
             shift.status === 'open' &&
-            shift.cashierId === actor.id &&
+            isShiftCashier(actor, shift) &&
             hasPermission(actor, 'shifts') &&
             shift.blindOpening?.status === 'recount' &&
             shift.blindOpening.countIds?.length === 1,
@@ -878,6 +973,11 @@ export function createGateway(options: GatewayOptions) {
           'FORBIDDEN',
         );
         if (body.visible === true) {
+          assert(
+            !actor.registerAuthorizedBy || body.blind === true,
+            'El cierre de Caja del local empieza a ciegas.',
+            'FORBIDDEN',
+          );
           assert(
             !shiftBlocksSales(shift) ||
               shift.v4ClosingStarted ||
@@ -1049,7 +1149,7 @@ export function createGateway(options: GatewayOptions) {
         const target = (await store.devices()).find((x) => x.id === body.deviceId);
         assert(target, 'Dispositivo desconocido.');
         assert(
-          target.userId !== ownerId,
+          !target.userId || target.userId !== ownerId,
           'El acceso privado de superadministrador no se configura como equipo de caja.',
           'FORBIDDEN',
         );
@@ -1200,6 +1300,11 @@ export function createGateway(options: GatewayOptions) {
               });
           } catch (error) {
             const e = error as Error & { code?: string };
+            if (actor.registerAuthorizedBy && e.code === '42501' && e.message === 'USER_OR_DEVICE_DISABLED')
+              throw new DomainError(
+                'Vuelve a ingresar con tu usuario y PIN en Caja del local.',
+                'REGISTER_SESSION_REVOKED',
+              );
             if (e.code === 'RETRY_SYNC' || e.code === 'RATE_LIMIT' || isRetryableDatabaseCode(e.code))
               throw error;
             if (e.code === 'AUDIT_ACTIVE' && e instanceof DomainError) {
@@ -1241,6 +1346,11 @@ export function createGateway(options: GatewayOptions) {
               await store.security('sync_conflict', { command, message: e.message });
               await store.security('sync_conflict_notice', { id: command.id, actorId: actor.id });
             }
+            const rejectedRegisterStep =
+              actor.registerAuthorizedBy &&
+              ['request_shift', 'submit_blind_count', 'submit_closing'].includes(command.type) &&
+              ['VALIDATION', 'FORBIDDEN', 'SHIFT_CLOSED', 'CLOSING_CHANGED'].includes(e.code ?? '') &&
+              error instanceof DomainError;
             const rejectedRecovery =
               command.type === 'record_employee_recovery' &&
               (error instanceof DomainError || e.code === '42501');
@@ -1257,7 +1367,8 @@ export function createGateway(options: GatewayOptions) {
                   : 'El servidor no pudo validar este registro.',
               code: e.code ?? 'VALIDATION',
               ...(needsReview ? { syncReview: true as const } : {}),
-              ...(rejectedRecovery ||
+              ...(rejectedRegisterStep ||
+              rejectedRecovery ||
               rejectedAudit ||
               (!needsReview &&
                 error instanceof DomainError &&
@@ -1378,6 +1489,8 @@ export function createGateway(options: GatewayOptions) {
         '42501': 403,
         DEVICE_REQUIRED: 403,
         DEVICE_REVOKED: 403,
+        REGISTER_SESSION_REVOKED: 403,
+        REGISTER_BUSY: 409,
         USER_REVOKED: 403,
         PIN_CHANGE_REQUIRED: 403,
         BRANCH_INACTIVE: 403,

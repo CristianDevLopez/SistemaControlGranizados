@@ -7,7 +7,7 @@ import { V4Settings } from './V4Settings.tsx';
 import { orderedFlavors } from '../domain/flavors.ts';
 import { supplies } from '../domain/supplies.ts';
 import { configuredAdditions } from '../domain/additions.ts';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   Plus,
   SlidersHorizontal,
@@ -19,7 +19,7 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import { useApp } from '../lib/store.tsx';
-import { api } from '../lib/api.ts';
+import { api, localRegister, registerLocalCash } from '../lib/api.ts';
 import { getMeta, setMeta, type OfflineAuthorizer } from '../lib/db.ts';
 import type { CommandType, Result } from '../domain/types.ts';
 import { DEFAULT_LIQUID_BAG_WINDOW } from '../domain/initial.ts';
@@ -42,6 +42,10 @@ export function Settings() {
     { state, actor, profiles, devices } = app.data!,
     settings = state.settings[0];
   const [sub, setSub] = useState('flavors');
+  const [register, setRegister] = useState<Awaited<ReturnType<typeof localRegister>>>();
+  useEffect(() => {
+    void localRegister().then(setRegister);
+  }, []);
   const [tab, setTab] = useState('catalog'),
     [form, setForm] = useState<{
       title: string;
@@ -848,7 +852,41 @@ export function Settings() {
             </Panel>
           )}
           {sub === 'devices' && (
-            <Panel title="Dispositivos registrados">
+            <Panel
+              title="Dispositivos registrados"
+              action={
+                actor.branchId &&
+                !register?.confirmed && (
+                  <button
+                    className="button secondary"
+                    disabled={!app.online || app.previewing}
+                    onClick={() =>
+                      setForm({
+                        title: 'Registrar esta tablet como Caja del local',
+                        submit: 'Registrar Caja del local',
+                        fields: [
+                          {
+                            name: 'confirm',
+                            label:
+                              'Esta tablet se queda en el local. Los cajeros autorizados usarán su propio PIN.',
+                            type: 'checkbox',
+                            required: true,
+                          },
+                        ],
+                        save: async () => {
+                          await registerLocalCash(actor.branchId!);
+                          setRegister(await localRegister());
+                          await app.load();
+                          app.toast('Caja del local registrada. El cajero puede ingresar con su PIN.');
+                        },
+                      })
+                    }
+                  >
+                    Registrar Caja del local
+                  </button>
+                )
+              }
+            >
               <div className="table-wrap">
                 <table>
                   <thead>
@@ -866,16 +904,24 @@ export function Settings() {
                         <td>
                           <Smartphone size={16} /> {d.name}
                         </td>
-                        <td>{profiles.find((x) => x.id === d.userId)?.name}</td>
+                        <td>
+                          {d.registerAuthorizedBy ? 'Local' : profiles.find((x) => x.id === d.userId)?.name}
+                        </td>
                         <td>
                           <Badge tone={d.primary ? 'green' : d.active ? 'blue' : 'neutral'}>
-                            {d.primary ? 'Caja principal' : d.active ? 'Equipo conectado' : 'Desactivado'}
+                            {d.active
+                              ? d.registerAuthorizedBy
+                                ? 'Caja del local'
+                                : d.primary
+                                  ? 'Caja principal'
+                                  : 'Equipo conectado'
+                              : 'Desactivado'}
                           </Badge>
                         </td>
                         <td>{date(d.lastSeen)}</td>
                         <td>
                           <div className="table-actions">
-                            {d.active && !d.primary && (
+                            {d.active && !d.primary && !d.registerAuthorizedBy && (
                               <button
                                 className="text-button"
                                 onClick={() =>

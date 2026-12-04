@@ -597,6 +597,7 @@ function EmployeeCash() {
   const operationalAudit = auditRequest?.scope ? auditRequest : undefined;
   const owns = hasPermission(actor, 'shifts') && isShiftCashier(actor, active);
   const canStart = actor.primary && actor.role !== 'apoyo' && hasPermission(actor, 'shifts');
+  const sharedRegister = !!actor.registerAuthorizedBy;
   const [count, setCount] = useState<EmployeeCountKind | null>(null);
   const [employeeTab, setEmployeeTab] = useState<'current' | 'history'>('current');
   const [starting, setStarting] = useState(false);
@@ -614,17 +615,27 @@ function EmployeeCash() {
   return (
     <div className="page-stack">
       <div className="page-toolbar">
-        <h2>Mi turno</h2>
+        <h2>{sharedRegister ? 'Caja del local' : 'Mi turno'}</h2>
         {!active && canStart && (
           <button
             className="button primary"
-            disabled={starting || !app.online || !!auditId}
+            disabled={
+              starting ||
+              !app.online ||
+              !!auditId ||
+              !!state.registerClosingPending ||
+              (sharedRegister && !!state.sharedShift)
+            }
             onClick={async () => {
               setStarting(true);
               setError('');
               try {
-                await app.run('request_shift', {}, { onlineOnly: true });
-                app.toast('Solicitud enviada. Un administrador debe autorizar la apertura.');
+                const result = await app.run('request_shift', {}, { onlineOnly: true });
+                app.toast(
+                  sharedRegister
+                    ? result.message
+                    : 'Solicitud enviada. Un administrador debe autorizar la apertura.',
+                );
               } catch (e) {
                 setError((e as Error).message);
               } finally {
@@ -633,10 +644,15 @@ function EmployeeCash() {
             }}
           >
             <Plus size={17} />
-            {starting ? 'Solicitando…' : 'Abrir turno'}
+            {starting ? (sharedRegister ? 'Abriendo…' : 'Solicitando…') : 'Abrir turno'}
           </button>
         )}
       </div>
+      {sharedRegister && !active && state.registerClosingPending && (
+        <p className="notice info" role="status">
+          Un administrador debe confirmar el cierre anterior. Después podrás abrir y contar tu turno.
+        </p>
+      )}
       {!app.online && canStart && (
         <div className="notice info">Conéctate para abrir, contar o cerrar el turno.</div>
       )}
@@ -705,7 +721,11 @@ function EmployeeCash() {
                 <p className="notice info">Apertura pendiente de autorización de un administrador.</p>
               )}
               {active.status === 'open' && opening === 'pending' && (
-                <p className="notice info">Apertura autorizada. Presenta el conteo para empezar a vender.</p>
+                <p className="notice info">
+                  {active.previousRegisterShiftId
+                    ? 'Relevo de caja. Cuenta la apertura de tu turno antes de cobrar.'
+                    : 'Apertura autorizada. Presenta el conteo para empezar a vender.'}
+                </p>
               )}
               {opening === 'matched' && (
                 <p className="notice success">Tu conteo coincidió. Ya puedes vender.</p>
@@ -755,12 +775,21 @@ function EmployeeCash() {
                           className="button primary"
                           disabled={!app.online}
                           onClick={async () => {
-                            if (state.settings[0].v4Enabled)
-                              await app.run('v4', { action: 'start_closing', shiftId: active.id });
-                            setCount('closing');
+                            setError('');
+                            try {
+                              if (state.settings[0].v4Enabled && !active.v4ClosingStarted)
+                                await app.run('v4', { action: 'start_closing', shiftId: active.id });
+                              setCount('closing');
+                            } catch (error) {
+                              setError((error as Error).message);
+                            }
                           }}
                         >
-                          {recount ? 'Este será tu segundo conteo' : 'Cerrar turno'}
+                          {recount
+                            ? 'Este será tu segundo conteo'
+                            : sharedRegister
+                              ? 'Cerrar para relevo'
+                              : 'Cerrar turno'}
                         </button>
                       )}
                     </>

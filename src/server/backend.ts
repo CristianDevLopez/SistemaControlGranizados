@@ -47,7 +47,13 @@ export interface Backend {
   loadCounter(scope: CounterScope): Promise<CounterSnapshot>;
   revision(): Promise<number>;
   receipt(id: string): Promise<{ actorId: string; result: Result } | null>;
-  commit(revision: number, command: Command, state: StateChanges, result: Result): Promise<Result>;
+  commit(
+    revision: number,
+    command: Command,
+    state: StateChanges,
+    result: Result,
+    registerSession?: string,
+  ): Promise<Result>;
   security(action: string, payload?: Record<string, unknown>): Promise<any>;
   superAdmin(action: string, payload?: Record<string, unknown>): Promise<any>;
   rate(key: string, limit?: number, seconds?: number): Promise<boolean>;
@@ -139,7 +145,8 @@ export class SupabaseBackend implements Backend {
     if (this.branchId) query = query.eq('branch_id', this.branchId);
     return checked(await query).map((d: any) => ({
       id: d.id,
-      userId: d.user_id,
+      userId: d.user_id ?? undefined,
+      registerAuthorizedBy: d.register_authorized_by ?? undefined,
       name: d.name,
       active: d.active,
       primary: d.is_primary,
@@ -301,12 +308,18 @@ export class SupabaseBackend implements Backend {
     const row = checked(await query.maybeSingle());
     return row ? { actorId: row.actor_id, result: row.result as Result } : null;
   }
-  async commit(revision: number, command: Command, state: StateChanges, result: Result) {
+  async commit(
+    revision: number,
+    command: Command,
+    state: StateChanges,
+    result: Result,
+    registerSession?: string,
+  ) {
     const committed = checked(
       await this.client.rpc(this.branchId ? 'dexter_branch_commit' : 'dexter_commit', {
         ...(this.branchId ? { p_branch: this.branchId } : {}),
         p_revision: revision,
-        p_command: command,
+        p_command: registerSession ? { ...command, _registerSession: registerSession } : command,
         p_state: state,
         p_result: result,
       }),
