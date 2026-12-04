@@ -275,10 +275,11 @@ test('convierte, rechaza, revierte y anula desde compras o desde un turno cerrad
     expect(
       approved.stock
         .filter((move) => move.referenceId === converted?.id && move.reason === 'expense_purchase')
-        .map(({ article, quantity }) => ({ article, quantity })),
+        .map(({ article, quantity }) => ({ article, quantity }))
+        .sort((a, b) => a.article.localeCompare(b.article)),
     ).toEqual([
-      { article, quantity: 2 },
       { article: secondArticle, quantity: 1 },
+      { article, quantity: 2 },
     ]);
     expect(approved.shifts[0].status).toBe('closed');
     expect(cashExpected(approved, ids.shift)).toBe(expected);
