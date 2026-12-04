@@ -541,6 +541,13 @@ export interface Transfer {
   type: 'transfer' | 'reimbursement' | 'profit';
   votes: ID[];
   expenseId?: ID;
+  profitShare?: {
+    requestId: ID;
+    period: string;
+    approvals: { by: ID; at: string }[];
+    correctsId?: ID;
+    returnsFunds?: boolean;
+  };
 }
 export type PromoEffect = 'fixed' | 'upgrade' | 'nxm' | 'free';
 export interface Promotion {
@@ -828,6 +835,14 @@ export interface State {
   })[];
   ownRequests?: Pick<Request, 'id' | 'type' | 'at' | 'status' | 'notes' | 'resolutionNotes'>[];
   cashHandoffs?: (Pick<Transfer, 'id' | 'to' | 'amount' | 'status' | 'notes'> & { at?: string })[];
+  cashProfitShares?: {
+    id: ID;
+    recipientId: ID;
+    recipientName?: string;
+    period: string;
+    amount: number;
+    returnsFunds?: boolean;
+  }[];
   registerClosingPending?: boolean;
   sharedShift?: {
     id: ID;
@@ -963,6 +978,7 @@ export type CommandType =
   | 'confirm_transfer'
   | 'cancel_transfer'
   | 'approve_payout'
+  | 'profit_distribution'
   | 'save_promotion'
   | 'issue_coupon'
   | 'save_goal'
