@@ -252,7 +252,7 @@ export function applyInventoryV5(ctx: V4Context) {
   assert(actor.role === 'admin', 'Esta operación requiere un administrador.', 'FORBIDDEN');
   if (p.action === 'global_review') {
     const request = state.requests.find((r) => r.id === p.requestId && r.status === 'pending');
-    const count = state.counts.find((c) => c.id === request?.referenceId && c.global);
+    const count = state.counts.find((c) => c.id === request?.referenceId && c.global && !c.auditScope);
     const shift = state.shifts.find((s) => s.id === count?.shiftId);
     assert(request && count && shift, 'Arqueo pendiente no disponible.');
     assert(request.by !== actor.id, 'Otro administrador debe aprobar el conteo.', 'FORBIDDEN');

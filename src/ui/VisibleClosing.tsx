@@ -70,8 +70,8 @@ export function VisibleClosing({ shift, onClose }: { shift: Shift; onClose: () =
     (name === 'notes'
       ? (firstValues?.notes ?? '')
       : name === 'cash'
-        ? moneyText(firstValues?.cash)
-        : String(firstValues?.items[name] ?? ''));
+        ? moneyText(firstValues?.cash ?? form?.auditCount?.cash)
+        : String(firstValues?.items[name] ?? form?.auditCount?.items[name] ?? ''));
   const counted = (id: string, monetary: boolean) =>
     monetary
       ? parseMoney(entry(id))
@@ -142,7 +142,9 @@ export function VisibleClosing({ shift, onClose }: { shift: Shift; onClose: () =
             <p className={preview ? 'notice warning' : undefined} role="status">
               {preview
                 ? 'Hay diferencias con lo esperado. Vuelve a contar: ahora ves cuánto debería haber. Si olvidaste registrar un gasto, un paquete o una bolsa, regístralo antes.'
-                : 'Cuenta el efectivo, los vasos y los demás artículos del turno.'}
+                : form.auditCount
+                  ? 'Confirma las cantidades anotadas en el arqueo y cuenta los artículos que faltan.'
+                  : 'Cuenta el efectivo, los vasos y los demás artículos del turno.'}
             </p>
             <div className="table-wrap">
               <table>
