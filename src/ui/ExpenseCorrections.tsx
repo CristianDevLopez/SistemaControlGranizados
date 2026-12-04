@@ -12,12 +12,13 @@ import {
   type ExpenseInventoryTiming,
 } from '../domain/expense-correction.ts';
 import { articles } from '../domain/engine.ts';
-import { candies, expenseCategories } from '../domain/v4-catalog.ts';
-import type { Expense, Request, Shipment, State } from '../domain/types.ts';
+import { expenseCategories } from '../domain/v4-catalog.ts';
+import type { Expense, Request, Shipment, ShipmentLine, State } from '../domain/types.ts';
 import { useApp } from '../lib/store.tsx';
 import { parseMoney } from '../lib/money.ts';
 import { date, FieldsForm, localDateTime, Modal, money, stateNames, utc, type Field } from './components.tsx';
 import { EvidenceButton } from './EvidenceButton.tsx';
+import { PurchaseForm, purchaseCategoryField } from './PurchaseForm.tsx';
 
 type Target = { expense?: Expense; shipment?: Shipment };
 
@@ -401,38 +402,10 @@ function CorrectionDialog({ target, onClose }: { target: Target; onClose: () => 
       );
     }
   }
-  if (operation === 'to_purchase' || operation === 'to_expense') {
-    const toPurchase = operation === 'to_purchase';
-    fields.push(categoryField(state, toPurchase));
-    if (toPurchase) {
-      const excluded = new Set(candies(state).map((item) => item.id));
-      const articleOptions = articles(state)
-        .filter((row) => !excluded.has(row.id))
-        .map((row) => ({ value: row.id, label: row.name }));
-      for (let i = 0; i < lineCount; i++) {
-        fields.push(
-          {
-            name: 'article' + i,
-            label: 'Artículo ' + (i + 1),
-            type: 'select',
-            required: true,
-            options: articleOptions,
-          },
-          {
-            name: 'quantity' + i,
-            label: 'Cantidad ' + (i + 1),
-            type: 'number',
-            required: true,
-            min: 0.001,
-            step: 'any',
-          },
-          { name: 'unitCost' + i, label: 'Costo unitario ' + (i + 1), type: 'money', required: true, min: 0 },
-        );
-      }
-    }
-  }
+  if (operation === 'to_purchase') fields.push(purchaseCategoryField(state));
+  if (operation === 'to_expense') fields.push(categoryField(state, false));
   fields.push({ name: 'reason', label: 'Motivo de la corrección', type: 'textarea', required: true });
-  const valueToPreview = (input: Record<string, unknown>) => {
+  const valueToPreview = async (input: Record<string, unknown>, items?: ShipmentLine[]) => {
     const payload: Record<string, unknown> = {
       action: 'correct_expense',
       operation,
@@ -460,12 +433,7 @@ function CorrectionDialog({ target, onClose }: { target: Target; onClose: () => 
         amount: input['amount' + i],
         notes: input['partNotes' + i],
       }));
-    if (operation === 'to_purchase')
-      payload.items = Array.from({ length: lineCount }, (_, i) => ({
-        article: input['article' + i],
-        quantity: input['quantity' + i],
-        unitCost: input['unitCost' + i],
-      }));
+    if (operation === 'to_purchase') payload.items = items;
     planExpenseCorrection(state, payload, new Date().toISOString());
     setPreview(payload);
   };
@@ -482,10 +450,9 @@ function CorrectionDialog({ target, onClose }: { target: Target; onClose: () => 
       setBusy(false);
     }
   };
-  const enteredTotal = Array.from({ length: lineCount }, (_, i) =>
-    operation === 'split'
-      ? (parseMoney(values['amount' + i] ?? split?.[i]?.amount) ?? 0)
-      : (Number(values['quantity' + i]) || 0) * (parseMoney(values['unitCost' + i]) ?? 0),
+  const splitTotal = Array.from(
+    { length: lineCount },
+    (_, i) => parseMoney(values['amount' + i] ?? split?.[i]?.amount) ?? 0,
   ).reduce((sum, amount) => sum + amount, 0);
   let plan: ReturnType<typeof planExpenseCorrection> | undefined;
   if (preview) {
@@ -514,7 +481,7 @@ function CorrectionDialog({ target, onClose }: { target: Target; onClose: () => 
           >
             {options.map((option) => (
               <option key={option} value={option}>
-                {expenseCorrectionLabels[option]}
+                {option === 'to_purchase' ? 'Convertir en costo (compra)' : expenseCorrectionLabels[option]}
               </option>
             ))}
           </select>
@@ -522,44 +489,56 @@ function CorrectionDialog({ target, onClose }: { target: Target; onClose: () => 
         {operation === 'void' && (
           <p className="notice warning">
             Si la plata sí salió, no lo anules: el turno quedará con un faltante. Usa Editar o Convertir en
-            compra.
+            costo (compra).
           </p>
         )}
         <div hidden={!!preview}>
-          <FieldsForm
-            key={operation}
-            fields={fields}
-            onValuesChange={(next) => {
-              setValues(next);
-              if (operation === 'edit' && next.source) setSource(next.source);
-            }}
-            onSubmit={async (input) => valueToPreview(input)}
-            submit="Ver vista previa"
-          >
-            {(operation === 'to_purchase' || operation === 'split') && (
-              <div>
-                <p>
-                  {operation === 'split' ? 'Desglose' : 'Artículos'} {money(enteredTotal)} · Monto del gasto{' '}
-                  {money(expense!.amount)}
-                </p>
-                <div className="button-row">
-                  <button
-                    type="button"
-                    className="text-button"
-                    disabled={lineCount >= (operation === 'split' ? 20 : 100)}
-                    onClick={() => setLineCount((n) => n + 1)}
-                  >
-                    {operation === 'split' ? 'Agregar categoría' : 'Agregar artículo'}
-                  </button>
-                  {lineCount > (operation === 'split' ? 2 : 1) && (
-                    <button type="button" className="text-button" onClick={() => setLineCount((n) => n - 1)}>
-                      {operation === 'split' ? 'Quitar última categoría' : 'Quitar último artículo'}
+          {operation === 'to_purchase' ? (
+            <PurchaseForm
+              fields={fields}
+              paidAmount={expense!.amount}
+              onSubmit={valueToPreview}
+              submit="Ver vista previa"
+            />
+          ) : (
+            <FieldsForm
+              key={operation}
+              fields={fields}
+              onValuesChange={(next) => {
+                setValues(next);
+                if (operation === 'edit' && next.source) setSource(next.source);
+              }}
+              onSubmit={valueToPreview}
+              submit="Ver vista previa"
+            >
+              {operation === 'split' && (
+                <div>
+                  <p>
+                    Desglose {money(splitTotal)} · Monto del gasto {money(expense!.amount)}
+                  </p>
+                  <div className="button-row">
+                    <button
+                      type="button"
+                      className="text-button"
+                      disabled={lineCount >= 20}
+                      onClick={() => setLineCount((n) => n + 1)}
+                    >
+                      Agregar categoría
                     </button>
-                  )}
+                    {lineCount > 2 && (
+                      <button
+                        type="button"
+                        className="text-button"
+                        onClick={() => setLineCount((n) => n - 1)}
+                      >
+                        Quitar última categoría
+                      </button>
+                    )}
+                  </div>
                 </div>
-              </div>
-            )}
-          </FieldsForm>
+              )}
+            </FieldsForm>
+          )}
         </div>
         {preview && (
           <>

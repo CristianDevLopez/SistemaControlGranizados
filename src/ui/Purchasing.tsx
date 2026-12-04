@@ -1,8 +1,7 @@
-import { RegisterArticle } from './V5InventorySettings.tsx';
 import { useState } from 'react';
 import { V4Reception } from './V4Reception.tsx';
-import { expenseCategories, candies } from '../domain/v4-catalog.ts';
-import { Plus, Truck, ReceiptText, Check, Trash2 } from 'lucide-react';
+import { expenseCategories } from '../domain/v4-catalog.ts';
+import { Plus, Truck, ReceiptText, Check } from 'lucide-react';
 import { useApp } from '../lib/store.tsx';
 import { articles } from '../domain/engine.ts';
 import { canWork, hasPermission, isShiftCashier } from '../domain/access.ts';
@@ -15,6 +14,7 @@ import { recordBusinessDate } from '../domain/operating-day.ts';
 import { financialMonth, paymentOrigin } from '../domain/financial-month.ts';
 import { canLinkLogistics, expenseParts } from '../domain/expense-parts.ts';
 import { LogisticsPanel } from './LogisticsPanel.tsx';
+import { PurchaseForm, purchaseCategoryField } from './PurchaseForm.tsx';
 import {
   Badge,
   Empty,
@@ -25,7 +25,6 @@ import {
   money,
   stateNames,
   type Field,
-  MoneyInput,
 } from './components.tsx';
 export function Purchasing({ initial }: { initial?: { month: string; origin: string } } = {}) {
   const app = useApp(),
@@ -628,10 +627,8 @@ function ExpenseFilter({
 }
 
 function ShipmentDialog({ onClose }: { onClose: () => void }) {
-  const app = useApp(),
-    list = articles(app.data!.state),
-    [paidWith, setPaidWith] = useState(''),
-    [items, setItems] = useState([{ article: '', quantity: 1, unitCost: 0 }]);
+  const app = useApp();
+  const [paidWith, setPaidWith] = useState('');
   const { actor, state } = app.data!;
   const cashAvailable =
     isShiftCashier(
@@ -642,23 +639,10 @@ function ShipmentDialog({ onClose }: { onClose: () => void }) {
     !state.settings[0].auditId;
   return (
     <Modal title="Registrar compra y envío" onClose={onClose}>
-      <RegisterArticle />
-      <FieldsForm
+      <PurchaseForm
         fields={[
           { name: 'supplier', label: 'Proveedor', required: true },
-          ...(state.settings[0].v4Enabled
-            ? [
-                {
-                  name: 'category',
-                  label: 'Categoría de compra',
-                  type: 'select' as const,
-                  required: true,
-                  options: expenseCategories(state)
-                    .filter((c) => c.active !== false && c.group === 'Mercancía e insumos')
-                    .map((c) => ({ value: c.name, label: c.name })),
-                },
-              ]
-            : []),
+          ...(state.settings[0].v4Enabled ? [purchaseCategoryField(state)] : []),
           {
             name: 'from',
             label: 'Origen de la compra',
@@ -697,83 +681,12 @@ function ShipmentDialog({ onClose }: { onClose: () => void }) {
         ]}
         onCancel={onClose}
         onValuesChange={(values) => setPaidWith(values.paidWith)}
-        onSubmit={async (v) => {
+        onSubmit={async (v, items) => {
           await app.run('create_shipment', { ...v, items });
           onClose();
           app.toast('Compra y envío registrados. La recepción se cuenta por separado.');
         }}
-      >
-        <div className="lines-editor">
-          {items.map((item, i) => (
-            <div className="edit-line" key={i}>
-              <label>
-                Artículo
-                <select
-                  required
-                  value={item.article}
-                  onChange={(e) =>
-                    setItems(items.map((x, j) => (j === i ? { ...x, article: e.target.value } : x)))
-                  }
-                >
-                  <option value="">Seleccionar…</option>
-                  {list
-                    .filter(
-                      (x) =>
-                        !x.id.startsWith('liquid:') &&
-                        !x.id.startsWith('cup:') &&
-                        !candies(state).some((c) => c.id === x.id),
-                    )
-                    .map((x) => (
-                      <option key={x.id} value={x.id}>
-                        {x.name}
-                      </option>
-                    ))}
-                </select>
-              </label>
-              <label>
-                {item.article.startsWith('candy_pack:') ? 'Cantidad de paquetes cerrados' : 'Cantidad'}
-                <input
-                  type="number"
-                  min="1"
-                  required
-                  value={item.quantity}
-                  onChange={(e) =>
-                    setItems(items.map((x, j) => (j === i ? { ...x, quantity: Number(e.target.value) } : x)))
-                  }
-                />
-              </label>
-              <label>
-                Costo unitario
-                <MoneyInput
-                  required
-                  preview={false}
-                  amount={item.unitCost || null}
-                  onChange={(_, amount) =>
-                    setItems(items.map((x, j) => (j === i ? { ...x, unitCost: amount ?? 0 } : x)))
-                  }
-                />
-              </label>
-              <button
-                className="icon-button"
-                type="button"
-                aria-label="Eliminar artículo"
-                disabled={items.length === 1}
-                onClick={() => setItems(items.filter((_, j) => j !== i))}
-              >
-                <Trash2 size={16} />
-              </button>
-            </div>
-          ))}
-          <button
-            type="button"
-            className="text-button"
-            onClick={() => setItems([...items, { article: '', quantity: 1, unitCost: 0 }])}
-          >
-            <Plus size={15} />
-            Agregar artículo
-          </button>
-        </div>
-      </FieldsForm>
+      />
     </Modal>
   );
 }

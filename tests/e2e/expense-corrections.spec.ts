@@ -178,6 +178,7 @@ test('convierte, rechaza, revierte y anula desde compras o desde un turno cerrad
   await execute(request, 'approve_expense', { expenseId, approve: true }, admin);
   const { state } = await snapshot(request);
   const article = 'package:' + state.sizes[0].id;
+  const secondArticle = 'coronita';
   const expected = cashExpected(state, ids.shift);
   const closing = visibleClosingPreview(state, state.shifts[0]);
   const counted = await execute(
@@ -217,11 +218,33 @@ test('convierte, rechaza, revierte y anula desde compras o desde un turno cerrad
   await shift.getByRole('button', { name: 'Corregir', exact: true }).click();
   const form = page.getByRole('dialog', { name: 'Corregir gasto' });
   await form.getByRole('combobox', { name: 'Corrección', exact: true }).selectOption('to_purchase');
-  await form.getByLabel('Categoría').selectOption('Vasos y desechables');
-  await form.getByLabel('Artículo 1').selectOption(article);
-  await form.getByLabel('Cantidad 1').fill('2');
-  await form.getByLabel('Costo unitario 1').fill('5.000');
+  await expect(form.getByRole('option', { name: 'Convertir en costo (compra)' })).toBeAttached();
+  await form.getByLabel('Categoría de compra').selectOption('Vasos y desechables');
+  const articles = form.getByLabel('Artículo', { exact: true });
+  const quantities = form.getByLabel('Cantidad', { exact: true });
+  const costs = form.getByLabel('Costo unitario', { exact: true });
+  const add = form.getByRole('button', { name: 'Agregar artículo' });
+  await articles.first().selectOption(article);
+  await quantities.first().fill('2');
+  await costs.first().fill('3.000');
+  await add.click();
+  await articles.nth(1).selectOption('nevera');
+  await costs.nth(1).fill('1.000');
+  await add.click();
+  await articles.nth(2).selectOption(secondArticle);
+  await costs.nth(2).fill('4.000');
+  await form.getByRole('button', { name: 'Eliminar artículo' }).nth(1).click();
+  await expect(costs.nth(1)).toHaveValue(/4\.?000/);
   await form.getByLabel('Motivo de la corrección').fill('Mercancía local no incluida en el conteo');
+  await costs.nth(1).fill('3.000');
+  await form.getByRole('button', { name: 'Ver vista previa' }).click();
+  await expect(form.getByRole('alert')).toHaveText(
+    'Los artículos deben sumar exactamente el monto del gasto.',
+  );
+  await costs.nth(1).fill('4.000');
+  await form.getByRole('button', { name: 'Ver vista previa' }).click();
+  await form.getByRole('button', { name: 'Volver a editar' }).click();
+  await expect(articles.nth(1)).toHaveValue(secondArticle);
   await form.getByRole('button', { name: 'Ver vista previa' }).click();
   await form.getByRole('button', { name: 'Enviar corrección' }).click();
   await expect(shift.getByRole('button', { name: 'Corrección pendiente' })).toBeVisible();
@@ -244,6 +267,19 @@ test('convierte, rechaza, revierte y anula desde compras o desde un turno cerrad
       .poll(async () => stockBalances((await snapshot(request)).state)[article])
       .toBe(inventory + 2);
     const approved = (await snapshot(request)).state;
+    const converted = approved.shipments.find((purchase) => purchase.expenseId === expenseId);
+    expect(converted?.items).toEqual([
+      { article, quantity: 2, unitCost: 3000 },
+      { article: secondArticle, quantity: 1, unitCost: 4000 },
+    ]);
+    expect(
+      approved.stock
+        .filter((move) => move.referenceId === converted?.id && move.reason === 'expense_purchase')
+        .map(({ article, quantity }) => ({ article, quantity })),
+    ).toEqual([
+      { article, quantity: 2 },
+      { article: secondArticle, quantity: 1 },
+    ]);
     expect(approved.shifts[0].status).toBe('closed');
     expect(cashExpected(approved, ids.shift)).toBe(expected);
 
@@ -283,7 +319,9 @@ test('convierte, rechaza, revierte y anula desde compras o desde un turno cerrad
     await reviewer.getByRole('button', { name: /^Otros admins ·/ }).click();
     await reviewer.getByRole('button', { name: 'Aprobar', exact: true }).click();
     await expect.poll(async () => stockBalances((await snapshot(request)).state)[article]).toBe(inventory);
-    expect(cashExpected((await snapshot(request)).state, ids.shift)).toBe(expected);
+    const reversed = (await snapshot(request)).state;
+    expect(stockBalances(reversed)[secondArticle] ?? 0).toBe(stockBalances(state)[secondArticle] ?? 0);
+    expect(cashExpected(reversed, ids.shift)).toBe(expected);
 
     await page.reload();
     await row.getByRole('button', { name: 'Corregir', exact: true }).click();
