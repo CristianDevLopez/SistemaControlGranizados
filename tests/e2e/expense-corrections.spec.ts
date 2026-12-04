@@ -304,3 +304,146 @@ test('convierte, rechaza, revierte y anula desde compras o desde un turno cerrad
     await reviewerContext.close();
   }
 });
+
+test('desglosa un solo pago, vincula flete y consulta el mismo mes en Dinero', async ({ page, request }) => {
+  test.setTimeout(90000);
+  const registered = {
+    source: 'treasury',
+    locationId: ids.location,
+    supplier: 'Transportador de ensayo',
+    notes: 'Un solo comprobante ficticio',
+  };
+  const expenseId = await execute(
+    request,
+    'expense',
+    {
+      ...registered,
+      category: 'Flete Medellín–Tarazá',
+      amount: 500000,
+    },
+    admin,
+  );
+  const commission = await execute(
+    request,
+    'expense',
+    {
+      ...registered,
+      category: 'Comisión de compra',
+      amount: 380000,
+    },
+    admin,
+  );
+  const shipment = await execute(
+    request,
+    'create_shipment',
+    {
+      from: 'Medellín',
+      supplier: 'Proveedor de ensayo',
+      items: [{ article: 'sealed_bag:' + ids.flavor, quantity: 4, unitCost: 10000 }],
+    },
+    admin,
+  );
+  await execute(request, 'approve_expense', { expenseId, approve: true }, other);
+  await execute(request, 'approve_expense', { expenseId: commission, approve: true }, other);
+  const original = locationBalance((await snapshot(request)).state, ids.location);
+  await login(page);
+  await navigate(page, 'Compras y gastos');
+  const originalRow = page.getByRole('row', { name: /Flete Medellín–Tarazá.*Transportador de ensayo/ });
+  await originalRow.getByRole('button', { name: 'Corregir', exact: true }).click();
+  const form = page.getByRole('dialog', { name: 'Corregir gasto' });
+  await form.getByLabel('Corrección', { exact: true }).selectOption('split');
+  await form.getByLabel('Categoría 1').selectOption('Flete Medellín–Tarazá');
+  await form.getByLabel('Importe 1').fill('380000');
+  await form.getByLabel('Categoría 2').selectOption('Mobiliario y equipos');
+  await form.getByLabel('Importe 2').fill('120000');
+  await form.getByLabel('Detalle 2 (opcional)').fill('Sillas y canastas de ensayo');
+  await form.getByLabel('Motivo de la corrección').fill('Pago de ensayo con dos categorías');
+  await form.getByRole('button', { name: 'Ver vista previa' }).click();
+  await expect(form.locator('small').filter({ hasText: /Mobiliario y equipos.*120.000/ })).toBeVisible();
+  await form.getByRole('button', { name: 'Enviar corrección' }).click();
+  await expect(form).toHaveCount(0);
+  const pending = (await snapshot(request)).state.requests.find((row) => row.referenceId === expenseId);
+  expect(pending?.status).toBe('pending');
+  await execute(request, 'resolve_change', { requestId: pending!.id, approve: true }, other);
+  await page.reload();
+  await navigate(page, 'Compras y gastos');
+  const split = page.getByRole('row', { name: /Gasto desglosado.*Transportador de ensayo/ });
+  await expect(split).toContainText(/500.000/);
+  await expect(split).toContainText('Sillas y canastas de ensayo');
+  await page.getByLabel('Categoría', { exact: true }).selectOption('Mobiliario y equipos');
+  await expect(page.getByText(/Total filtrado.*120.000/)).toBeVisible();
+  await page.getByRole('button', { name: 'Logística', exact: true }).click();
+  await expect(page.getByText(/760.000 en logística aprobada/)).toBeVisible();
+  await expect(page.getByRole('row', { name: /Sillas y canastas/ })).toHaveCount(0);
+  await page
+    .getByRole('row', { name: /Flete Medellín–Tarazá/ })
+    .getByRole('button', { name: 'Vincular envíos' })
+    .click();
+  const link = page.getByRole('dialog', { name: 'Vincular logística a envíos' });
+  await link.getByLabel(/Proveedor de ensayo/).check();
+  await link.getByLabel('Motivo de la vinculación').fill('Envío de prueba');
+  await link.getByRole('button', { name: 'Enviar a revisión' }).click();
+  await expect(link).toHaveCount(0);
+  const linkage = (await snapshot(request)).state.requests.find(
+    (row) => row.referenceId === expenseId && row.status === 'pending',
+  );
+  await execute(request, 'resolve_change', { requestId: linkage!.id, approve: true }, other);
+  const { state } = await snapshot(request);
+  expect(locationBalance(state, ids.location)).toBe(original);
+  expect(state.expenses.find((row) => row.id === expenseId)?.splits?.[0].shipmentIds).toEqual([shipment]);
+
+  await navigate(page, 'Dinero');
+  await expect(page.getByRole('button', { name: 'Saldos', exact: true })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  const month = await page.getByLabel('Mes', { exact: true }).inputValue();
+  await page.getByRole('button', { name: 'Origen de compras y gastos', exact: true }).click();
+  const origin = page.getByRole('row', { name: /Cuenta de prueba/ });
+  await expect(origin).toContainText(/880.000/);
+  await page.getByLabel('Mes', { exact: true }).fill('2025-01');
+  await expect(origin).toHaveCount(0);
+  await page.getByRole('button', { name: 'Utilidades por socio', exact: true }).click();
+  await expect(page.getByLabel('Mes', { exact: true })).toHaveValue('2025-01');
+  await page.getByLabel('Mes', { exact: true }).fill(month);
+  await page.getByRole('button', { name: 'Origen de compras y gastos', exact: true }).click();
+  await origin.getByRole('button', { name: 'Ver compras y gastos', exact: true }).click();
+  await expect(page.getByLabel('Mes', { exact: true })).toHaveValue(month);
+  await expect(page.getByLabel('Caja, cuenta o bolsillo')).toHaveValue(ids.location);
+  await expect(page.getByText(/Total filtrado.*880.000/)).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});
+
+test('Dinero oculta el importe al receptor y retira el remanente al confirmar', async ({ page, request }) => {
+  const transferId = await execute(
+    request,
+    'execute_transfer',
+    {
+      to: ids.location,
+      amount: 5000,
+      notes: 'Remanente de cierre',
+      evidenceId: ids.photo,
+    },
+    cashier,
+  );
+  await login(page);
+  await navigate(page, 'Dinero');
+  const pending = page.locator('.list-row').filter({ hasText: 'Remanente de cierre' });
+  await expect(pending).toContainText('Desde');
+  await expect(pending).toContainText('Recepción a ciegas');
+  await expect(pending).not.toContainText('5.000');
+  await page.getByRole('button', { name: 'Ver movimientos del mes', exact: true }).click();
+  await page
+    .getByRole('row', { name: /Remanente de cierre/ })
+    .getByRole('button', { name: 'Confirmar', exact: true })
+    .click();
+  const form = page.getByRole('dialog', { name: 'Confirmar recepción' });
+  await form.getByLabel('Monto recibido').fill('5000');
+  await form.getByRole('button', { name: 'Guardar', exact: true }).click();
+  await expect(form).toHaveCount(0);
+  await page.getByRole('button', { name: 'Saldos', exact: true }).click();
+  await expect(page.getByText('Sin remanentes pendientes en el mes')).toBeVisible();
+  expect((await snapshot(request)).state.transfers.find((item) => item.id === transferId)?.status).toBe(
+    'confirmed',
+  );
+});

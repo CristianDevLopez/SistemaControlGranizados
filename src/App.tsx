@@ -78,6 +78,11 @@ export function App() {
     [mobile, setMobile] = useState(false),
     [syncOpen, setSyncOpen] = useState(false),
     [exit, setExit] = useState(false);
+  const [purchaseFilters, setPurchaseFilters] = useState<{
+    month: string;
+    origin: string;
+    branchId?: string;
+  }>();
   const [updating, setUpdating] = useState(false),
     [openSyncReviews, setOpenSyncReviews] = useState(false),
     [openRequestCategory, setOpenRequestCategory] = useState<keyof typeof requestCategories | null>(null),
@@ -169,6 +174,7 @@ export function App() {
     }
   };
   const navigate = (id: string, requestCategory?: keyof typeof requestCategories) => {
+    setPurchaseFilters(undefined);
     setOpenSyncReviews(false);
     setOpenRequestCategory(requestCategory ?? null);
     setPage(id);
@@ -535,7 +541,9 @@ export function App() {
             ) : active.id === 'cash' ? (
               <Cash onRequests={() => navigate('control')} />
             ) : active.id === 'purchases' ? (
-              <Purchasing />
+              <Purchasing
+                initial={purchaseFilters?.branchId === app.data.branch?.id ? purchaseFilters : undefined}
+              />
             ) : active.id === 'dashboard' ? (
               <Dashboard />
             ) : active.id === 'today' ? (
@@ -551,7 +559,12 @@ export function App() {
                 }}
               />
             ) : active.id === 'money' ? (
-              <Money />
+              <Money
+                onOrigin={(month, origin) => {
+                  navigate('purchases');
+                  setPurchaseFilters({ month, origin, branchId: app.data?.branch?.id });
+                }}
+              />
             ) : active.id === 'promotions' ? (
               <Promotions />
             ) : active.id === 'control' ? (

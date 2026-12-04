@@ -467,7 +467,15 @@ export interface Receipt {
   evidenceId: ID;
   notes: string;
 }
+export interface ExpenseSplit {
+  classification: import('./v4-types.ts').ExpenseCategory;
+  amount: number;
+  notes?: string;
+  shipmentIds?: ID[];
+}
 export interface Expense {
+  splits?: ExpenseSplit[];
+  decidedAt?: string;
   correctionVersion?: number;
   cashAt?: string;
   businessDate?: string;

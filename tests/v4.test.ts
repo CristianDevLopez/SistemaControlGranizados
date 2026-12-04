@@ -1,7 +1,8 @@
 import { expect, it } from 'vitest';
 import { closingPreview, countArticles, stockBalances, redactState } from '../src/domain/engine.ts';
 import { eligible, quoteOrder } from '../src/domain/pricing.ts';
-import { logistics, defaultCandies } from '../src/domain/v4-catalog.ts';
+import { defaultCandies } from '../src/domain/v4-catalog.ts';
+import { logistics } from '../src/domain/logistics-report.ts';
 import { fixture, admin, other, cashier, support, ids, NOW, run, order } from './support/fixture.ts';
 import type { State } from '../src/domain/types.ts';
 const ready = () => {
