@@ -294,3 +294,40 @@ it('Global exige tanques, bolsas abiertas y paquetes de dulces y conserva la cal
     ),
   ).toThrow();
 });
+
+it('conserva una apertura ya contada cuando su revisión activa el arqueo programado', () => {
+  const state = fixture();
+  const id = crypto.randomUUID();
+  state.counts.push({
+    id,
+    kind: 'opening',
+    shiftId: ids.shift,
+    by: cashier.id,
+    at: NOW,
+    items: { coronita: 0 },
+    notes: '',
+  });
+  state.shifts[0].openingCountId = id;
+  state.shifts[0].blindOpening = { depth: 'deep', status: 'review', countIds: [id] };
+  const scheduled = plan(state, 'next_opening');
+  const active = run(
+    scheduled,
+    'review_blind_opening',
+    { shiftId: ids.shift, action: 'authorize' },
+    other,
+  ).state;
+  expect(active.settings[0].auditRequest).toMatchObject({ moment: 'next_opening', referenceCountId: id });
+  const counted = count(active, cashier, { items: { coronita: 0 } });
+  expect(counted.counts).toMatchObject([
+    { id, kind: 'opening' },
+    { kind: 'audit', auditMoment: 'next_opening' },
+  ]);
+  expect(counted.shifts[0]).toMatchObject({
+    openingCountId: id,
+    blindOpening: { countIds: [id], status: 'authorized' },
+  });
+  expect(counted.requests.at(-1)).toMatchObject({
+    status: 'pending',
+    referenceId: counted.counts.at(-1)!.id,
+  });
+});

@@ -2544,7 +2544,9 @@ function applyCommandCore(
         shift.openedAt ??= command.at;
         shift.authorizedBy = actor.id;
         activateOpeningAudit(shift, true);
-        message = 'Ventas habilitadas. La diferencia de apertura sigue en revisión.';
+        message = settings.auditRequest?.scope
+          ? 'Presenta el arqueo programado antes de vender.'
+          : 'Ventas habilitadas. La diferencia de apertura sigue en revisión.';
       } else if (action === 'request_audit') {
         assert(!shift.reconcileClosingId, 'El arqueo completo ya fue presentado. Aprueba el conteo.');
         assert(shift.status === 'open' && opening.status === 'review', 'El turno ya fue habilitado.');

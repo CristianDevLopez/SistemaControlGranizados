@@ -263,6 +263,7 @@ export function submitOperationalAudit(ctx: V4Context) {
     'El arqueo cambió. Actualiza antes de contar.',
   );
   const shift = state.shifts.find((s) => s.id === audit.shiftId && s.status === 'open');
+  const initialOpening = audit.opening && !shift?.openingCountId;
   assert(actor.online, 'Conéctate para enviar el arqueo.', 'ONLINE_REQUIRED');
   assert(
     (!audit.shiftId || shift) && auditCanCount(actor, audit, shift),
@@ -312,7 +313,7 @@ export function submitOperationalAudit(ctx: V4Context) {
   const cash = audit.cash ? money(p.cash, 'Efectivo contado', true) : undefined;
   const count: Count = {
     id: eventId(command, 'count'),
-    kind: audit.opening ? 'opening' : 'audit',
+    kind: initialOpening ? 'opening' : 'audit',
     shiftId: audit.shiftId,
     by: actor.id,
     at: command.at,
@@ -370,7 +371,7 @@ export function submitOperationalAudit(ctx: V4Context) {
     status: 'pending',
     notes: 'Arqueo por aprobar · ' + auditMomentLabels[audit.moment!],
   });
-  if (shift && audit.opening) {
+  if (shift && initialOpening) {
     shift.openingCountId = count.id;
     shift.blindOpening = {
       ...shift.blindOpening,
