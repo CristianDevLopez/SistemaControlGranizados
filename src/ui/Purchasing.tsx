@@ -1,7 +1,7 @@
 import { RegisterArticle } from './V5InventorySettings.tsx';
 import { useState } from 'react';
 import { V4Reception } from './V4Reception.tsx';
-import { expenseCategories, logistics, candies } from '../domain/v4-catalog.ts';
+import { expenseCategories, candies } from '../domain/v4-catalog.ts';
 import { Plus, Truck, ReceiptText, Check, Trash2 } from 'lucide-react';
 import { useApp } from '../lib/store.tsx';
 import { articles } from '../domain/engine.ts';
@@ -9,9 +9,12 @@ import { canWork, hasPermission, isShiftCashier } from '../domain/access.ts';
 import type { Shipment } from '../domain/types.ts';
 import { EvidenceButton } from './EvidenceButton.tsx';
 import { ExpenseApproval } from './ExpenseApproval.tsx';
-import { ExpenseCorrectionActions } from './ExpenseCorrections.tsx';
+import { ExpenseCorrectionActions, ExpenseSplitDetails } from './ExpenseCorrections.tsx';
 import { purchaseForExpense } from '../domain/expense-correction.ts';
 import { recordBusinessDate } from '../domain/operating-day.ts';
+import { financialMonth, paymentOrigin } from '../domain/financial-month.ts';
+import { canLinkLogistics, expenseParts } from '../domain/expense-parts.ts';
+import { LogisticsPanel } from './LogisticsPanel.tsx';
 import {
   Badge,
   Empty,
@@ -24,7 +27,7 @@ import {
   type Field,
   MoneyInput,
 } from './components.tsx';
-export function Purchasing() {
+export function Purchasing({ initial }: { initial?: { month: string; origin: string } } = {}) {
   const app = useApp(),
     { state, actor, profiles } = app.data!,
     admin = actor.role === 'admin';
@@ -36,6 +39,12 @@ export function Purchasing() {
     [receive, setReceive] = useState<Shipment | null>(null),
     [error, setError] = useState('');
   const [category, setCategory] = useState('');
+  const [tab, setTab] = useState<'expenses' | 'logistics'>('expenses');
+  const [month, setMonth] = useState(() => initial?.month ?? financialMonth(state));
+  const [categoryFilter, setCategoryFilter] = useState('');
+  const [group, setGroup] = useState('');
+  const [origin, setOrigin] = useState(initial?.origin ?? '');
+  const [status, setStatus] = useState(initial ? 'approved' : '');
   const locationOptions = state.locations
     .filter((x) => x.active)
     .map((x) => ({ value: x.id, label: x.name }));
@@ -45,6 +54,44 @@ export function Purchasing() {
         (expense) => shipment.expenseId === expense.id || shipment.id === expense.shipmentId,
       ),
   );
+  const monthlyExpenses = state.expenses.filter(
+    (record) => !admin || recordBusinessDate(state, record).startsWith(month),
+  );
+  const origins = new Map(
+    monthlyExpenses.map((record) => {
+      const payment = paymentOrigin(state, record);
+      return [payment.id, payment.label];
+    }),
+  );
+  const classes = monthlyExpenses.flatMap((record) =>
+    expenseParts(state, record).map((part) => part.classification),
+  );
+  const visibleExpenses = monthlyExpenses
+    .flatMap((record) => {
+      if ((origin && paymentOrigin(state, record).id !== origin) || (status && record.status !== status))
+        return [];
+      const matching = expenseParts(state, record).filter(
+        ({ classification }) =>
+          (!categoryFilter || classification.name === categoryFilter) &&
+          (!group || classification.group === group),
+      );
+      return matching.length
+        ? [{ record, matching, amount: matching.reduce((sum, row) => sum + row.amount, 0) }]
+        : [];
+    })
+    .toSorted((a, b) => b.record.at.localeCompare(a.record.at));
+  const visibleUnpaid = unpaidPurchases.filter(
+    (purchase) =>
+      admin &&
+      recordBusinessDate(state, purchase).startsWith(month) &&
+      (!group || group === 'Mercancía e insumos') &&
+      !categoryFilter &&
+      (!status || status === 'unpaid') &&
+      (!origin || origin === 'unpaid'),
+  );
+  const total = visibleExpenses
+    .filter(({ record }) => status || ['approved', 'pending'].includes(record.status))
+    .reduce((sum, { amount }) => sum + amount, 0);
   const purchasePhotos = new Map(state.expenses.map((item) => [item.id, item.evidenceId]));
   const expenseFields: Field[] = [
     {
@@ -124,7 +171,10 @@ export function Purchasing() {
       (c) => c.active !== false && c.group !== 'Mercancía e insumos' && (admin || !c.adminOnly),
     );
     field.options = availableCategories.map((c) => ({ value: c.name, label: c.group + ' · ' + c.name }));
-    if (availableCategories.some((c) => c.name === category))
+    if (
+      admin &&
+      availableCategories.some((c) => c.name === category && canLinkLogistics({ classification: c }))
+    )
       expenseFields.push({
         name: 'shipmentIds',
         label: 'Ligar a compras o envíos (opcional)',
@@ -192,138 +242,216 @@ export function Purchasing() {
           {error}
         </div>
       )}
-      {state.settings[0].v4Enabled && (
+      {admin && (
         <>
-          <V4Reception />
-          <V4Logistics />
+          <div className="tabs" aria-label="Compras y gastos">
+            <button
+              className={tab === 'expenses' ? 'active' : ''}
+              aria-pressed={tab === 'expenses'}
+              onClick={() => setTab('expenses')}
+            >
+              Gastos
+            </button>
+            <button
+              className={tab === 'logistics' ? 'active' : ''}
+              aria-pressed={tab === 'logistics'}
+              onClick={() => setTab('logistics')}
+            >
+              Logística
+            </button>
+          </div>
+          <label className="field">
+            Mes
+            <input
+              type="month"
+              value={month}
+              onChange={(event) => {
+                if (!event.target.value) return;
+                setMonth(event.target.value);
+                setCategoryFilter('');
+                setGroup('');
+                setOrigin('');
+              }}
+            />
+          </label>
+          {tab === 'logistics' && (
+            <>
+              <LogisticsPanel month={month} />
+              {state.settings[0].v4Enabled && <V4Reception />}
+            </>
+          )}
         </>
       )}
-      {hasPermission(actor, 'inventory') && !state.settings[0].v4Enabled && (
-        <>
-          <Panel title={admin ? 'Mercancía en camino y recibida' : 'Mercancía por recibir'}>
-            {state.shipments.length ? (
-              <div className="table-wrap">
-                <table>
-                  <thead>
-                    <tr>
-                      <th>Envío</th>
-                      <th>Origen</th>
-                      <th>Mercancía</th>
-                      <th>Estado</th>
-                      <th />
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {[...state.shipments].reverse().map((s) => {
-                      const photo = s.evidenceId ?? (s.expenseId && purchasePhotos.get(s.expenseId));
-                      return (
-                        <tr key={s.id}>
+      {hasPermission(actor, 'inventory') &&
+        !state.settings[0].v4Enabled &&
+        (!admin || tab === 'logistics') && (
+          <>
+            <Panel title={admin ? 'Mercancía en camino y recibida' : 'Mercancía por recibir'}>
+              {state.shipments.length ? (
+                <div className="table-wrap">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>Envío</th>
+                        <th>Origen</th>
+                        <th>Mercancía</th>
+                        <th>Estado</th>
+                        <th />
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {[...state.shipments].reverse().map((s) => {
+                        const photo = s.evidenceId ?? (s.expenseId && purchasePhotos.get(s.expenseId));
+                        return (
+                          <tr key={s.id}>
+                            <td>
+                              <strong>{s.supplier}</strong>
+                              <small>{date(s.at)}</small>
+                              <small>{s.notes}</small>
+                            </td>
+                            <td>{s.from}</td>
+                            <td>
+                              {admin
+                                ? s.items.map((item, i) => (
+                                    <small key={i}>
+                                      {item.quantity} ×{' '}
+                                      {articles(state).find((x) => x.id === item.article)?.name}
+                                    </small>
+                                  ))
+                                : 'Se cuenta antes de ver lo enviado'}
+                            </td>
+                            <td>
+                              <Badge tone={s.status === 'received' ? 'green' : 'orange'}>
+                                {stateNames[s.status]}
+                              </Badge>
+                            </td>
+                            <td>
+                              {admin && photo && <EvidenceButton id={photo} />}
+                              {(s.status === 'in_transit' || s.status === 'partial') && (
+                                <button
+                                  className="button small secondary"
+                                  disabled={!canReceive || !app.online}
+                                  onClick={() => setReceive(s)}
+                                >
+                                  Recibir a ciegas
+                                </button>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              ) : (
+                <Empty
+                  title="Sin envíos registrados"
+                  description="El admin declara la compra y el empleado registra lo que realmente llega."
+                />
+              )}
+            </Panel>
+            <Panel title="Recepciones y cruces">
+              {state.receipts.length ? (
+                <div className="table-wrap">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>Recepción</th>
+                        <th>Recibido y dañado</th>
+                        {admin && <th>Diferencias contra envío</th>}
+                        <th>Soporte</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {[...state.receipts].reverse().map((r) => (
+                        <tr key={r.id}>
                           <td>
-                            <strong>{s.supplier}</strong>
-                            <small>{date(s.at)}</small>
-                            <small>{s.notes}</small>
+                            {date(r.at)}
+                            <small>{profiles.find((x) => x.id === r.by)?.name}</small>
+                            <small>{r.notes}</small>
                           </td>
-                          <td>{s.from}</td>
                           <td>
-                            {admin
-                              ? s.items.map((item, i) => (
-                                  <small key={i}>
-                                    {item.quantity} ×{' '}
-                                    {articles(state).find((x) => x.id === item.article)?.name}
+                            {Object.entries(r.items).map(([k, v]) => (
+                              <small key={k}>
+                                {articles(state).find((x) => x.id === k)?.name}: {v} recibidos ·{' '}
+                                {r.damaged[k] ?? 0} dañados
+                              </small>
+                            ))}
+                          </td>
+                          {admin && (
+                            <td>
+                              {Object.entries(r.differences ?? {})
+                                .filter(([, v]) => v !== 0)
+                                .map(([k, v]) => (
+                                  <small className="negative" key={k}>
+                                    {articles(state).find((x) => x.id === k)?.name}: {v > 0 ? '+' : ''}
+                                    {v}
                                   </small>
-                                ))
-                              : 'Se cuenta antes de ver lo enviado'}
-                          </td>
+                                ))}
+                              {Object.values(r.differences ?? {}).every((v) => v === 0) && (
+                                <Badge tone="green">Coincide</Badge>
+                              )}
+                            </td>
+                          )}
                           <td>
-                            <Badge tone={s.status === 'received' ? 'green' : 'orange'}>
-                              {stateNames[s.status]}
-                            </Badge>
-                          </td>
-                          <td>
-                            {admin && photo && <EvidenceButton id={photo} />}
-                            {(s.status === 'in_transit' || s.status === 'partial') && (
-                              <button
-                                className="button small secondary"
-                                disabled={!canReceive || !app.online}
-                                onClick={() => setReceive(s)}
-                              >
-                                Recibir a ciegas
-                              </button>
-                            )}
+                            <EvidenceButton id={r.evidenceId} />
                           </td>
                         </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            ) : (
-              <Empty
-                title="Sin envíos registrados"
-                description="El admin declara la compra y el empleado registra lo que realmente llega."
-              />
-            )}
-          </Panel>
-          <Panel title="Recepciones y cruces">
-            {state.receipts.length ? (
-              <div className="table-wrap">
-                <table>
-                  <thead>
-                    <tr>
-                      <th>Recepción</th>
-                      <th>Recibido y dañado</th>
-                      {admin && <th>Diferencias contra envío</th>}
-                      <th>Soporte</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {[...state.receipts].reverse().map((r) => (
-                      <tr key={r.id}>
-                        <td>
-                          {date(r.at)}
-                          <small>{profiles.find((x) => x.id === r.by)?.name}</small>
-                          <small>{r.notes}</small>
-                        </td>
-                        <td>
-                          {Object.entries(r.items).map(([k, v]) => (
-                            <small key={k}>
-                              {articles(state).find((x) => x.id === k)?.name}: {v} recibidos ·{' '}
-                              {r.damaged[k] ?? 0} dañados
-                            </small>
-                          ))}
-                        </td>
-                        {admin && (
-                          <td>
-                            {Object.entries(r.differences ?? {})
-                              .filter(([, v]) => v !== 0)
-                              .map(([k, v]) => (
-                                <small className="negative" key={k}>
-                                  {articles(state).find((x) => x.id === k)?.name}: {v > 0 ? '+' : ''}
-                                  {v}
-                                </small>
-                              ))}
-                            {Object.values(r.differences ?? {}).every((v) => v === 0) && (
-                              <Badge tone="green">Coincide</Badge>
-                            )}
-                          </td>
-                        )}
-                        <td>
-                          <EvidenceButton id={r.evidenceId} />
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            ) : (
-              <Empty title="Las recepciones aparecerán aquí" />
-            )}
-          </Panel>
-        </>
-      )}
-      {hasPermission(actor, 'expenses') && (
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              ) : (
+                <Empty title="Las recepciones aparecerán aquí" />
+              )}
+            </Panel>
+          </>
+        )}
+      {tab === 'expenses' && hasPermission(actor, 'expenses') && (
         <Panel title="Compras y gastos registrados">
-          {state.expenses.length || (admin && unpaidPurchases.length) ? (
+          {admin && (
+            <>
+              <div className="expense-filters">
+                <ExpenseFilter
+                  label="Categoría"
+                  value={categoryFilter}
+                  onChange={setCategoryFilter}
+                  options={[...new Set(classes.map((item) => item.name))].sort().map((name) => [name, name])}
+                />
+                <ExpenseFilter
+                  label="Grupo"
+                  value={group}
+                  onChange={setGroup}
+                  options={[...new Set(classes.map((item) => item.group))].sort().map((name) => [name, name])}
+                />
+                <ExpenseFilter
+                  label="Caja, cuenta o bolsillo"
+                  value={origin}
+                  onChange={setOrigin}
+                  options={[...origins, ['unpaid', 'Pago sin registrar']]}
+                />
+                <ExpenseFilter
+                  label="Estado"
+                  value={status}
+                  onChange={setStatus}
+                  options={[
+                    ...['approved', 'pending', 'rejected', 'voided'].map((key): [string, string] => [
+                      key,
+                      stateNames[key],
+                    ]),
+                    ['unpaid', 'Pago sin registrar'],
+                  ]}
+                />
+              </div>
+              <p>
+                <strong>Total filtrado · {money(total)}</strong>
+                <small>
+                  {status ? 'Pagos del estado seleccionado' : 'Incluye gastos pendientes y aprobados'}
+                </small>
+              </p>
+            </>
+          )}
+          {visibleExpenses.length || visibleUnpaid.length ? (
             <div className="table-wrap">
               <table>
                 <thead>
@@ -336,80 +464,106 @@ export function Purchasing() {
                   </tr>
                 </thead>
                 <tbody>
-                  {[...state.expenses].reverse().map((e) => (
-                    <tr key={e.id}>
+                  {visibleExpenses.map(({ record: e, matching, amount }) => {
+                    const purchase = purchaseForExpense(state, e);
+                    return (
+                      <tr key={e.id}>
+                        <td>
+                          <strong>
+                            {e.splits?.length ? 'Gasto desglosado' : e.category} · {e.supplier}
+                          </strong>
+                          <small>{date(e.at)}</small>
+                          {purchase && (
+                            <small>
+                              {purchase.directPurchase
+                                ? 'Convertido en compra'
+                                : 'Compra · Mercancía e insumos'}
+                            </small>
+                          )}
+                          {e.splits?.length ? (
+                            matching.map((part) => (
+                              <small key={part.classification.name}>
+                                {part.classification.name} · {money(part.amount)}
+                                {part.notes && ' · ' + part.notes}
+                              </small>
+                            ))
+                          ) : (
+                            <small>{e.notes}</small>
+                          )}
+                          {admin && (
+                            <details>
+                              <summary>Detalle</summary>
+                              <small>
+                                Registró{' '}
+                                {profiles.find((profile) => profile.id === e.by)?.name ??
+                                  'Usuario registrado'}{' '}
+                                · {date(e.at)}
+                              </small>
+                              {e.approvedBy && (
+                                <small>
+                                  {e.status === 'rejected' ? 'Rechazó' : 'Aprobó'}{' '}
+                                  {profiles.find((profile) => profile.id === e.approvedBy)?.name ??
+                                    'Administrador'}
+                                  {e.decidedAt ? ' · ' + date(e.decidedAt) : ''}
+                                </small>
+                              )}
+                              {e.splits?.length && (
+                                <>
+                                  <small>
+                                    Pago original · {money(e.amount)} · {e.category}
+                                  </small>
+                                  <ExpenseSplitDetails expense={e} />
+                                  <small>{e.notes}</small>
+                                </>
+                              )}
+                              {!e.splits?.length && !!e.shipmentIds?.length && (
+                                <small>{e.shipmentIds.length} envíos vinculados</small>
+                              )}
+                            </details>
+                          )}
+                        </td>
+                        <td>{money(amount)}</td>
+                        <td>{paymentOrigin(state, e).label}</td>
+                        <td>
+                          <Badge
+                            tone={
+                              e.status === 'approved' ? 'green' : e.status === 'rejected' ? 'red' : 'orange'
+                            }
+                          >
+                            {stateNames[e.status]}
+                          </Badge>
+                        </td>
+                        <td>
+                          <div className="table-actions">
+                            {e.evidenceId && <EvidenceButton id={e.evidenceId} />}
+                            <ExpenseCorrectionActions expense={e} shipment={purchase} />
+                            <ExpenseApproval expense={e} onDecision={(value) => void approve(e.id, value)} />
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                  {visibleUnpaid.toReversed().map((purchase) => (
+                    <tr key={purchase.id}>
                       <td>
-                        <strong>
-                          {e.category} · {e.supplier}
-                        </strong>
-                        <small>
-                          {date(e.at)} · {profiles.find((x) => x.id === e.by)?.name}
-                        </small>
-                        {purchaseForExpense(state, e) && (
-                          <small>
-                            {purchaseForExpense(state, e)?.directPurchase
-                              ? 'Convertido en compra'
-                              : 'Compra · Mercancía e insumos'}
-                          </small>
-                        )}
-                        <small>{e.notes}</small>
-                        {(e.shipmentId || e.shipmentIds?.length) && (
-                          <small>Ligado a {e.shipmentIds?.length ?? 1} compra(s) o envío(s)</small>
-                        )}
+                        <strong>Compra · {purchase.supplier}</strong>
+                        <small>{date(purchase.at)}</small>
                       </td>
-                      <td>{money(e.amount)}</td>
                       <td>
-                        {e.source === 'cash'
-                          ? 'Caja de turno'
-                          : e.source === 'personal'
-                            ? 'Bolsillo de admin'
-                            : (state.locations.find((x) => x.id === e.locationId)?.name ?? 'Caja principal')}
+                        {money(purchase.items.reduce((sum, line) => sum + line.quantity * line.unitCost, 0))}
                       </td>
+                      <td>Pago sin registrar</td>
+                      <td>{stateNames[purchase.status]}</td>
                       <td>
-                        <Badge
-                          tone={
-                            e.status === 'approved' ? 'green' : e.status === 'rejected' ? 'red' : 'orange'
-                          }
-                        >
-                          {stateNames[e.status]}
-                        </Badge>
-                      </td>
-                      <td>
-                        <div className="table-actions">
-                          {e.evidenceId && <EvidenceButton id={e.evidenceId} />}
-                          <ExpenseCorrectionActions expense={e} />
-                          <ExpenseApproval expense={e} onDecision={(value) => void approve(e.id, value)} />
-                        </div>
+                        <ExpenseCorrectionActions shipment={purchase} />
                       </td>
                     </tr>
                   ))}
-                  {admin &&
-                    unpaidPurchases.toReversed().map((purchase) => (
-                      <tr key={purchase.id}>
-                        <td>
-                          <strong>Compra · {purchase.supplier}</strong>
-                          <small>{date(purchase.at)}</small>
-                        </td>
-                        <td>
-                          {money(
-                            purchase.items.reduce((sum, line) => sum + line.quantity * line.unitCost, 0),
-                          )}
-                        </td>
-                        <td>Pago sin registrar</td>
-                        <td>{stateNames[purchase.status]}</td>
-                        <td>
-                          <ExpenseCorrectionActions shipment={purchase} />
-                        </td>
-                      </tr>
-                    ))}
                 </tbody>
               </table>
             </div>
           ) : (
-            <Empty
-              title="Aún no hay gastos"
-              description="Un gasto pendiente de caja sigue figurando como diferencia hasta su aprobación."
-            />
+            <Empty title="Sin compras ni gastos para estos filtros" />
           )}
         </Panel>
       )}
@@ -447,141 +601,32 @@ export function Purchasing() {
   );
 }
 
-function V4Logistics() {
-  const app = useApp(),
-    { state } = app.data!,
-    allocation = logistics(state);
-  const [link, setLink] = useState<string>();
-  const [month, setMonth] = useState(
-    new Intl.DateTimeFormat('sv-SE', {
-      timeZone: 'America/Bogota',
-      year: 'numeric',
-      month: '2-digit',
-    }).format(new Date()),
-  );
-  const rows = state.shipments
-    .filter((s) => s.status !== 'voided' && recordBusinessDate(state, s).slice(0, 7) === month)
-    .map((s) => {
-      const sent = s.items.reduce((n, i) => n + i.quantity * i.unitCost, 0);
-      const received = s.directPurchase
-        ? sent
-        : state.receipts
-            .filter((r) => r.shipmentId === s.id)
-            .reduce(
-              (n, r) =>
-                n +
-                Object.entries(r.items).reduce(
-                  (sum, [article, q]) =>
-                    sum +
-                    (q - (r.damaged[article] ?? 0) + (r.reviewed?.[article]?.good ?? 0)) *
-                      (s.items.find((i) => i.article === article)?.unitCost ?? 0),
-                  0,
-                ),
-              0,
-            );
-      const losses = state.requests
-        .filter(
-          (r) =>
-            r.merma?.type === 'Transporte' &&
-            state.receipts.find((receipt) => receipt.id === r.merma!.receiptId)?.shipmentId === s.id,
-        )
-        .reduce((n, r) => n + r.merma!.quantity * r.merma!.unitCost, 0);
-      return {
-        id: s.id,
-        from: s.from,
-        sent,
-        received,
-        losses,
-        freight: allocation.allocations.get(s.id) ?? 0,
-      };
-    });
-  const received = rows.reduce((n, r) => n + r.received, 0),
-    freight = rows.reduce((n, r) => n + r.freight, 0);
+function ExpenseFilter({
+  label,
+  value,
+  onChange,
+  options,
+}: {
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+  options: [string, string][];
+}) {
   return (
-    <Panel title="Logística por envío">
-      <label className="field">
-        Mes
-        <input type="month" value={month} onChange={(e) => setMonth(e.target.value)} />
-      </label>
-      <p>
-        Total logística {money(freight)} · {received ? ((100 * freight) / received).toFixed(1) : '0'} % sobre
-        mercancía recibida · Pérdidas {money(rows.reduce((n, r) => n + r.losses, 0))}
-      </p>
-      {allocation.undistributed > 0 && (
-        <p className="notice warning">
-          {money(allocation.undistributed)} de logística pendiente de distribución hasta recibir mercancía.
-        </p>
-      )}
-      <div className="table-wrap">
-        <table>
-          <thead>
-            <tr>
-              <th>Envío</th>
-              <th>Mercancía enviada</th>
-              <th>Recibida</th>
-              <th>Pérdida</th>
-              <th>Logística</th>
-              <th>% recibido</th>
-              <th>Total</th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((r) => (
-              <tr key={r.id}>
-                <th>
-                  {r.from} · {r.id.slice(0, 8)}
-                </th>
-                <td>{money(r.sent)}</td>
-                <td>{money(r.received)}</td>
-                <td>{money(r.losses)}</td>
-                <td>{money(r.freight)}</td>
-                <td>{r.received ? ((100 * r.freight) / r.received).toFixed(1) : '—'} %</td>
-                <td>{money(r.received + r.freight + r.losses)}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-      {state.expenses
-        .filter((e) => e.status === 'approved' || e.status === 'pending')
-        .map((e) => (
-          <div className="list-row" key={e.id}>
-            <span>
-              {e.category} · {money(e.amount)}
-            </span>
-            <button className="text-button" onClick={() => setLink(e.id)}>
-              Vincular envíos
-            </button>
-          </div>
+    <label className="field">
+      {label}
+      <select aria-label={label} value={value} onChange={(event) => onChange(event.target.value)}>
+        <option value="">Todos</option>
+        {options.map(([key, name]) => (
+          <option key={key} value={key}>
+            {name}
+          </option>
         ))}
-      {link && (
-        <Modal title="Vincular logística a envíos" onClose={() => setLink(undefined)}>
-          <FieldsForm
-            fields={[
-              {
-                name: 'shipmentIds',
-                label: 'Envíos',
-                type: 'multiselect',
-                value: state.expenses.find((e) => e.id === link)?.shipmentIds ?? [],
-                options: state.shipments
-                  .filter((s) => s.status !== 'voided')
-                  .map((s) => ({
-                    value: s.id,
-                    label: date(s.at) + ' · ' + s.from + ' · ' + s.id.slice(0, 8),
-                  })),
-              },
-              { name: 'notes', label: 'Motivo de la vinculación', type: 'textarea', required: true },
-            ]}
-            onSubmit={async (v) => {
-              await app.run('v4', { action: 'link_logistics', expenseId: link, ...v });
-              setLink(undefined);
-            }}
-          />
-        </Modal>
-      )}
-    </Panel>
+      </select>
+    </label>
   );
 }
+
 function ShipmentDialog({ onClose }: { onClose: () => void }) {
   const app = useApp(),
     list = articles(app.data!.state),

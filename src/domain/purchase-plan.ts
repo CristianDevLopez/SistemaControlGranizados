@@ -9,12 +9,14 @@ import { candyPerformance } from './performance-report.ts';
 import { supplies } from './supplies.ts';
 import { COOLER_SIZE_ID } from './initial.ts';
 
-export interface LogisticsRules {
-  commissionPerBag: number;
-  freightPerBox: number;
-  bagsPerBox: number;
-  otherFreight: number;
-}
+import { orderLogistics, type LogisticsRules } from './purchase-logistics.ts';
+export {
+  defaultLogistics,
+  logisticsRules,
+  orderLogistics,
+  type LogisticsRules,
+} from './purchase-logistics.ts';
+
 export interface PurchaseSettings {
   logistics?: Partial<LogisticsRules>;
   cupWastePercent?: number;
@@ -22,12 +24,6 @@ export interface PurchaseSettings {
   suppliers?: { id: string; name: string }[];
   articles?: Record<string, { supplierId?: string; multiple: number }>;
 }
-export const defaultLogistics: LogisticsRules = {
-  commissionPerBag: 5000,
-  freightPerBox: 20000,
-  bagsPerBox: 4,
-  otherFreight: 150000,
-};
 export const defaultSuppliers = [
   { id: 'frolix', name: 'Frolix' },
   { id: 'qap', name: 'QAP' },
@@ -35,16 +31,6 @@ export const defaultSuppliers = [
 ];
 export function orderSuppliers(state: State) {
   return state.settings[0].purchase?.suppliers ?? defaultSuppliers;
-}
-export function logisticsRules(state: State): LogisticsRules {
-  return { ...defaultLogistics, ...state.settings[0].purchase?.logistics };
-}
-export function orderLogistics(rules: LogisticsRules, bags: number, hasOtherGoods: boolean) {
-  const boxes = Math.ceil(bags / rules.bagsPerBox);
-  const commission = bags * rules.commissionPerBag,
-    freight = boxes * rules.freightPerBox;
-  const otherFreight = hasOtherGoods ? rules.otherFreight : 0;
-  return { boxes, commission, freight, otherFreight, total: commission + freight + otherFreight };
 }
 const dayIndex = (day: string) => new Date(day + 'T12:00:00Z').getUTCDay();
 const week = () => Array<number>(7).fill(0);

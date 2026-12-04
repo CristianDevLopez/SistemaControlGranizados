@@ -68,6 +68,7 @@ for (const action of ['Corregir recepción', 'Declinar envío']) {
     await execute(request, 'confirm_transfer', { transferId: sent.referenceId, receivedAmount: 4000 });
     await login(page, 'other@test.invalid');
     await nav(page, 'Dinero');
+    await page.getByRole('button', { name: 'Entregas, retiros y consignaciones', exact: true }).click();
     await expect(page.getByRole('row').filter({ hasText: 'Disputa de prueba' })).toContainText('En disputa');
     await expect(page.getByRole('button', { name: /Corregir recepción|Declinar envío/ })).toHaveCount(0);
     const context = await browser.newContext({ viewport: page.viewportSize() ?? undefined });
@@ -75,6 +76,7 @@ for (const action of ['Corregir recepción', 'Declinar envío']) {
       const receiver = await context.newPage();
       await login(receiver, 'admin@test.invalid');
       await nav(receiver, 'Dinero');
+      await receiver.getByRole('button', { name: 'Entregas, retiros y consignaciones', exact: true }).click();
       const row = receiver.getByRole('row').filter({ hasText: 'Disputa de prueba' });
       await row.getByRole('button', { name: action, exact: true }).click();
       const dialog = receiver.getByRole('dialog');
