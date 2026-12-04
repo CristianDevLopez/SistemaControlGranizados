@@ -132,13 +132,13 @@ test('reportar pérdida muestra costo, valida evidencia y descuenta al aprobar o
   const dialog = page.getByRole('dialog');
   await dialog.getByRole('checkbox', { name: 'Sabor de prueba con licor', exact: true }).check();
   await dialog.getByLabel('Tamaño', { exact: false }).selectOption('00000000-0000-4000-8000-000000000016');
-  const local = (minus: number) =>
-    new Date(Date.now() - 5 * 3600000 - minus * 60000).toISOString().slice(0, 16);
-  await dialog.getByLabel('Desde (hora de Colombia)', { exact: false }).fill(local(20));
-  await dialog.getByLabel('Hasta (hora de Colombia)', { exact: false }).fill(local(10));
-  await dialog
-    .getByLabel('Nota (obligatoria si no hay foto)', { exact: false })
-    .fill('Granizado regado de prueba');
+  await expect(dialog.getByLabel('Fecha de la pérdida')).toHaveValue('today');
+  await dialog.getByLabel('Fecha de la pérdida').selectOption('yesterday');
+  await dialog.getByLabel('Hora aproximada (Colombia)').fill('00:30');
+  await dialog.getByLabel('Motivo', { exact: false }).selectOption('Otro');
+  await expect(dialog.getByText(/Revisar cámaras/)).toHaveCount(0);
+  await expect(dialog.getByLabel('Nota del motivo')).toHaveAttribute('required', '');
+  await dialog.getByLabel('Nota del motivo', { exact: false }).fill('Granizado regado de prueba');
   await expect(dialog.getByText(/Costo estimado al precio de compra/)).toBeVisible();
   await dialog.getByRole('button', { name: 'Enviar reporte', exact: true }).click();
   await expect(dialog).toHaveCount(0);
@@ -148,6 +148,8 @@ test('reportar pérdida muestra costo, valida evidencia y descuenta al aprobar o
   const before = await snapshot(request),
     report = before.state.requests.find((r: any) => r.reportedLoss);
   expect(report.status).toBe('pending');
+  expect(report.reportedLoss.occurredAt).toMatch(/T05:30:00.000Z$/);
+  expect(report.reportedLoss.reasonType).toBe('Otro');
   await execute(request, 'resolve_request', { requestId: report.id, approve: true }, other);
   const after = await snapshot(request);
   expect(
@@ -156,11 +158,21 @@ test('reportar pérdida muestra costo, valida evidencia y descuenta al aprobar o
   await page.getByRole('button', { name: 'Reportar pérdida', exact: true }).click();
   await page.getByRole('dialog').getByLabel('¿Qué se perdió?', { exact: false }).selectOption('open_bag');
   await page.getByRole('dialog').getByLabel('Sabor', { exact: false }).selectOption(ids.flavor);
-  await page.getByRole('dialog').getByLabel('Cuánto se regó', { exact: false }).selectOption('0.5');
+  await page.getByRole('dialog').getByLabel('Fracción perdida', { exact: false }).selectOption('0.5');
   await expect(page.getByRole('dialog').getByLabel('Foto obligatoria', { exact: false })).toHaveAttribute(
     'required',
     '',
   );
+  await page.getByRole('dialog').getByRole('button', { name: 'Cancelar' }).click();
+  await page.getByRole('tab', { name: 'Mermas y rendimiento', exact: true }).click();
+  await expect(
+    page.getByRole('heading', { name: 'Pérdidas reportadas por artículo y motivo' }),
+  ).toBeVisible();
+  const label = page.getByText('Vasos · 16 oz · Otro', { exact: true });
+  const grouped = page.locator('.loss-group').filter({ has: label });
+  await label.click();
+  await grouped.getByText('Historia completa', { exact: true }).click();
+  await expect(grouped.getByText(/Revisar cámaras ±1 h/)).toBeVisible();
 });
 test('apertura pide lectura matutina y guarda medición sin ajustar líquido', async ({ page, request }) => {
   test.setTimeout(90000);
@@ -196,23 +208,30 @@ test('Acciones permite programar arqueo sorpresa sin interrumpir el turno actual
   page,
   request,
 }) => {
+  const now = '2026-12-03T16:00:00.000Z';
+  await request.post('http://127.0.0.1:5180/test/time', { data: { at: now } });
+  await page.clock.setFixedTime(new Date(now));
   await login(page);
   await nav(page, 'Turno y caja');
-  await expect(page.getByRole('button', { name: 'Programar arqueo sorpresa', exact: true })).toHaveCount(0);
+  const audit = page.getByRole('button', { name: 'Arqueo', exact: true });
+  await expect(audit).toHaveCount(0);
   await page.getByRole('button', { name: 'Acciones', exact: true }).click();
-  await page.getByRole('button', { name: 'Programar arqueo sorpresa', exact: true }).click();
+  await audit.click();
   const dialog = page.getByRole('dialog');
-  const when = new Date(Date.now() - 5 * 3600000 + 3600000).toISOString().slice(0, 16);
-  await dialog.getByLabel('Fecha y hora (Colombia)', { exact: false }).fill(when);
-  await dialog.getByRole('button', { name: 'Guardar', exact: true }).click();
+  await dialog.getByLabel('Momento').selectOption('surprise');
+  await dialog.getByLabel(/Hora de hoy/).fill('12:00');
+  await dialog.getByRole('button', { name: 'Guardar programación', exact: true }).click();
   await expect(dialog).toHaveCount(0);
   await expect
     .poll(async () => (await snapshot(request)).state.settings[0].scheduledSurpriseAudit?.at)
-    .toBe(new Date(when + '-05:00').toISOString());
+    .toBe('2026-12-03T17:00:00.000Z');
   expect((await snapshot(request)).state.settings[0].auditId).toBeFalsy();
-  await expect(page.getByRole('button', { name: 'Programar arqueo sorpresa', exact: true })).toBeDisabled();
+  await expect(page.getByText(/Programado · Sorpresa · Predeterminado/)).toBeVisible();
+  await audit.click();
+  await expect(dialog.getByRole('option', { name: 'Sorpresa', exact: true })).toHaveCount(0);
+  await dialog.getByRole('button', { name: 'Cancelar', exact: true }).click();
   await page.getByRole('button', { name: 'Turno actual', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'Programar arqueo sorpresa', exact: true })).toHaveCount(0);
+  await expect(audit).toHaveCount(0);
   await page.screenshot({
     path: 'test-results/v61-turno-' + test.info().project.name + '.png',
     fullPage: true,

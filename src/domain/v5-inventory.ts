@@ -12,7 +12,7 @@ import { assert, articles, eventId, quantity, stockBalances, cashExpected } from
 import { candies, componentCost } from './v4-catalog.ts';
 import { hasPermission } from './access.ts';
 import { v4Move, v4Note, addMerma, type V4Context } from './v4-runtime.ts';
-import type { State, Count } from './types.ts';
+import type { State, Count, Shift } from './types.ts';
 
 export interface CandyPresentation {
   id: string;
@@ -252,7 +252,7 @@ export function applyInventoryV5(ctx: V4Context) {
   assert(actor.role === 'admin', 'Esta operación requiere un administrador.', 'FORBIDDEN');
   if (p.action === 'global_review') {
     const request = state.requests.find((r) => r.id === p.requestId && r.status === 'pending');
-    const count = state.counts.find((c) => c.id === request?.referenceId && c.global);
+    const count = state.counts.find((c) => c.id === request?.referenceId && c.global && !c.auditScope);
     const shift = state.shifts.find((s) => s.id === count?.shiftId);
     assert(request && count && shift, 'Arqueo pendiente no disponible.');
     assert(request.by !== actor.id, 'Otro administrador debe aprobar el conteo.', 'FORBIDDEN');
@@ -582,57 +582,86 @@ export function reconcileSealedBags(ctx: V4Context, count: Count): Record<string
   }
   return applied;
 }
-export function openCandyPackage(ctx: V4Context) {
+export function openCandyPackage(ctx: V4Context, batch?: { shift: Shift; employeePreview: boolean }) {
   const { state, actor, command, at } = ctx,
-    p = command.payload as Record<string, any>;
+    p = command.payload;
   assert(state.settings[0].v5?.activatedAt, 'Aprueba primero el arqueo global de referencia.');
-  const shift = state.shifts.find((s) => s.id === p.shiftId && s.status === 'open');
+  const shift = batch?.shift ?? state.shifts.find((s) => s.id === p.shiftId && s.status === 'open');
   assert(
     shift && hasPermission(actor, 'inventory') && (actor.role === 'admin' || shift.cashierId === actor.id),
     'Sin permiso para abrir el paquete.',
     'FORBIDDEN',
   );
-  const presentation = presentations(state).find((c) => c.id === p.presentationId && c.active);
-  assert(presentation, 'Presentación no disponible.');
-  const requested = quantity(p.count ?? p.quantity ?? 1, 'Cantidad de paquetes', 1000, true);
-  assert(Number.isInteger(requested) && requested >= 1, 'La cantidad de paquetes debe ser entera.');
-  const balances = stockBalances(state),
-    sealed = packageArticle(presentation.id);
-  assert(
-    (balances[sealed] ?? 0) >= requested,
-    'No quedan suficientes paquetes cerrados. Registra la recepción o un conteo.',
+  if (batch)
+    assert(
+      command.shiftId === shift.id && (p.shiftId === undefined || p.shiftId === shift.id),
+      'El lote corresponde a otro turno.',
+      'FORBIDDEN',
+    );
+  const catalog = new Map(
+    presentations(state)
+      .filter((item) => item.active)
+      .map((item) => [item.id, item]),
   );
-  v4Move(ctx, sealed, -requested, 'open_candy', shift.id);
-  v4Move(ctx, presentation.candyId, presentation.contents * requested, 'open_candy', shift.id);
-  const unitCost = componentCost(state, sealed, at) ?? presentation.cost;
-  const ids: string[] = [];
-  for (let index = 0; index < requested; index++) {
-    const id = eventId(command, index === 0 ? 'candy-lot' : `candy-lot:${index}`);
-    ids.push(id);
-    state.bags.push({
-      id,
-      flavorId: 'candy:' + presentation.candyId,
-      ounces: presentation.contents,
-      openedAt: at,
-      by: actor.id,
-      shiftId: shift.id,
-      openingEffect: {
-        eventId: command.id,
-        components: { [sealed]: -1, [presentation.candyId]: presentation.contents },
-      },
-      candyLot: {
-        candyId: presentation.candyId,
-        presentationId: presentation.id,
-        unitCost: unitCost / presentation.contents,
-      },
-    });
+  const quantities = batch ? p.quantities : { [String(p.presentationId)]: p.count ?? p.quantity ?? 1 };
+  assert(
+    quantities && typeof quantities === 'object' && !Array.isArray(quantities),
+    'Indica la cantidad de paquetes por presentación.',
+  );
+  // The cashier's local copy has no stock. The server always checks every presentation before writing.
+  const balances = batch?.employeePreview ? undefined : stockBalances(state);
+  const entries = Object.entries(quantities).map(([presentationId, value]) => {
+    const presentation = catalog.get(presentationId);
+    assert(presentation, 'Presentación no disponible.');
+    const count = quantity(value, 'Cantidad de paquetes', 1000, !!batch);
+    assert(Number.isInteger(count), 'La cantidad de paquetes debe ser entera.');
+    const sealed = packageArticle(presentationId);
+    assert(
+      !count || !balances || (balances[sealed] ?? 0) >= count,
+      `No quedan suficientes paquetes cerrados de ${presentation.name}. Registra la recepción o un conteo.`,
+    );
+    return { presentation, count, sealed };
+  });
+  const total = entries.reduce((sum, entry) => sum + entry.count, 0);
+  assert(total > 0 && total <= 1000, 'Agrega entre 1 y 1000 paquetes.');
+  let referenceId: string | undefined;
+  for (const { presentation, count, sealed } of entries) {
+    if (!count) continue;
+    const { id: presentationId, candyId, contents } = presentation;
+    const unitCost = (componentCost(state, sealed, at) ?? presentation.cost) / contents;
+    if (!batch) {
+      v4Move(ctx, sealed, -count, 'open_candy', shift.id);
+      v4Move(ctx, candyId, contents * count, 'open_candy', shift.id);
+    }
+    for (let index = 0; index < count; index++) {
+      const tag = batch ? `:${presentationId}:${index}` : index === 0 ? '' : `:${index}`;
+      const id = eventId(command, 'candy-lot' + tag);
+      referenceId ??= id;
+      if (batch) {
+        v4Move(ctx, sealed, -1, 'open_candy', id);
+        v4Move(ctx, candyId, contents, 'open_candy', id);
+      }
+      state.bags.push({
+        id,
+        flavorId: 'candy:' + candyId,
+        ounces: contents,
+        openedAt: at,
+        by: actor.id,
+        shiftId: shift.id,
+        openingEffect: {
+          eventId: command.id,
+          components: { [sealed]: -1, [candyId]: contents },
+        },
+        candyLot: { candyId, presentationId, unitCost },
+      });
+    }
   }
   return {
-    referenceId: ids[0],
+    referenceId,
     message:
-      requested === 1
+      total === 1
         ? 'Paquete abierto. El consumo de la receta se descontará automáticamente.'
-        : `${requested} paquetes abiertos. El consumo de la receta se descontará automáticamente.`,
+        : `${total} paquetes abiertos. El consumo de la receta se descontará automáticamente.`,
   };
 }
 

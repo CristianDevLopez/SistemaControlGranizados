@@ -385,12 +385,16 @@ export function TurnReview({ shiftId, onClose }: { shiftId?: string; onClose?: (
               </p>
               {filteredCounts.map((count) => (
                 <div key={count.id}>
-                  <CountDetails count={reconciledCount(state, shift, count)} original={count} />
+                  <CountDetails
+                    count={count.auditScope ? count : reconciledCount(state, shift, count)}
+                    original={count}
+                  />
                   {shift.operationsReview?.countResolutions?.[count.id] && (
                     <p>Arqueo revisado · {shift.operationsReview.countResolutions[count.id].notes}</p>
                   )}
                   {!archived &&
                     count.kind === 'audit' &&
+                    !count.auditScope &&
                     countHasDifferences(count) &&
                     !shift.operationsReview?.countResolutions?.[count.id] && (
                       <button
@@ -440,7 +444,9 @@ export function TurnReview({ shiftId, onClose }: { shiftId?: string; onClose?: (
                   })}
                   {!archived && (!shift.closingFlow || count.kind === 'audit') && (
                     <button className="text-button" onClick={() => setReviewCount(count)}>
-                      Revisar conteo · Permite proponer ajustes de inventario
+                      {count.auditScope
+                        ? 'Ver arqueo'
+                        : 'Revisar conteo · Permite proponer ajustes de inventario'}
                     </button>
                   )}
                 </div>
@@ -850,125 +856,129 @@ export function TurnReview({ shiftId, onClose }: { shiftId?: string; onClose?: (
               </details>
               {!archived && (
                 <div className="button-row">
-                  {['review', 'authorized'].includes(openingReview ?? '') && (
-                    <>
-                      {priorCount && (
-                        <div className="notice info">
-                          <strong>Diferencias del cierre anterior</strong>
-                          <p>
-                            {Object.entries(priorCount.differences ?? {})
-                              .filter(([key, amount]) => !isLegacyCoolerArticle(key) && amount !== 0)
-                              .map(
-                                ([key, amount]) =>
-                                  `${priorCount.itemLabels?.[key] ?? key} ${amount > 0 ? '+' : ''}${amount}`,
-                              )
-                              .join(' · ') || 'Inventario sin diferencias'}
-                          </p>
-                          {!!priorCount.difference && <p>Efectivo · {money(priorCount.difference)}</p>}
-                        </div>
-                      )}
-                      {openingCount && (
+                  {shift.blindOpening?.scheduledAuditReviewId && (
+                    <p className="notice info">Revisa el arqueo de apertura en Revisiones → Inventario.</p>
+                  )}
+                  {!shift.blindOpening?.scheduledAuditReviewId &&
+                    ['review', 'authorized'].includes(openingReview ?? '') && (
+                      <>
+                        {priorCount && (
+                          <div className="notice info">
+                            <strong>Diferencias del cierre anterior</strong>
+                            <p>
+                              {Object.entries(priorCount.differences ?? {})
+                                .filter(([key, amount]) => !isLegacyCoolerArticle(key) && amount !== 0)
+                                .map(
+                                  ([key, amount]) =>
+                                    `${priorCount.itemLabels?.[key] ?? key} ${amount > 0 ? '+' : ''}${amount}`,
+                                )
+                                .join(' · ') || 'Inventario sin diferencias'}
+                            </p>
+                            {!!priorCount.difference && <p>Efectivo · {money(priorCount.difference)}</p>}
+                          </div>
+                        )}
+                        {openingCount && (
+                          <button
+                            className="button primary"
+                            onClick={() =>
+                              setAction({
+                                title: 'Aprobar conteo de apertura',
+                                command: 'review_blind_opening',
+                                fields: [
+                                  {
+                                    name: 'resolution',
+                                    label: 'Qué ocurrió',
+                                    type: 'select',
+                                    required: true,
+                                    options: [
+                                      { value: 'previous_shortage', label: 'Faltó desde el turno anterior' },
+                                      { value: 'count_error', label: 'El conteo de apertura estaba mal' },
+                                    ],
+                                  },
+                                  {
+                                    name: 'cash',
+                                    label: 'Efectivo realmente contado',
+                                    type: 'money',
+                                    value: openingCount.cash,
+                                    required: true,
+                                  },
+                                  ...Object.entries(openingCount.items)
+                                    .filter(([key]) => !isLegacyCoolerArticle(key))
+                                    .map(([key, value]): Field => ({
+                                      name: key,
+                                      label: openingCount.itemLabels?.[key] ?? key,
+                                      type: 'number',
+                                      value: updatedOpeningItems.has(key) ? undefined : value,
+                                      hint: updatedOpeningItems.has(key)
+                                        ? `Inventario aprobado: ${liveBalances[key] ?? 0}`
+                                        : undefined,
+                                      min: 0,
+                                      max: 1000000,
+                                      step: '1',
+                                      required: !updatedOpeningItems.has(key),
+                                    })),
+                                  ...Object.entries(openingCount.differences ?? {})
+                                    .filter(([, n]) => n > 0)
+                                    .map(([article]): Field => ({
+                                      name: 'reconcile:' + article,
+                                      label:
+                                        'Cruzar sobrante de ' +
+                                        (openingCount.itemLabels?.[article] ?? article) +
+                                        ' con pérdida abierta (opcional)',
+                                      type: 'select',
+                                      options: state.requests
+                                        .filter(
+                                          (r) =>
+                                            r.merma?.article === article &&
+                                            ['open', 'partial'].includes(r.merma.state),
+                                        )
+                                        .map((r) => ({
+                                          value: r.id,
+                                          label:
+                                            date(r.at) +
+                                            ' · ' +
+                                            (r.merma!.quantity -
+                                              r.merma!.recoveries.reduce((n, x) => n + x.quantity, 0)) +
+                                            ' pendiente',
+                                        })),
+                                    })),
+                                  { ...note, required: true },
+                                ],
+                                payload: { shiftId: shift.id, action: 'approve_count' },
+                              })
+                            }
+                          >
+                            Aprobar apertura y ajustar inventario
+                          </button>
+                        )}
                         <button
-                          className="button primary"
+                          hidden={openingReview === 'authorized'}
+                          className="button secondary"
+                          onClick={() =>
+                            void run('review_blind_opening', { shiftId: shift.id, action: 'authorize' })
+                          }
+                        >
+                          Autorizar ventas · No mueve inventario ni plata
+                        </button>
+                        <button
+                          className="button secondary"
+                          disabled={!!shift.reconcileClosingId}
                           onClick={() =>
                             setAction({
-                              title: 'Aprobar conteo de apertura',
+                              title: 'Pedir arqueo antes de vender',
                               command: 'review_blind_opening',
                               fields: [
-                                {
-                                  name: 'resolution',
-                                  label: 'Qué ocurrió',
-                                  type: 'select',
-                                  required: true,
-                                  options: [
-                                    { value: 'previous_shortage', label: 'Faltó desde el turno anterior' },
-                                    { value: 'count_error', label: 'El conteo de apertura estaba mal' },
-                                  ],
-                                },
-                                {
-                                  name: 'cash',
-                                  label: 'Efectivo realmente contado',
-                                  type: 'money',
-                                  value: openingCount.cash,
-                                  required: true,
-                                },
-                                ...Object.entries(openingCount.items)
-                                  .filter(([key]) => !isLegacyCoolerArticle(key))
-                                  .map(([key, value]): Field => ({
-                                    name: key,
-                                    label: openingCount.itemLabels?.[key] ?? key,
-                                    type: 'number',
-                                    value: updatedOpeningItems.has(key) ? undefined : value,
-                                    hint: updatedOpeningItems.has(key)
-                                      ? `Inventario aprobado: ${liveBalances[key] ?? 0}`
-                                      : undefined,
-                                    min: 0,
-                                    max: 1000000,
-                                    step: '1',
-                                    required: !updatedOpeningItems.has(key),
-                                  })),
-                                ...Object.entries(openingCount.differences ?? {})
-                                  .filter(([, n]) => n > 0)
-                                  .map(([article]): Field => ({
-                                    name: 'reconcile:' + article,
-                                    label:
-                                      'Cruzar sobrante de ' +
-                                      (openingCount.itemLabels?.[article] ?? article) +
-                                      ' con pérdida abierta (opcional)',
-                                    type: 'select',
-                                    options: state.requests
-                                      .filter(
-                                        (r) =>
-                                          r.merma?.article === article &&
-                                          ['open', 'partial'].includes(r.merma.state),
-                                      )
-                                      .map((r) => ({
-                                        value: r.id,
-                                        label:
-                                          date(r.at) +
-                                          ' · ' +
-                                          (r.merma!.quantity -
-                                            r.merma!.recoveries.reduce((n, x) => n + x.quantity, 0)) +
-                                          ' pendiente',
-                                      })),
-                                  })),
-                                { ...note, required: true },
+                                { name: 'all', label: 'Arqueo completo', type: 'checkbox' },
+                                ...fieldsForAudit(),
                               ],
-                              payload: { shiftId: shift.id, action: 'approve_count' },
+                              payload: { shiftId: shift.id, action: 'request_audit' },
                             })
                           }
                         >
-                          Aprobar apertura y ajustar inventario
+                          Pedir arqueo de apertura · No mueve inventario ni plata
                         </button>
-                      )}
-                      <button
-                        hidden={openingReview === 'authorized'}
-                        className="button secondary"
-                        onClick={() =>
-                          void run('review_blind_opening', { shiftId: shift.id, action: 'authorize' })
-                        }
-                      >
-                        Autorizar ventas · No mueve inventario ni plata
-                      </button>
-                      <button
-                        className="button secondary"
-                        disabled={!!shift.reconcileClosingId}
-                        onClick={() =>
-                          setAction({
-                            title: 'Pedir arqueo antes de vender',
-                            command: 'review_blind_opening',
-                            fields: [
-                              { name: 'all', label: 'Arqueo completo', type: 'checkbox' },
-                              ...fieldsForAudit(),
-                            ],
-                            payload: { shiftId: shift.id, action: 'request_audit' },
-                          })
-                        }
-                      >
-                        Pedir arqueo de apertura · No mueve inventario ni plata
-                      </button>
-                    </>
-                  )}
+                      </>
+                    )}
                   {legacyOpeningNeedsReview(state, shift) && (
                     <button
                       className="button secondary"

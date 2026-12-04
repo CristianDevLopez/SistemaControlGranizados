@@ -1,6 +1,7 @@
 import { shiftBusinessDate, shiftExpiresAt } from './operating-day.ts';
 import { cashExpected, closingPaymentMethods, paymentsByMethod } from './engine.ts';
 import { shiftSales } from './turn-review.ts';
+import { todayData } from './today.ts';
 
 import { initialState } from './initial.ts';
 import { openingBlock } from './opening-void.ts';
@@ -139,7 +140,7 @@ export function turnMoneyCards(state: State, shift: Shift) {
 }
 
 /** Allowlist the operational data sent to a cashier or assistant, including the offline copy. */
-export function employeeView(full: State, actor: Actor): State {
+export function employeeView(full: State, actor: Actor, at = new Date().toISOString()): State {
   const safe = initialState();
   const settings = full.settings[0];
   const active = full.shifts.find((shift) => shift.status === 'open') ?? operatingShift(full);
@@ -147,6 +148,8 @@ export function employeeView(full: State, actor: Actor): State {
   const isCashier = active?.cashierId === actor.id && !orderAssistant;
   const onShift = (record: { shiftId?: string; openedAt: string }) =>
     !!active &&
+    isCashier &&
+    hasPermission(actor, 'inventory') &&
     (record.shiftId ? record.shiftId === active.id : !!active.openedAt && record.openedAt >= active.openedAt);
   const audit = settings.auditRequest;
   safe.settings = [
@@ -179,7 +182,15 @@ export function employeeView(full: State, actor: Actor): State {
       expenseLimit: settings.expenseLimit,
       expenseCategories: settings.expenseCategories,
       maxClosingBase: settings.maxClosingBase ?? settings.cashLimit,
-      scheduledSurpriseAudit: settings.scheduledSurpriseAudit,
+      scheduledSurpriseAudit: settings.scheduledSurpriseAudit?.scope
+        ? {
+            id: settings.scheduledSurpriseAudit.id,
+            at: settings.scheduledSurpriseAudit.at,
+            scope: settings.scheduledSurpriseAudit.scope,
+            by: '',
+            selection: { cash: false, items: [], payments: [] },
+          }
+        : settings.scheduledSurpriseAudit,
       auditId: settings.auditId,
       openingChecklist:
         isCashier && (active.blindOpening?.depth || (audit?.opening && !active.openingCountId))
@@ -195,6 +206,12 @@ export function employeeView(full: State, actor: Actor): State {
               items: audit.items,
               payments: [],
               opening: audit.opening,
+              scope: audit.scope,
+              moment: audit.moment,
+              attempts: audit.attempts,
+              countFields: audit.countFields,
+              tanks: audit.tanks,
+              openBags: audit.openBags,
               at: audit.at,
               by: '',
             }
@@ -204,6 +221,7 @@ export function employeeView(full: State, actor: Actor): State {
   ];
   safe.flavors = full.flavors;
   safe.sizes = full.sizes;
+  safe.todayCups = full.todayCups ?? todayData(full, at).cups;
   safe.orders = full.orders
     .filter(
       (order) =>
@@ -596,7 +614,8 @@ export function employeeView(full: State, actor: Actor): State {
     ),
   }));
   safe.counts = safe.counts.map((count) =>
-    full.shifts.some((s) => s.id === count.shiftId && s.blindOpening?.selection) && count.kind === 'opening'
+    count.auditScope ||
+    (full.shifts.some((s) => s.id === count.shiftId && s.blindOpening?.selection) && count.kind === 'opening')
       ? {
           ...count,
           expectedCash: undefined,
@@ -605,6 +624,9 @@ export function employeeView(full: State, actor: Actor): State {
           differences: {},
           expectedPayments: undefined,
           paymentDifferences: undefined,
+          requestedBy: count.auditScope ? undefined : count.requestedBy,
+          auditReferenceCountId: count.auditScope ? undefined : count.auditReferenceCountId,
+          auditBookItems: undefined,
         }
       : count,
   );

@@ -10,6 +10,7 @@ import { Badge, Empty, FieldsForm, Modal, Panel, Stat, date, money, type Field }
 import { EvidenceButton } from './EvidenceButton.tsx';
 import { LiquidFortnightReport } from './LiquidFortnightReport.tsx';
 import { LiquidAlerts } from './LiquidAlerts.tsx';
+import { ReportedLossTime } from './ReportLoss.tsx';
 
 export function V4Mermas() {
   const app = useApp(),
@@ -70,6 +71,30 @@ export function V4Mermas() {
         (status === 'open' ? ['open', 'partial'].includes(r.merma.state) : r.merma.state === status)),
   );
   const total = entries.reduce((n, r) => n + r.merma!.quantity * r.merma!.unitCost, 0);
+  const lossByRequest = new Map(
+    state.requests.filter((r) => r.reportedLoss).map((r) => [r.id, r.reportedLoss!]),
+  );
+  const groupedReports = new Map<string, { article: string; reason: string; entries: Request[] }>();
+  const addToReportGroup = (article: string, lossId: string, entry: Request) => {
+    const loss = lossByRequest.get(lossId);
+    if (!loss) return;
+    const reason = loss.reasonType ?? loss.reason;
+    const key = JSON.stringify([article, reason]);
+    const group = groupedReports.get(key) ?? { article, reason, entries: [] };
+    group.entries.push(entry);
+    groupedReports.set(key, group);
+  };
+  for (const entry of entries) {
+    const { article, reportedLossId } = entry.merma!;
+    if (reportedLossId) addToReportGroup(article, reportedLossId, entry);
+  }
+  if (!historical && status === 'all' && (type === 'Todas' || type === 'Reportadas')) {
+    for (const request of state.requests) {
+      if (request.status !== 'pending' || !request.reportedLoss || !inSelectedDays(request)) continue;
+      for (const component in request.reportedLoss.components)
+        if (!article || article === component) addToReportGroup(component, request.id, request);
+    }
+  }
   const recovered = entries.reduce(
     (n, r) => n + r.merma!.recoveries.reduce((sum, x) => sum + x.amount, 0),
     0,
@@ -143,6 +168,83 @@ export function V4Mermas() {
       : []),
     { name: 'notes', label: 'Nota', type: 'textarea', required: true },
   ];
+  const renderEntry = (r: Request) => {
+    const merma = r.merma!;
+    return (
+      <Panel key={r.id}>
+        <Badge
+          tone={
+            merma.state === 'open'
+              ? 'red'
+              : merma.state === 'partial'
+                ? 'orange'
+                : merma.state === 'reconciled'
+                  ? 'green'
+                  : 'neutral'
+          }
+        >
+          {
+            {
+              open: 'Abierta',
+              partial: 'Conciliada en parte',
+              reconciled: 'Conciliada',
+              lost: 'Cerrada como pérdida',
+            }[merma.state]
+          }
+        </Badge>
+        <h3>
+          {merma.article === 'cash' ? 'Efectivo' : (names.get(merma.article) ?? merma.article)} ·{' '}
+          {merma.quantity}
+        </h3>
+        <p>
+          Costo {money(merma.unitCost * merma.quantity)} · Valor de venta{' '}
+          {money(merma.saleValue * merma.quantity)} · {merma.type}
+        </p>
+        <p>
+          {date(r.at)} ·{' '}
+          {merma.shiftId ? 'Turno ' + merma.shiftId.slice(0, 8) : 'Registro ' + merma.sourceId.slice(0, 8)}
+        </p>
+        <button
+          className="button secondary"
+          disabled={historical}
+          onClick={() => {
+            setSelected(r);
+            setSurplus('');
+            setKind(merma.state === 'lost' ? 'reopen' : merma.article === 'cash' ? 'money' : 'product');
+          }}
+        >
+          Conciliar
+        </button>
+        <details>
+          <summary>Historia completa</summary>
+          {merma.reportedLossId &&
+            (() => {
+              const loss = lossByRequest.get(merma.reportedLossId);
+              return loss ? (
+                <>
+                  <p>
+                    {loss.reason} · {loss.notes}
+                  </p>
+                  <ReportedLossTime loss={loss} />
+                  {loss.evidenceId && <EvidenceButton id={loss.evidenceId} />}
+                </>
+              ) : null;
+            })()}
+          {merma.history.map((h, i) => (
+            <p key={i}>
+              {date(h.at)} · {h.notes}
+            </p>
+          ))}
+          {merma.recoveries.map((h) => (
+            <p key={h.id}>
+              {date(h.at)} · {h.kind === 'money' ? 'Dinero' : 'Producto'} · {h.quantity} · {money(h.amount)} ·{' '}
+              {h.notes}
+            </p>
+          ))}
+        </details>
+      </Panel>
+    );
+  };
   return (
     <div className="page-stack">
       <p>{OPERATING_DAY_LABEL}</p>
@@ -302,83 +404,38 @@ export function V4Mermas() {
           ))}
         </select>
       </div>
-      {entries.length ? (
-        entries.map((r) => {
-          const merma = r.merma!;
-          return (
-            <Panel key={r.id}>
-              <Badge
-                tone={
-                  merma.state === 'open'
-                    ? 'red'
-                    : merma.state === 'partial'
-                      ? 'orange'
-                      : merma.state === 'reconciled'
-                        ? 'green'
-                        : 'neutral'
-                }
-              >
-                {
-                  {
-                    open: 'Abierta',
-                    partial: 'Conciliada en parte',
-                    reconciled: 'Conciliada',
-                    lost: 'Cerrada como pérdida',
-                  }[merma.state]
-                }
-              </Badge>
-              <h3>
-                {merma.article === 'cash' ? 'Efectivo' : (names.get(merma.article) ?? merma.article)} ·{' '}
-                {merma.quantity}
-              </h3>
-              <p>
-                Costo {money(merma.unitCost * merma.quantity)} · Valor de venta{' '}
-                {money(merma.saleValue * merma.quantity)} · {merma.type}
-              </p>
-              <p>
-                {date(r.at)} ·{' '}
-                {merma.shiftId
-                  ? 'Turno ' + merma.shiftId.slice(0, 8)
-                  : 'Registro ' + merma.sourceId.slice(0, 8)}
-              </p>
-              <button
-                className="button secondary"
-                disabled={historical}
-                onClick={() => {
-                  setSelected(r);
-                  setSurplus('');
-                  setKind(merma.state === 'lost' ? 'reopen' : merma.article === 'cash' ? 'money' : 'product');
-                }}
-              >
-                Conciliar
-              </button>
-              <details>
-                <summary>Historia completa</summary>
-                {merma.reportedLossId &&
-                  (() => {
-                    const loss = state.requests.find((x) => x.id === merma.reportedLossId)?.reportedLoss;
-                    return loss ? (
-                      <p>
-                        {loss.reason} · {date(loss.from)}–{date(loss.until)} · {loss.notes}{' '}
-                        {loss.evidenceId && <EvidenceButton id={loss.evidenceId} />}
-                      </p>
-                    ) : null;
-                  })()}
-                {merma.history.map((h, i) => (
-                  <p key={i}>
-                    {date(h.at)} · {h.notes}
-                  </p>
-                ))}
-                {merma.recoveries.map((h) => (
-                  <p key={h.id}>
-                    {date(h.at)} · {h.kind === 'money' ? 'Dinero' : 'Producto'} · {h.quantity} ·{' '}
-                    {money(h.amount)} · {h.notes}
-                  </p>
-                ))}
-              </details>
+      {entries.length || groupedReports.size ? (
+        <>
+          {entries.filter((r) => !lossByRequest.has(r.merma!.reportedLossId ?? '')).map(renderEntry)}
+          {groupedReports.size > 0 && (
+            <Panel title="Pérdidas reportadas por artículo y motivo">
+              {[...groupedReports].map(([key, group]) => (
+                <details className="loss-group" key={key}>
+                  <summary>
+                    <strong>
+                      {names.get(group.article) ?? group.article} · {group.reason}
+                    </strong>
+                    {' · '}
+                    {group.entries.length} {group.entries.length === 1 ? 'reporte' : 'reportes'}
+                  </summary>
+                  {group.entries.map((entry) =>
+                    entry.merma ? (
+                      renderEntry(entry)
+                    ) : (
+                      <Panel key={entry.id}>
+                        <Badge tone="orange">Pendiente de revisión</Badge>
+                        <p>
+                          {entry.reportedLoss!.description} · {entry.reportedLoss!.notes}
+                        </p>
+                        <ReportedLossTime loss={entry.reportedLoss!} />
+                      </Panel>
+                    ),
+                  )}
+                </details>
+              ))}
             </Panel>
-          );
-        })
+          )}
+        </>
       ) : (
         <Empty title="Sin pérdidas en este filtro" />
       )}

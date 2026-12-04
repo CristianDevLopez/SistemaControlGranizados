@@ -140,10 +140,7 @@ test('el administrador consulta exportación y avisos desde Configuración', asy
   expect((await download).suggestedFilename()).toMatch(/^dexter-exportacion-.*\.zip$/);
 });
 
-test('el administrador ve primero las diferencias de inventario y puede desplegar el historial', async ({
-  page,
-  request,
-}) => {
+test('el administrador consulta aperturas y mantiene el historial de turnos', async ({ page, request }) => {
   const { state, send } = await cashierCommands(request);
   await send('open_bag', { flavorId: ids.flavor, ounces: 6 });
   const orderId = await send('create_order', {
@@ -160,20 +157,23 @@ test('el administrador ve primero las diferencias de inventario y puede desplega
   ).toBeAttached();
   await expect(page.getByRole('button', { name: 'Registrar inventario inicial' })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Marcar agotada' })).toHaveCount(0);
-  await page.getByRole('tab', { name: 'Mermas y rendimiento', exact: true }).click();
+  await page.getByRole('tab', { name: 'Aperturas', exact: true }).click();
   const openings = page
     .locator('.panel')
     .filter({ has: page.getByRole('heading', { name: 'Aperturas y anulaciones', exact: true }) });
   await expect(
-    openings.getByText('Bolsa de líquido · Sabor de prueba con licor', { exact: true }),
+    openings
+      .locator('.opening-history-row')
+      .getByText('Bolsa de líquido · Sabor de prueba con licor', { exact: true }),
   ).toBeVisible();
 
   await nav(page, 'Hoy');
-  await expect(page.getByRole('heading', { name: 'Turno de hoy' })).toBeVisible();
-  await expect(page.getByText('1 pedido pagado', { exact: true })).toBeVisible();
-  await expect(
-    page.getByText('Bolsa de líquido · Sabor de prueba con licor', { exact: false }),
-  ).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Día operativo', exact: true })).toBeVisible();
+  const cups = page.locator('.stat').filter({ hasText: 'Vasos vendidos hoy' });
+  await expect(cups.getByText('1', { exact: true })).toBeVisible();
+  await expect(page.getByText('Bolsa de líquido · Sabor de prueba con licor', { exact: false })).toHaveCount(
+    0,
+  );
   await expect(page.getByRole('columnheader', { name: 'Ayer al cierre' })).toHaveCount(0);
   await nav(page, 'Revisar turnos');
   await expect(page.getByRole('columnheader', { name: 'Ayer al cierre' })).toBeVisible();

@@ -373,12 +373,17 @@ test('el arqueo global cuenta máquinas y paquetes, conserva el primer intento y
     expect(final.counts.filter((c: any) => c.global && !c.revisesId)).toHaveLength(2);
     await nav(reviewer, 'Inventario');
     await reviewer.getByRole('button', { name: 'Abrir paquete de dulces', exact: true }).click();
-    await reviewer.getByRole('dialog').getByRole('combobox').selectOption('supply:cintas');
-    await reviewer.getByRole('dialog').getByRole('button', { name: 'Guardar', exact: true }).click();
+    await reviewer.getByRole('dialog').getByLabel('Cintas', { exact: true }).fill('1');
+    await reviewer
+      .getByRole('dialog')
+      .getByRole('button', { name: 'Registrar aperturas', exact: true })
+      .click();
     await expect(reviewer.getByRole('dialog')).toHaveCount(0);
-    expect(
-      (await snapshot(request)).state.bags.some((b: any) => b.candyLot?.candyId === 'supply:cintas'),
-    ).toBe(true);
+    await expect
+      .poll(async () =>
+        (await snapshot(request)).state.bags.some((b: any) => b.candyLot?.candyId === 'supply:cintas'),
+      )
+      .toBe(true);
   } finally {
     await context.close();
   }

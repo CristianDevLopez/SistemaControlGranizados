@@ -134,11 +134,3 @@ export function summaryTime(settings: Settings, at: string | Date = new Date()) 
     ? cutoffTime(cutoffMinutes(settings, at))
     : (telegram?.dailyTime ?? cutoffTime(cutoffMinutes(settings, at)));
 }
-
-/** Goal endpoints retain their real timestamps; reporting compares their calendar date labels. */
-export function inOperatingGoal(state: State, row: object, goal: { startsAt: string; endsAt: string }) {
-  const day = recordBusinessDate(state, row),
-    start = businessDay(goal.startsAt);
-  const until = businessDay(goal.endsAt) > start ? businessDay(goal.endsAt) : addDays(start, 1);
-  return day >= start && day < until;
-}

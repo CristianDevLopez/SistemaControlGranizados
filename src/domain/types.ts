@@ -71,17 +71,29 @@ export interface Settings {
   inventoryInitialized?: boolean;
   auditId?: ID;
   auditRequest?: AuditRequest;
-  scheduledSurpriseAudit?: { id: string; at: string; by: string; selection: AuditSelection };
+  scheduledSurpriseAudit?: {
+    id: string;
+    at: string;
+    by: string;
+    selection: AuditSelection;
+    scope?: AuditScope;
+    bookedAt?: string;
+  };
   nextOpeningAudit?: ScheduledOpeningAudit;
+  nextClosingAudit?: ScheduledOpeningAudit;
   rehearsalBaseline?: { countId: ID; at: string; by: ID };
 }
 export type AuditMode = 'full' | 'cash' | 'custom';
+export type AuditScope = 'default' | 'global' | 'custom';
+export type AuditMoment = 'without_shift' | 'in_shift' | 'surprise' | 'next_closing' | 'next_opening';
 export interface AuditSelection {
   cash: boolean;
   items: string[];
   payments: string[];
 }
 export interface ScheduledOpeningAudit extends AuditSelection {
+  id?: ID;
+  scope?: AuditScope;
   global?: boolean;
   onDate?: string;
   mode: AuditMode;
@@ -90,13 +102,27 @@ export interface ScheduledOpeningAudit extends AuditSelection {
 }
 export interface AuditRequest extends AuditSelection {
   id: ID;
-  shiftId: ID;
+  shiftId?: ID;
   by: ID;
   at: string;
   opening?: boolean;
   expectedCash?: number;
   expectedItems?: Record<string, number>;
   expectedPayments?: Record<string, number>;
+  auditBookItems?: Record<string, number>;
+  scope?: AuditScope;
+  moment?: AuditMoment;
+  bookedAt?: string;
+  scheduleId?: ID;
+  cutoffAt?: string;
+  referenceCountId?: ID;
+  stockEventIds?: ID[];
+  openingVoidEventIds?: ID[];
+  countFields?: { id: string; name: string; unit: string }[];
+  tanks?: import('./v5-inventory.ts').MachineConfig[];
+  openBags?: { id: ID; name: string }[];
+  bagOunces?: number;
+  attempts?: ID[];
 }
 export interface OrderLine {
   bomba?: boolean;
@@ -210,6 +236,7 @@ export interface StockMovement {
   eventId: ID;
 }
 export interface BlindOpening {
+  scheduledAuditReviewId?: ID;
   selection?: AuditSelection;
   depth?: 'simple' | 'deep';
   items?: string[];
@@ -370,6 +397,11 @@ export interface Count {
   auditId?: ID;
   requestedBy?: ID;
   requestedAt?: string;
+  auditMoment?: AuditMoment;
+  auditScope?: AuditScope;
+  auditScheduleId?: ID;
+  auditReferenceCountId?: ID;
+  auditBookItems?: Record<string, number>;
   itemLabels?: Record<string, string>;
   revisesId?: ID;
   cutoffAt?: string;
@@ -386,6 +418,7 @@ export interface ClosingPreview {
 export interface BlindClosingPreview {
   items: { id: string; name: string }[];
   accounts: { id: string; name: string; amount: number }[];
+  auditCount?: { cash?: number; items: Record<string, number> };
   recount?: {
     preview: VisibleClosingPreview;
     cash?: number;
@@ -632,15 +665,21 @@ export interface ChangeProposal extends ChangeRecord {
   requiredApprovals: 1 | 2;
   inventoryDelta?: Record<string, number>;
 }
-export interface Goal {
-  id: ID;
+export interface GoalTerms {
   period: 'week' | 'month';
   startsAt: string;
   endsAt: string;
   cups: number;
   amount: number;
+  repeatWeekly?: boolean;
+  repeatFrom?: string;
+}
+export interface Goal extends GoalTerms {
+  id: ID;
   by: ID;
   at: string;
+  history?: { by: ID; at: string; weekFrom: string; before: GoalTerms; after: GoalTerms }[];
+  archive?: { by: ID; at: string };
 }
 export interface ParameterVersion {
   id: ID;
@@ -653,6 +692,11 @@ export interface ParameterVersion {
 }
 export interface Audit {
   purchaseDownloads?: { supplier: string; day: string; count: number }[];
+  auditSchedule?: {
+    moment: 'surprise' | 'next_opening' | 'next_closing';
+    before?: NonNullable<State['settings'][number]['nextOpeningAudit' | 'scheduledSurpriseAudit']>;
+    after?: NonNullable<State['settings'][number]['nextOpeningAudit' | 'scheduledSurpriseAudit']>;
+  };
   id: ID;
   eventId: ID;
   by: ID;
@@ -798,6 +842,7 @@ export interface State {
   transferSummary?: { name: string; amount: number }[];
   /** Proyección operativa para mostrador, sin movimientos privados de inventario. */
   cupBalances?: Record<string, number>;
+  todayCups?: import('./today.ts').TodayCups;
   settings: Settings[];
   flavors: Flavor[];
   sizes: Size[];

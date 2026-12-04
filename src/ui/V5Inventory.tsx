@@ -14,16 +14,15 @@ import { stockBalances } from '../domain/engine.ts';
 import { candies } from '../domain/v4-catalog.ts';
 import { liquidPerformance } from '../domain/liquid.ts';
 import { hasPermission } from '../domain/access.ts';
-import type { Shift } from '../domain/types.ts';
+import type { Count, Shift } from '../domain/types.ts';
+import type { MachineConfig } from '../domain/v5-inventory.ts';
 import { FieldsForm, Modal, Panel, money, date, type Field } from './components.tsx';
 
-export function GlobalCountDialog({ shift, onClose }: { shift: Shift; onClose: () => void }) {
-  const app = useApp(),
-    { state } = app.data!;
-  const previous =
-    shift.v5GlobalStatus === 'approved'
-      ? undefined
-      : state.counts.find((c) => c.id === shift.v5GlobalCountIds?.at(-1));
+export function globalLevelFields(
+  tanks: MachineConfig[],
+  bags: { id: string; name: string }[],
+  previous?: Count,
+): Field[] {
   const machineLabels = new Map<number, string>([
     [0, 'Vacío'],
     [1 / 8, 'Casi vacío'],
@@ -40,21 +39,8 @@ export function GlobalCountDialog({ shift, onClose }: { shift: Shift; onClose: (
     'Más de la mitad',
     'Casi llena',
   ];
-  const fields: Field[] = [
-    { name: 'cash', label: 'Efectivo contado', type: 'money', required: true, value: previous?.cash },
-    ...globalArticles(state)
-      .filter((a) => !a.id.startsWith('liquid:'))
-      .map((a) => ({
-        name: a.id,
-        label: a.name + ' (' + a.unit + ')',
-        type: 'number' as const,
-        min: 0,
-        step: '1',
-        required: true,
-        value: previous?.items[a.id],
-        hint: previous ? 'Debería haber ' + (previous.expectedItems?.[a.id] ?? 0) : undefined,
-      })),
-    ...machines(state).map((m) => ({
+  return [
+    ...tanks.map((m) => ({
       name: (tankZones(m).length ? 'zone:' : 'machine:') + m.id,
       label: 'Nivel estimado · ' + m.name + ' · ' + m.liters + ' L',
       type: 'select' as const,
@@ -71,21 +57,59 @@ export function GlobalCountDialog({ shift, onClose }: { shift: Shift; onClose: (
             label: (machineLabels.get(n) ?? String(n)) + ' · ' + Number((n * m.liters).toFixed(2)) + ' L',
           })),
     })),
-    ...state.flavors
-      .filter((flavor) => flavor.active)
-      .map((flavor) => ({
-        name: 'openBag:' + flavor.id,
-        label: 'Bolsa abierta con resto · ' + flavor.name,
-        type: 'select' as const,
-        required: true,
-        value: previous
-          ? String((previous as CountWithV6Inventory).openBagLevels?.[flavor.id] ?? 0)
-          : undefined,
-        options: openBagFractions.map((fraction, index) => ({
-          value: String(fraction),
-          label: openBagLabels[index],
-        })),
+    ...bags.map((flavor) => ({
+      name: 'openBag:' + flavor.id,
+      label: 'Bolsa abierta con resto · ' + flavor.name,
+      type: 'select' as const,
+      required: true,
+      value: previous ? String(previous.openBagLevels?.[flavor.id] ?? 0) : undefined,
+      options: openBagFractions.map((fraction, index) => ({
+        value: String(fraction),
+        label: openBagLabels[index],
       })),
+    })),
+  ];
+}
+
+export function globalLevelValues(
+  tanks: MachineConfig[],
+  bags: { id: string }[],
+  values: Record<string, unknown>,
+) {
+  return {
+    machineZones: Object.fromEntries(
+      tanks.filter((tank) => tankZones(tank).length).map(({ id }) => [id, values['zone:' + id]]),
+    ),
+    machineLevels: Object.fromEntries(
+      tanks.filter((tank) => !tankZones(tank).length).map(({ id }) => [id, Number(values['machine:' + id])]),
+    ),
+    openBagLevels: Object.fromEntries(bags.map(({ id }) => [id, Number(values['openBag:' + id])])),
+  };
+}
+
+export function GlobalCountDialog({ shift, onClose }: { shift: Shift; onClose: () => void }) {
+  const app = useApp(),
+    { state } = app.data!;
+  const previous =
+    shift.v5GlobalStatus === 'approved'
+      ? undefined
+      : state.counts.find((c) => c.id === shift.v5GlobalCountIds?.at(-1));
+  const tanks = machines(state),
+    bags = state.flavors.filter((flavor) => flavor.active);
+  const articles = globalArticles(state).filter((a) => !a.id.startsWith('liquid:'));
+  const fields: Field[] = [
+    { name: 'cash', label: 'Efectivo contado', type: 'money', required: true, value: previous?.cash },
+    ...articles.map((a): Field => ({
+      name: a.id,
+      label: a.name + ' (' + a.unit + ')',
+      type: 'number',
+      min: 0,
+      step: '1',
+      required: true,
+      value: previous?.items[a.id],
+      hint: previous ? 'Debería haber ' + (previous.expectedItems?.[a.id] ?? 0) : undefined,
+    })),
+    ...globalLevelFields(tanks, bags, previous),
     { name: 'notes', label: 'Nota del conteo', type: 'textarea' },
   ];
   return (
@@ -103,24 +127,8 @@ export function GlobalCountDialog({ shift, onClose }: { shift: Shift; onClose: (
             action: 'global_count',
             shiftId: shift.id,
             cash: values.cash,
-            items: Object.fromEntries(
-              globalArticles(state)
-                .filter((a) => !a.id.startsWith('liquid:'))
-                .map((a) => [a.id, values[a.id]]),
-            ),
-            machineZones: Object.fromEntries(
-              machines(state)
-                .filter((m) => tankZones(m).length)
-                .map((m) => [m.id, values['zone:' + m.id]]),
-            ),
-            machineLevels: Object.fromEntries(
-              machines(state).map((m) => [m.id, Number(values['machine:' + m.id])]),
-            ),
-            openBagLevels: Object.fromEntries(
-              state.flavors
-                .filter((flavor) => flavor.active)
-                .map((flavor) => [flavor.id, Number(values['openBag:' + flavor.id])]),
-            ),
+            items: Object.fromEntries(articles.map((a) => [a.id, values[a.id]])),
+            ...globalLevelValues(tanks, bags, values),
             notes: values.notes,
           });
           app.toast(result.message);
@@ -291,8 +299,7 @@ export function GlobalCountExpected({ countId }: { countId: string }) {
 export function CandyPackages({ reportsOnly = false }: { reportsOnly?: boolean }) {
   const app = useApp(),
     { state, actor } = app.data!;
-  const [opening, setOpening] = useState(false),
-    [global, setGlobal] = useState(false);
+  const [opening, setOpening] = useState(false);
   const shift = state.shifts.find((s) => s.status === 'open');
   const list = presentations(state).filter((p) => p.active),
     balances = stockBalances(state);
@@ -302,11 +309,6 @@ export function CandyPackages({ reportsOnly = false }: { reportsOnly?: boolean }
       <Panel title="Paquetes de dulces">
         {!state.settings[0].v5?.activatedAt && (
           <p>El seguimiento por paquetes comenzará al aprobar el arqueo global de referencia.</p>
-        )}
-        {!reportsOnly && actor.role === 'admin' && shift && (
-          <button className="button secondary" onClick={() => setGlobal(true)}>
-            Registrar arqueo global
-          </button>
         )}
         {!reportsOnly &&
           state.settings[0].v5?.activatedAt &&
@@ -424,7 +426,6 @@ export function CandyPackages({ reportsOnly = false }: { reportsOnly?: boolean }
         {!reportsOnly && actor.role === 'admin' && state.settings[0].v5?.activatedAt && (
           <LiquidPerformancePanel state={state} />
         )}
-        {global && shift && <GlobalCountDialog shift={shift} onClose={() => setGlobal(false)} />}
       </Panel>
     </>
   );

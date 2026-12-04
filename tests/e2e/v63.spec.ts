@@ -1,6 +1,8 @@
 import { test, expect, type Page, type APIRequestContext } from '@playwright/test';
 import { admin, other, cashier, cmd, ids } from '../support/fixture.ts';
 import type { Actor, CommandType } from '../../src/domain/types.ts';
+import { addDays } from '../../src/domain/business-date.ts';
+import { shiftBusinessDate } from '../../src/domain/operating-day.ts';
 const gateway = 'http://127.0.0.1:5180/dexter';
 const headers = {
   authorization: 'Bearer ' + admin.id,
@@ -102,11 +104,12 @@ test('cajero: inventario a ciegas, solicitud offline, aprobación independiente 
   ])
     await expect(page.getByRole('button', { name, exact: true })).toBeVisible();
   await expect(page.getByRole('tab')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Arqueo', exact: true })).toHaveCount(0);
   await expect(page.getByText('Saldo teórico', { exact: true })).toHaveCount(0);
   await expect(page.getByRole('heading', { name: 'Aperturas de este turno' })).toBeVisible();
   await page.screenshot({ path: '.local/v63-cashier-' + test.info().project.name + '.png', fullPage: true });
   await context.setOffline(true);
-  await page.getByRole('button', { name: 'Fue un error', exact: true }).click();
+  await page.getByRole('button', { name: 'Solicitar anulación', exact: true }).click();
   const dialog = page.getByRole('dialog');
   await dialog.getByLabel('Motivo', { exact: true }).selectOption('Sabor o tamaño equivocado');
   await expect(dialog.getByText('Recuerda registrar aparte la apertura correcta.')).toBeVisible();
@@ -127,12 +130,12 @@ test('cajero: inventario a ciegas, solicitud offline, aprobación independiente 
   expect(before.state.bags.find((b: any) => b.id === opened.referenceId).voidedAt).toBeUndefined();
   await execute(request, 'v4', { action: 'review_opening_void', requestId, approve: true }, other);
   await expect(page.getByText('Anulada', { exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Fue un error', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Solicitar anulación', exact: true })).toHaveCount(0);
   expect(errors).toEqual([]);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
 
-test('admin: pestañas persistentes, avisos vinculados y revisión de la anulación', async ({
+test('admin: filtros de aperturas, pestañas persistentes y revisión de la anulación', async ({
   page,
   request,
 }) => {
@@ -153,11 +156,45 @@ test('admin: pestañas persistentes, avisos vinculados y revisión de la anulaci
     },
     cashier,
   );
+  await execute(
+    request,
+    'open_bag',
+    { flavorId: ids.plain, levelBefore: 'below_minimum', schemaVersion: 6 },
+    cashier,
+  );
   await login(page);
   await nav(page, 'Inventario');
-  await expect(page.getByRole('button', { name: 'Registrar arqueo global', exact: true })).toBeVisible();
-  await page.getByRole('tab', { name: 'Mermas y rendimiento', exact: true }).click();
+  const tabs = page.getByRole('tablist', { name: 'Secciones de inventario' }).getByRole('tab');
+  await expect(tabs).toHaveText(['Aperturas', 'Saldos', 'Pedido', 'Dulces', 'Mermas y rendimiento']);
+  await expect(tabs.first()).toHaveAttribute('aria-selected', 'true');
+  await page.getByRole('button', { name: 'Arqueo', exact: true }).click();
+  await expect(page.getByRole('dialog', { name: 'Arqueo', exact: true })).toBeVisible();
+  await page.getByRole('dialog').getByRole('button', { name: 'Cerrar', exact: true }).click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
   await expect(page.getByRole('heading', { name: 'Aperturas y anulaciones', exact: true })).toBeVisible();
+  const filters = page.getByRole('group', { name: 'Filtros de aperturas' });
+  const state = (await snapshot(request)).state;
+  const day = shiftBusinessDate(
+    state,
+    state.shifts.find((shift: any) => shift.id === ids.shift),
+  );
+  await filters.getByLabel('Fecha inicial (día operativo)').fill(addDays(day, -1));
+  await expect(page.getByText('Sin aperturas en este filtro')).toBeVisible();
+  await filters.getByLabel('Fecha final (opcional)').fill(day);
+  await expect(page.locator('.opening-history-row')).toHaveCount(2);
+  await filters.getByLabel('Fecha inicial (día operativo)').fill(day);
+  await filters.getByLabel('Fecha final (opcional)').fill('');
+  await filters.getByLabel('Turno', { exact: true }).selectOption(ids.shift);
+  await filters.getByLabel('Tipo', { exact: true }).selectOption('package');
+  await expect(page.getByText('Sin aperturas en este filtro')).toBeVisible();
+  await filters.getByLabel('Tipo', { exact: true }).selectOption('bag');
+  await filters.getByLabel('Artículo', { exact: true }).selectOption('bag:' + ids.flavor);
+  await filters.getByLabel('Estado', { exact: true }).selectOption('valid');
+  await expect(page.getByText('Sin aperturas en este filtro')).toBeVisible();
+  await filters.getByLabel('Estado', { exact: true }).selectOption('pending');
+  await expect(page.locator('.opening-history-row')).toHaveCount(1);
+  await expect(page.getByRole('button', { name: 'Anulación pendiente', exact: true })).toBeVisible();
+  await page.getByRole('tab', { name: 'Mermas y rendimiento', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Lecturas de tanques', exact: true })).toBeVisible();
   await page.screenshot({ path: '.local/v63-admin-' + test.info().project.name + '.png', fullPage: true });
   await page.reload();
@@ -181,59 +218,98 @@ test('admin: pestañas persistentes, avisos vinculados y revisión de la anulaci
         (await snapshot(request)).state.bags.find((b: any) => b.id === opened.referenceId)?.voidedAt,
     )
     .toBeTruthy();
+  await nav(page, 'Inventario');
+  await page.getByRole('tab', { name: 'Aperturas', exact: true }).click();
+  await filters.getByLabel('Estado', { exact: true }).selectOption('voided');
+  await expect(page.locator('.opening-history-row')).toHaveCount(1);
+  await page.getByText('Ver detalle', { exact: true }).click();
+  await expect(page.getByText(new RegExp(`Aprobación.*${admin.name}`))).toBeVisible();
 });
 
-test('acciones agrupadas, programación personalizada editable y cancelación de sorpresa', async ({
+test('caja abre dos paquetes de Gusanitos y uno de Bombones offline y sincroniza una sola operación', async ({
+  page,
+  request,
+  context,
+}) => {
+  await login(page, true);
+  await nav(page, 'Inventario');
+  await context.setOffline(true);
+  await page.getByRole('button', { name: 'Abrir paquete de dulces', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Abrir paquetes de dulces', exact: true });
+  await expect(dialog.getByLabel('Gusanitos', { exact: true })).toHaveValue('0');
+  await expect(dialog.getByLabel('Bombones', { exact: true })).toHaveValue('0');
+  await dialog.getByLabel('Gusanitos', { exact: true }).fill('2');
+  await dialog.getByLabel('Bombones', { exact: true }).fill('1');
+  await dialog.getByRole('button', { name: 'Registrar aperturas', exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  const gusanitos = page.locator('.opening-history-row').filter({ hasText: 'Gusanitos' });
+  await expect(gusanitos).toHaveCount(2);
+  await expect(page.locator('.opening-history-row').filter({ hasText: 'Bombones' })).toHaveCount(1);
+  expect((await snapshot(request)).state.bags).toHaveLength(0);
+  await gusanitos.first().getByRole('button', { name: 'Solicitar anulación', exact: true }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Solicitar anulación', exact: true }).click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await context.setOffline(false);
+  await expect
+    .poll(async () =>
+      (await snapshot(request)).state.requests.some((r: any) => r.openingVoid?.kind === 'candy'),
+    )
+    .toBe(true);
+  const opened = (await snapshot(request)).state;
+  expect(opened.bags).toHaveLength(3);
+  expect(new Set(opened.bags.map((bag: any) => bag.openingEffect.eventId)).size).toBe(1);
+  const cancellation = opened.requests.find((r: any) => r.openingVoid?.kind === 'candy');
+  await execute(
+    request,
+    'v4',
+    { action: 'review_opening_void', requestId: cancellation.id, approve: true },
+    other,
+  );
+  await expect(gusanitos.getByText('Anulada', { exact: true })).toBeVisible();
+  await expect(gusanitos.getByText('Válida', { exact: true })).toBeVisible();
+  await expect(
+    page.locator('.opening-history-row').filter({ hasText: 'Bombones' }).getByText('Válida', { exact: true }),
+  ).toBeVisible();
+  expect((await snapshot(request)).state.bags.filter((bag: any) => bag.voidedAt)).toHaveLength(1);
+});
+
+test('acciones agrupadas, programación editable y validación de hora de sorpresa', async ({
   page,
   request,
 }) => {
   await login(page);
   await nav(page, 'Turno y caja');
   await page.getByRole('button', { name: 'Acciones', exact: true }).click();
-  for (const name of [
-    'Programar arqueo de apertura',
-    'Programar arqueo sorpresa',
-    'Iniciar arqueo sorpresa ahora',
-    'Elegir insumos para el cierre',
-  ])
+  for (const name of ['Arqueo', 'Elegir insumos para el cierre'])
     await expect(page.getByRole('button', { name, exact: true })).toBeVisible();
-  await expect(
-    page.getByText(
-      'Quien abra el próximo turno cuenta a ciegas lo que elijas, antes de vender. Si no cuadra, cuenta otra vez y un admin lo revisa.',
-    ),
-  ).toBeVisible();
-  await page.getByRole('button', { name: 'Programar arqueo de apertura', exact: true }).click();
-  let dialog = page.getByRole('dialog');
-  await dialog.getByLabel('Tipo de arqueo').selectOption('custom');
-  await dialog.getByRole('checkbox', { name: 'Marcar todo · Bolsas selladas', exact: true }).check();
-  await expect(dialog.getByText(/La próxima apertura contará:/)).toContainText('Ojo de Diablo');
-  await page.screenshot({
-    path: '.local/v63-audit-setup-' + test.info().project.name + '.png',
-    fullPage: true,
-  });
+  await page.getByRole('button', { name: 'Arqueo', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByLabel('Momento').selectOption('next_opening');
+  await dialog.getByLabel('Alcance').selectOption('custom');
+  await dialog.getByRole('checkbox', { name: 'Contar efectivo', exact: true }).uncheck();
+  const bags = dialog.getByRole('checkbox', { name: /Bolsas ·/ });
+  await expect(bags).toHaveCount(3);
+  for (const bag of await bags.all()) await bag.check();
   await dialog.getByRole('button', { name: 'Guardar programación', exact: true }).click();
   await expect(dialog).toHaveCount(0);
   await expect
     .poll(async () => (await snapshot(request)).state.settings[0].nextOpeningAudit?.items.length)
     .toBe(3);
   await page.getByRole('button', { name: 'Editar', exact: true }).click();
-  dialog = page.getByRole('dialog');
-  await expect(dialog.getByLabel('Tipo de arqueo')).toHaveValue('custom');
+  await expect(dialog.getByLabel('Alcance')).toHaveValue('custom');
   await expect(dialog.getByRole('checkbox', { name: 'Contar efectivo', exact: true })).not.toBeChecked();
-  await dialog.getByRole('button', { name: 'Volver', exact: true }).click();
+  await dialog.getByRole('checkbox', { name: /Ojo de Diablo/ }).uncheck();
+  await dialog.getByRole('button', { name: 'Guardar programación', exact: true }).click();
+  await expect
+    .poll(async () => (await snapshot(request)).state.settings[0].nextOpeningAudit?.items.length)
+    .toBe(2);
   await page.getByRole('button', { name: 'Quitar', exact: true }).click();
   await expect.poll(async () => !!(await snapshot(request)).state.settings[0].nextOpeningAudit).toBe(false);
-  await page.getByRole('button', { name: 'Programar arqueo sorpresa', exact: true }).click();
-  dialog = page.getByRole('dialog');
-  const tomorrow = new Date(Date.now() + 86400000 - 5 * 3600000).toISOString().slice(0, 16);
-  await dialog.getByLabel('Fecha y hora (Colombia)', { exact: false }).fill(tomorrow);
-  await dialog.getByRole('button', { name: 'Guardar', exact: true }).click();
-  await expect(dialog).toHaveCount(0);
-  await expect(page.getByText(/Programado: Arqueo sorpresa/)).toBeVisible();
-  await page.getByRole('button', { name: 'Quitar', exact: true }).click();
-  await expect
-    .poll(async () => !!(await snapshot(request)).state.settings[0].scheduledSurpriseAudit)
-    .toBe(false);
+  await page.getByRole('button', { name: 'Arqueo', exact: true }).click();
+  await dialog.getByLabel('Momento').selectOption('surprise');
+  await dialog.getByLabel(/Hora de hoy/).fill('25:00');
+  await dialog.getByRole('button', { name: 'Guardar programación', exact: true }).click();
+  await expect(dialog.getByRole('alert')).toContainText('Escribe una hora de hoy');
 });
 
 test('el arqueo global muestra contado/esperado y permite rechazar o aprobar como referencia', async ({

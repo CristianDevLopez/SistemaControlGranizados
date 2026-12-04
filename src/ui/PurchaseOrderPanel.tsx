@@ -6,6 +6,7 @@ import {
   logisticsRules,
   orderAmounts,
   orderSuppliers,
+  purchaseNoticeDate,
   purchasePlan,
   purchaseHistory,
   projectPurchase,
@@ -13,15 +14,7 @@ import {
 } from '../domain/purchase-plan.ts';
 import { downloadLabel } from '../domain/purchase-commands.ts';
 import { downloadOrders, orderFile, supplierDocuments } from '../lib/supplier-order.ts';
-import { Panel, Modal, money } from './components.tsx';
-
-const displayDay = (day: string) =>
-  new Intl.DateTimeFormat('es-CO', {
-    day: 'numeric',
-    month: 'short',
-    year: 'numeric',
-    timeZone: 'UTC',
-  }).format(new Date(day + 'T12:00:00Z'));
+import { Panel, Modal, calendarDate as displayDay, money } from './components.tsx';
 const number = new Intl.NumberFormat('es-CO', { maximumFractionDigits: 2 });
 type Selected = PurchaseRow & { quantity: number };
 
@@ -32,10 +25,11 @@ export function OrderNotice({ onOpen }: { onOpen: () => void }) {
     () => (actor.role === 'admin' ? purchasePlan(state, new Date().toISOString()) : null),
     [state, actor.role, today],
   );
-  if (!plan?.firstOrder || plan.firstOrder > addDays(today, 3)) return null;
+  const deadline = plan && purchaseNoticeDate(plan);
+  if (!deadline) return null;
   return (
     <div className="notice warning">
-      Pedir antes del {displayDay(plan.firstOrder)} ·{' '}
+      Pedir antes del {displayDay(deadline)} →{' '}
       <button className="text-button" onClick={onOpen}>
         Ver Pedido
       </button>

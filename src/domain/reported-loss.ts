@@ -2,6 +2,74 @@ import { DomainError, type State } from './types.ts';
 import { articles } from './engine.ts';
 import { candies, candyRecipe, componentCost } from './v4-catalog.ts';
 import { presentations, packageArticle, netBagOunces } from './v5-inventory.ts';
+import { addDays, businessDay } from './business-date.ts';
+
+const lossReasonLabels = {
+  damaged: 'Llegó dañado',
+  defect: 'Defecto de fábrica',
+  storage: 'Mal almacenamiento',
+  accident: 'Accidente al manipular o servir',
+  machine: 'Falla de máquina',
+  other: 'Otro',
+} as const;
+type LossReason = (typeof lossReasonLabels)[keyof typeof lossReasonLabels];
+
+const lossExamples = {
+  served: [
+    'Envase o ingrediente dañado al recibirlo',
+    'Vaso que gotea por un defecto',
+    'Producto al que le faltó frío',
+    'Se volcó al servir',
+    'La máquina dejó de enfriar',
+  ],
+  open_bag: [
+    'La bolsa llegó perforada',
+    'El sello falló al abrirla',
+    'Se conservó a una temperatura incorrecta',
+    'Se regó al llenar el tanque',
+    'El tanque goteó o falló el control de frío',
+  ],
+  sealed_bag: [
+    'La bolsa llegó rota',
+    'El empaque venía mal sellado',
+    'Se guardó expuesta al calor',
+    'Se perforó al moverla',
+  ],
+  cups: [
+    'Llegaron aplastados',
+    'Venían agrietados o deformes',
+    'Se humedecieron al guardarlos',
+    'Se rompieron al separarlos',
+  ],
+  candy: [
+    'El paquete llegó roto',
+    'El sello del paquete venía abierto',
+    'Se dañaron por calor o humedad',
+    'Se cayeron al abrir el paquete',
+  ],
+  other: [
+    'Llegó golpeado',
+    'Venía con un defecto de fabricación',
+    'Se dañó donde se guardaba',
+    'Cayó al manipularlo',
+  ],
+} as const;
+
+export function lossReasons(kind: unknown, article?: unknown) {
+  const examples =
+    kind === 'served' || kind === 'open_bag' || kind === 'sealed_bag' || kind === 'cups' || kind === 'candy'
+      ? lossExamples[kind]
+      : lossExamples.other;
+  const labels = Object.values(lossReasonLabels);
+  const options = examples.map((example, index) => ({
+    value: labels[index],
+    label: `${labels[index]} · ${example}`,
+  }));
+  if (kind === 'other' && typeof article === 'string' && article.startsWith('liquid:'))
+    options.push({ value: lossReasonLabels.machine, label: 'Falla de máquina · El tanque perdió líquido' });
+  return [...options, { value: lossReasonLabels.other, label: lossReasonLabels.other }];
+}
+
 export interface ReportedLoss {
   kind: string;
   description: string;
@@ -10,6 +78,8 @@ export interface ReportedLoss {
   estimatedCost: number;
   costMissing: boolean;
   reason: string;
+  reasonType?: LossReason;
+  occurredAt?: string;
   from: string;
   until: string;
   notes: string;
@@ -118,27 +188,51 @@ export function lossPreview(state: State, input: Record<string, any>, at: string
     estimatedCost > (state.settings[0].v5?.lossPhotoThreshold ?? 20000);
   return { components, unitCosts, estimatedCost, costMissing, photoRequired, description };
 }
-export function prepareReportedLoss(state: State, input: Record<string, any>, at: string): ReportedLoss {
-  const preview = lossPreview(state, input, at),
-    from = Date.parse(input.from),
-    until = Date.parse(input.until),
-    reported = Date.parse(at);
-  check(
-    Number.isFinite(from) &&
-      Number.isFinite(until) &&
-      from <= until &&
-      until <= reported &&
-      from >= reported - 86400000,
-    'Indica un rango dentro de las últimas 24 horas.',
-  );
-  check(
-    ['Derrame', 'Mal almacenamiento', 'Otro'].includes(input.reasonType),
-    'Selecciona el tipo de pérdida.',
-  );
-  check(
-    input.reasonType !== 'Otro' || (typeof input.reasonOther === 'string' && input.reasonOther.trim()),
-    'Describe el tipo de pérdida.',
-  );
+export function prepareReportedLoss(
+  state: State,
+  input: Record<string, any>,
+  at: string,
+  options?: { reportedAt: string; employeePreview: boolean },
+): ReportedLoss {
+  const preview = lossPreview(state, input, at);
+  const timed = input.occurredOn !== undefined || input.occurredTime !== undefined;
+  let from: number;
+  let until: number;
+  if (timed) {
+    const reportedAt = options?.reportedAt ?? at;
+    const today = businessDay(reportedAt);
+    check(input.occurredOn === today || input.occurredOn === addDays(today, -1), 'Selecciona hoy o ayer.');
+    check(
+      typeof input.occurredTime === 'string' && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(input.occurredTime),
+      'Indica una hora de Colombia entre 00:00 y 23:59.',
+    );
+    from = until = Date.parse(`${input.occurredOn}T${input.occurredTime}:00-05:00`);
+    check(until <= Date.parse(reportedAt), 'La hora de la pérdida no puede estar en el futuro.');
+    check(
+      lossReasons(input.kind, input.article).some(({ value }) => value === input.reasonType),
+      'Selecciona un motivo válido para este artículo.',
+    );
+  } else {
+    from = Date.parse(input.from);
+    until = Date.parse(input.until);
+    const reported = Date.parse(at);
+    check(
+      Number.isFinite(from) &&
+        Number.isFinite(until) &&
+        from <= until &&
+        until <= reported &&
+        from >= reported - 86400000,
+      'Indica un rango dentro de las últimas 24 horas.',
+    );
+    check(
+      ['Derrame', 'Mal almacenamiento', 'Otro'].includes(input.reasonType),
+      'Selecciona el tipo de pérdida.',
+    );
+    check(
+      input.reasonType !== 'Otro' || (typeof input.reasonOther === 'string' && input.reasonOther.trim()),
+      'Describe el tipo de pérdida.',
+    );
+  }
   check(
     String(input.notes ?? '').length <= 1500 &&
       String(input.reasonOther ?? '').length <= 500 &&
@@ -147,12 +241,18 @@ export function prepareReportedLoss(state: State, input: Record<string, any>, at
   );
   const notes = String(input.notes ?? '').trim(),
     evidenceId = input.evidenceId ? String(input.evidenceId) : undefined;
-  check(!preview.photoRequired || evidenceId, 'Esta pérdida requiere fotografía.');
+  if (timed && input.reasonType === lossReasonLabels.other)
+    check(typeof input.notes === 'string' && notes, 'Escribe una nota para el motivo Otro.');
+  check(
+    (timed && options?.employeePreview) || !preview.photoRequired || evidenceId,
+    'Esta pérdida requiere fotografía.',
+  );
   check(evidenceId || notes, 'Escribe una nota si no adjuntas foto.');
   return {
     ...preview,
     kind: input.kind,
-    reason: input.reasonType === 'Otro' ? input.reasonOther.trim() : input.reasonType,
+    reason: !timed && input.reasonType === 'Otro' ? input.reasonOther.trim() : input.reasonType,
+    ...(timed && { reasonType: input.reasonType, occurredAt: new Date(from).toISOString() }),
     from: new Date(from).toISOString(),
     until: new Date(until).toISOString(),
     notes,

@@ -54,12 +54,12 @@ import type { Role } from './domain/types.ts';
 const pages = [
   { id: 'pos', label: 'Mostrador', icon: ShoppingBag, group: 'OPERACIÓN' },
   { id: 'orders', label: 'Pedidos', icon: ClipboardList },
+  { id: 'today', label: 'Hoy', icon: LayoutDashboard },
   { id: 'inventory', label: 'Inventario', icon: Package },
   { id: 'cash', label: 'Turno y caja', icon: Wallet },
   { id: 'control', label: 'Solicitudes', icon: ClipboardList },
   { id: 'purchases', label: 'Compras y gastos', icon: Truck },
-  { id: 'today', label: 'Hoy', icon: LayoutDashboard, admin: true, group: 'ADMINISTRACIÓN' },
-  { id: 'money', label: 'Dinero', icon: Wallet, admin: true },
+  { id: 'money', label: 'Dinero', icon: Wallet, admin: true, group: 'ADMINISTRACIÓN' },
   { id: 'dashboard', label: 'Ventas', icon: LayoutDashboard, admin: true },
   { id: 'promotions', label: 'Promociones', icon: Ticket, admin: true },
   { id: 'review', label: 'Revisar turnos', icon: ClipboardList, admin: true },
@@ -137,6 +137,7 @@ export function App() {
           (!p.admin || actor.role === 'admin') &&
           (!orderAssistant ||
             p.id === 'pos' ||
+            p.id === 'today' ||
             (p.id === 'purchases' && state.settings[0].v4Enabled && hasPermission(actor, 'inventory'))) &&
           (p.id !== 'purchases' ||
             actor.role === 'admin' ||
@@ -492,17 +493,19 @@ export function App() {
                 {active.id === 'pos' ? 'CADA PEDIDO CUENTA' : 'DEXTER’S · OPERACIÓN'}
               </span>
               <h1>{active.id === 'pos' ? 'Hagamos un gran día.' : active.label}</h1>
-              <p>
-                {active.id === 'pos'
-                  ? 'Todo lo que necesitas, a un toque de distancia.'
-                  : active.id === 'dashboard'
-                    ? 'Ventas, tendencias y resultados para decidir con claridad.'
-                    : active.id === 'cash'
-                      ? 'Un turno claro. Cada peso con su destino.'
-                      : active.id === 'inventory'
-                        ? 'De la primera bolsa al último vaso.'
-                        : 'La información del negocio, siempre a la mano.'}
-              </p>
+              {active.id !== 'today' && (
+                <p>
+                  {active.id === 'pos'
+                    ? 'Todo lo que necesitas, a un toque de distancia.'
+                    : active.id === 'dashboard'
+                      ? 'Ventas, tendencias y resultados para decidir con claridad.'
+                      : active.id === 'cash'
+                        ? 'Un turno claro. Cada peso con su destino.'
+                        : active.id === 'inventory'
+                          ? 'De la primera bolsa al último vaso.'
+                          : 'La información del negocio, siempre a la mano.'}
+                </p>
+              )}
             </div>
             {active.id === 'pos' && (
               <span className="heading-note">
@@ -545,8 +548,6 @@ export function App() {
               <Dashboard />
             ) : active.id === 'today' ? (
               <Today
-                pendingRequests={requestCount}
-                onRequests={() => navigate('control')}
                 onOrder={() => {
                   try {
                     localStorage.setItem(

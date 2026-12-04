@@ -305,3 +305,56 @@ it('V64-05 · el servidor registra el pedido solo en el local seleccionado y ocu
   expect(staff.state.settings[0].purchase).toBeUndefined();
   expect(staff.state.audit.some((a: { purchaseDownloads?: unknown }) => a.purchaseDownloads)).toBe(false);
 });
+
+it('V64-13 · las metas se guardan por local y la consulta interna conserva sus datos fuera de caja', async () => {
+  const command = cmd(
+    'save_goal',
+    {
+      period: 'week',
+      startsAt: '2026-10-19T05:00:00Z',
+      endsAt: '2026-10-26T05:00:00Z',
+      cups: 515,
+      amount: 1234567,
+      repeatWeekly: true,
+    },
+    admin,
+    { branchId: second, deviceId: secondDevice },
+  );
+  const submit = () => request('commands', { commands: [command] }, admin, second, secondDevice);
+  const result = (await submit()).body.results[0];
+  expect(result.status).toBe('accepted');
+  expect((await submit()).body.results[0].referenceId).toBe(result.referenceId);
+  const query = async (branch: string) =>
+    (
+      await db.db.query<{ goals: unknown[] }>(
+        "select public.dexter_branch_read_staff_view($1, true) #> '{state,goals}' goals",
+        [branch],
+      )
+    ).rows[0].goals;
+  expect(await query(second)).toEqual([
+    {
+      ...command.payload,
+      startsAt: '2026-10-19T05:00:00.000Z',
+      endsAt: '2026-10-26T05:00:00.000Z',
+      id: result.referenceId,
+      by: admin.id,
+      at: NOW,
+      repeatFrom: '2026-10-19',
+    },
+  ]);
+  expect(await query(legacy)).toEqual([]);
+  const staff = (
+    await request(
+      'snapshot',
+      { protocol: 6, pendingCommandIds: [], pendingConfigVersions: [] },
+      cashier,
+      legacy,
+    )
+  ).body;
+  expect(staff.state.goals).toEqual([]);
+  expect(staff.state.todayCups.weeklyGoals).toEqual([]);
+  const blocked = cmd('save_goal', command.payload, cashier, { branchId: legacy });
+  expect((await request('commands', { commands: [blocked] }, cashier, legacy)).body.results[0]).toMatchObject(
+    { status: 'conflict', code: 'FORBIDDEN' },
+  );
+});

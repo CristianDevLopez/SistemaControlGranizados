@@ -645,7 +645,7 @@ export function Dashboard() {
                   <article key={g.id}>
                     <Badge>{g.period === 'month' ? 'Mensual' : 'Semanal'}</Badge>
                     <h3>
-                      {date(g.startsAt)} — {date(g.endsAt)}
+                      {dayLabel(g.from)} — {dayLabel(g.to)}
                     </h3>
                     <p>Resultado del periodo completo de la meta, hasta los datos disponibles.</p>
                     {g.amount > 0 && (
@@ -667,13 +667,13 @@ export function Dashboard() {
                       <>
                         <div className="dashboard-finance-row">
                           <span>
-                            {g.actual.units} de {g.cups} unidades
+                            {g.actual.cups} de {g.cups} vasos
                           </span>
-                          <strong>{number((g.actual.units / g.cups) * 100)} %</strong>
+                          <strong>{number((g.actual.cups / g.cups) * 100)} %</strong>
                         </div>
                         <progress
-                          aria-label="Avance de meta en unidades"
-                          value={Math.min(g.actual.units, g.cups)}
+                          aria-label="Avance de meta en vasos"
+                          value={Math.min(g.actual.cups, g.cups)}
                           max={g.cups}
                         />
                       </>

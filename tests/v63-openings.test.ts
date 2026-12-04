@@ -2,7 +2,11 @@ import { purchasePlan } from '../src/domain/purchase-plan.ts';
 import { inventoryForecast } from '../src/domain/candy-forecast.ts';
 import { describe, it, expect } from 'vitest';
 import { applyCommand, stockBalances, shiftCountArticles } from '../src/domain/engine.ts';
-import { openingBlock, countExpectedAfterVoids } from '../src/domain/opening-void.ts';
+import {
+  openingBlock,
+  countExpectedAfterVoids,
+  effectiveOpeningMovements,
+} from '../src/domain/opening-void.ts';
 import { reconcileSealedBags, presentations } from '../src/domain/v5-inventory.ts';
 import { employeeView } from '../src/domain/employee-view.ts';
 import { liquidPerformance } from '../src/domain/liquid.ts';
@@ -268,6 +272,67 @@ describe('V63 anulaciones de aperturas', () => {
     expect(stockBalances(done)[article]).toBe(3);
     expect(stockBalances(done)[presentation.candyId]).toBeCloseTo(presentation.contents * 2, 6);
     expect(done.bags.filter((b) => b.candyLot && !b.voidedAt)).toHaveLength(2);
+  });
+  it('abre varios tipos en un comando offline atómico y revierte solo el paquete elegido', () => {
+    const s = active();
+    const gusanitos = 'supply:gomas-gusanitos';
+    const bombones = 'supply:bombones';
+    for (const article of [gusanitos, bombones]) {
+      s.stock.push({
+        id: crypto.randomUUID(),
+        eventId: crypto.randomUUID(),
+        by: admin.id,
+        at: earlier,
+        article: 'candy_pack:' + article,
+        quantity: 5,
+        reason: 'initial',
+        referenceId: ids.shift,
+      });
+    }
+    const action = 'open_candy_batch';
+    const offline = { ...cashier, online: false };
+    const command = cmd(
+      'v4',
+      { action, quantities: { [gusanitos]: 2, [bombones]: 1 }, offline: true },
+      offline,
+      { at },
+    );
+    const limited = employeeView(s, offline);
+    expect(limited.stock).toHaveLength(0);
+    const preview = applyCommand(limited, command, offline, at, undefined, { employeePreview: true });
+    expect(preview.state.bags).toHaveLength(3);
+    const bad = { ...command, payload: { action, quantities: { [gusanitos]: 2, [bombones]: 6 } } };
+    expect(() => applyCommand(s, bad, offline, at)).toThrow(/Bombones/);
+    expect(s.bags).toHaveLength(0);
+    expect(stockBalances(s)['candy_pack:' + gusanitos]).toBe(5);
+    expect(() => execute(s, 'v4', command.payload, support)).toThrow(/Sin permiso|responsable|apoyo/i);
+    expect(() =>
+      execute(s, 'v4', command.payload, { ...cashier, permissions: { inventory: false } }),
+    ).toThrow(/permiso/i);
+    expect(() => applyCommand(s, { ...command, shiftId: crypto.randomUUID() }, offline, at)).toThrow(
+      /turno/i,
+    );
+    const opened = applyCommand(s, command, offline, '2026-12-01T22:47:00.000Z').state;
+    expect(opened.bags.map((bag) => bag.openedAt)).toEqual([at, at, at]);
+    expect(new Set(opened.bags.map((bag) => bag.id)).size).toBe(3);
+    expect(applyCommand(opened, command, offline, at).state).toEqual(opened);
+    expect(employeeView(opened, support).bags).toHaveLength(0);
+    const [first, second, third] = opened.bags;
+    const requested = request(opened, second.id, 'candy');
+    const done = review(requested.state, requested.result.referenceId!).state;
+    expect(done.bags.filter((bag) => !bag.voidedAt).map((bag) => bag.id)).toEqual([first.id, third.id]);
+    expect(stockBalances(done)['candy_pack:' + gusanitos]).toBe(4);
+    expect(stockBalances(done)['candy_pack:' + bombones]).toBe(4);
+    const effective = effectiveOpeningMovements(done).filter((movement) => movement.reason === 'open_candy');
+    expect(effective.map((movement) => movement.referenceId)).toEqual([
+      first.id,
+      first.id,
+      third.id,
+      third.id,
+    ]);
+    expect(
+      effective.filter((movement) => movement.article === gusanitos).map((movement) => movement.quantity),
+    ).toEqual([first.ounces]);
   });
   it('prioriza la solicitud pendiente sobre una apertura legítima posterior al reconciliar', () => {
     const first = open(active()),

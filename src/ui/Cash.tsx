@@ -24,7 +24,9 @@ import { hasPermission, isShiftCashier, shiftBlocksSales } from '../domain/acces
 import { inRehearsalPeriod } from '../domain/closing-archive.ts';
 import { transferAccountName } from './payment-labels.ts';
 import type { ClosingCountMode, ClosingPreview, CommandType, Shift } from '../domain/types.ts';
-import { AuditSetupDialog, openingItemsField } from './CashAudit.tsx';
+import { openingItemsField } from './CashAudit.tsx';
+import { OperationalCountDialog } from './OperationalAudit.tsx';
+import { auditCanCount } from '../domain/operational-audit.ts';
 import { VisibleClosing } from './VisibleClosing.tsx';
 import { OwnClosing } from './OwnClosing.tsx';
 import { RegisterCashExpense } from './RegisterCashExpense.tsx';
@@ -591,7 +593,8 @@ function EmployeeCash() {
   const active = shifts.find((s) => ['open', 'requested', 'provisional'].includes(s.status));
   const opening = active?.blindOpening?.status;
   const recount = !!active && closingNeedsRecount(active);
-  const auditId = state.settings[0].auditId;
+  const { auditId, auditRequest } = state.settings[0];
+  const operationalAudit = auditRequest?.scope ? auditRequest : undefined;
   const owns = hasPermission(actor, 'shifts') && isShiftCashier(actor, active);
   const canStart = actor.primary && actor.role !== 'apoyo' && hasPermission(actor, 'shifts');
   const [count, setCount] = useState<EmployeeCountKind | null>(null);
@@ -615,7 +618,7 @@ function EmployeeCash() {
         {!active && canStart && (
           <button
             className="button primary"
-            disabled={starting || !app.online}
+            disabled={starting || !app.online || !!auditId}
             onClick={async () => {
               setStarting(true);
               setError('');
@@ -766,7 +769,7 @@ function EmployeeCash() {
               )}
             </Panel>
           )}
-          {active?.status === 'open' && (
+          {active?.status === 'open' && !auditId && (
             <TurnMoney cards={state.ownTurnSummary?.find((item) => item.shiftId === active.id)?.cards} />
           )}
           {canHandoff && (destinations.length > 0 || !!state.cashHandoffs?.length) && (
@@ -910,14 +913,23 @@ function EmployeeCash() {
           )}
         </Panel>
       )}
-      {count && active?.status === 'open' && owns && (
-        <BlindCountDialog
-          key={`${count}:${opening}:${active.blindClosing?.status}:${active.closingCountMode}`}
-          kind={count}
-          shift={active}
-          onClose={() => setCount(null)}
-        />
-      )}
+      {count &&
+        active?.status === 'open' &&
+        owns &&
+        (operationalAudit && (count === 'audit' || count === 'closing') ? (
+          <OperationalCountDialog
+            key={operationalAudit.id}
+            request={operationalAudit}
+            onClose={() => setCount(null)}
+          />
+        ) : (
+          <BlindCountDialog
+            key={`${count}:${opening}:${active.blindClosing?.status}:${active.closingCountMode}`}
+            kind={count}
+            shift={active}
+            onClose={() => setCount(null)}
+          />
+        ))}
     </div>
   );
 }
@@ -966,15 +978,19 @@ function AdminCash() {
     owns = hasPermission(actor, 'shifts') && isShiftCashier({ ...actor, online: app.online }, active),
     directOpening = admin && app.online;
   const { auditId, auditRequest, nextOpeningAudit } = state.settings[0];
+  const operationalAudit =
+    auditRequest?.scope && auditCanCount({ ...actor, online: app.online }, auditRequest, active)
+      ? auditRequest
+      : undefined;
   const openingAudit = auditRequest?.opening === true;
   const recount = !!active && closingNeedsRecount(active);
   const showTotals =
     admin &&
+    !auditId &&
     active?.status === 'open' &&
     (!active.blindOpening || ['matched', 'authorized', 'reviewed'].includes(active.blindOpening.status));
   const [count, setCount] = useState<EmployeeCountKind | null>(null),
     [cashTab, setCashTab] = useState<'current' | 'actions' | 'history'>('current'),
-    [auditSetup, setAuditSetup] = useState<'current' | 'next_opening' | null>(null),
     [form, setForm] = useState<{
       title: string;
       fields: Field[];
@@ -1002,7 +1018,9 @@ function AdminCash() {
         {!active && (admin || (actor.primary && actor.role !== 'apoyo')) && (
           <button
             className="button primary"
-            disabled={!hasPermission(actor, 'shifts') || (admin && !app.online && !actor.primary)}
+            disabled={
+              !!auditId || !hasPermission(actor, 'shifts') || (admin && !app.online && !actor.primary)
+            }
             onClick={() =>
               directOpening
                 ? setForm({
@@ -1053,8 +1071,11 @@ function AdminCash() {
       {cashTab === 'actions' && admin && <CashActions />}
       {cashTab === 'current' && (
         <Panel title="Turno actual">
-          {cashTab === 'current' && admin && nextOpeningAudit && (
-            <p className="notice info">Arqueo programado para apertura</p>
+          {admin && nextOpeningAudit && <p className="notice info">Arqueo programado para apertura</p>}
+          {!active && operationalAudit && (
+            <button className="button primary" disabled={!app.online} onClick={() => setCount('audit')}>
+              Presentar arqueo
+            </button>
           )}
           {active ? (
             <>
@@ -1138,7 +1159,7 @@ function AdminCash() {
                     )}
                   </>
                 )}
-                {cashTab === 'current' && auditId && owns && (
+                {cashTab === 'current' && auditId && (operationalAudit || (!auditRequest?.scope && owns)) && (
                   <button className="button primary" disabled={!app.online} onClick={() => setCount('audit')}>
                     {openingAudit ? 'Presentar arqueo de apertura' : 'Presentar arqueo y reanudar'}
                   </button>
@@ -1147,8 +1168,8 @@ function AdminCash() {
 
               {cashTab === 'current' && auditId && (
                 <div className="notice warning">
-                  {openingAudit ? 'Arqueo de apertura pendiente.' : 'Arqueo sorpresa en curso.'}{' '}
-                  {owns
+                  {openingAudit ? 'Arqueo de apertura pendiente.' : 'Arqueo en curso.'}{' '}
+                  {owns || operationalAudit
                     ? 'Ingresa los conteos solicitados por el administrador.'
                     : 'El responsable del turno debe presentar el conteo solicitado.'}
                 </div>
@@ -1186,10 +1207,18 @@ function AdminCash() {
       )}
       {cashTab === 'history' && <AdminCashHistory />}
       {cashTab === 'current' && <OwnClosing />}
-      {cashTab === 'current' && admin && active?.status === 'open' && (
+      {cashTab === 'current' && admin && active?.status === 'open' && !auditId && (
         <TurnMoney cards={turnMoneyCards(state, active)} />
       )}
+      {operationalAudit && (count === 'audit' || count === 'closing') && (
+        <OperationalCountDialog
+          key={operationalAudit.id}
+          request={operationalAudit}
+          onClose={() => setCount(null)}
+        />
+      )}
       {count &&
+        !operationalAudit &&
         active &&
         (count === 'audit' ? auditId && owns : !auditId) &&
         (count === 'opening_audit' ||
@@ -1209,13 +1238,6 @@ function AdminCash() {
             onClose={() => setCount(null)}
           />
         ))}
-      {admin &&
-        (auditSetup === 'next_opening' || (auditSetup === 'current' && active?.status === 'open')) && (
-          <AuditSetupDialog
-            shift={auditSetup === 'current' ? active : undefined}
-            onClose={() => setAuditSetup(null)}
-          />
-        )}
       {form && (
         <Modal title={form.title} onClose={() => setForm(null)}>
           {form.extra?.action === 'set_closing_supplies' && (
@@ -1234,7 +1256,8 @@ function AdminCash() {
               });
               app.toast(form.type === 'review_shift' ? result.message : 'Registro guardado.');
               setForm(null);
-              if (form.type === 'request_shift' && admin) setCount('opening');
+              if (form.type === 'request_shift' && admin)
+                setCount(nextOpeningAudit?.scope ? 'audit' : 'opening');
             }}
           />
         </Modal>

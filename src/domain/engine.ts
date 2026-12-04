@@ -1,12 +1,21 @@
 import {
   assertNewOrderTime,
   configureCutoff,
+  operatingDay,
   recordBusinessDate,
   stampBusinessDates,
 } from './operating-day.ts';
 import { prepareReportedLoss } from './reported-loss.ts';
 import { tankReading } from './tank-levels.ts';
-import { businessDay } from './business-date.ts';
+import { addDays, businessDay, periodStart } from './business-date.ts';
+import { goalDates, goalTerms } from './goals.ts';
+import {
+  operationalAuditSelection,
+  startOperationalAudit,
+  submitOperationalAudit,
+  reviewOperationalAudit,
+} from './operational-audit.ts';
+import { updateTodayCups } from './today.ts';
 import { compareRecordedOrder, matchingSyncRequests, markSyncMatched } from './sync-reconciliation.ts';
 import {
   presentations,
@@ -14,6 +23,7 @@ import {
   reconcileSealedBags,
   machines,
   captureMorningReadings,
+  openCandyPackage,
 } from './v5-inventory.ts';
 import { supplies } from './supplies.ts';
 import { applyV4, finishV4, activateScheduledCatalog } from './v4-runtime.ts';
@@ -618,6 +628,9 @@ export function blindClosingPreview(state: State, shift: Shift): BlindClosingPre
   const first = closingNeedsRecount(shift)
     ? state.counts.find((count) => count.id === shift.blindClosing?.countIds?.[0])
     : undefined;
+  const auditCount =
+    !first &&
+    state.counts.find((count) => count.shiftId === shift.id && count.auditMoment === 'next_closing');
   return {
     items: visibleClosingArticles(state, shift),
     accounts: closingPaymentMethods(state, shift.id).map(({ id, account }) => ({
@@ -625,6 +638,7 @@ export function blindClosingPreview(state: State, shift: Shift): BlindClosingPre
       name: account.name,
       amount: sales.byAccount[account.id] ?? 0,
     })),
+    ...(auditCount && { auditCount: { cash: auditCount.cash, items: auditCount.items } }),
     ...(first && {
       recount: {
         preview: visibleClosingPreview(state, shift),
@@ -942,10 +956,20 @@ export function applyCommand(
   actor: Actor,
   receivedAt = new Date().toISOString(),
   access?: ApprovalAccess,
+  options?: { employeePreview: boolean },
 ): { state: State; result: Result } {
-  const result = applyChangeApproval(original, command, actor, receivedAt, access, applyCommandCore);
+  const result = applyChangeApproval(
+    original,
+    command,
+    actor,
+    receivedAt,
+    access,
+    (state, cmd, user, at, correction) =>
+      applyCommandCore(state, cmd, user, at, correction, options?.employeePreview && user.role !== 'admin'),
+  );
   finishV4(original, result.state, command, actor, receivedAt);
   stampBusinessDates(original, result.state);
+  updateTodayCups(original, result.state);
   return result;
 }
 
@@ -955,6 +979,7 @@ function applyCommandCore(
   actor: Actor,
   receivedAt: string,
   correction?: Pick<import('./v4-runtime.ts').V4Context, 'expenseInventoryTiming' | 'expenseCountEffects'>,
+  employeePreview = false,
 ): { state: State; result: Result } {
   id(command.id);
   id(command.actorId);
@@ -1112,7 +1137,8 @@ function applyCommandCore(
     };
   }
   const makeId = (tag: string) => eventId(command, tag);
-  activateScheduledCatalog({ state, command, actor, at: receivedAt });
+  if (command.type !== 'start_audit' || p.activateScheduled !== true)
+    activateScheduledCatalog({ state, command, actor, at: receivedAt });
   const startAudit = (shift: Shift, selection: AuditSelection, by: ID, opening = false) => {
     settings.auditId = makeId('audit-cut');
     const balances = stockBalances(state);
@@ -1149,6 +1175,10 @@ function applyCommandCore(
       shift.blindOpening!.items = (selection ?? []) as string[];
       return;
     }
+    if (scheduled?.scope) {
+      if (!shift.reconcileClosingId) activateOpeningAudit(shift, true);
+      return;
+    }
     if (scheduled && !scheduled.global)
       shift.blindOpening!.selection = { cash: scheduled.cash, items: [...scheduled.items], payments: [] };
     if (scheduled?.global) shift.v5GlobalStatus = 'counting';
@@ -1160,10 +1190,29 @@ function applyCommandCore(
     delete settings.nextOpeningAudit;
   };
   const activateOpeningAudit = (shift: Shift, blind = false) => {
-    if (shift.blindOpening?.depth) return;
     const scheduled = settings.nextOpeningAudit;
-    if (!scheduled) return;
-    if (scheduled.onDate && scheduled.onDate > businessDay(command.at)) return;
+    if (!scheduled || (scheduled.onDate && scheduled.onDate > businessDay(command.at))) return;
+    if (scheduled.scope) {
+      startOperationalAudit(
+        state,
+        command,
+        receivedAt,
+        {
+          cash: scheduled.cash,
+          items: scheduled.items,
+          payments: [],
+          scope: scheduled.scope,
+          by: scheduled.by,
+          bookedAt: scheduled.at,
+          scheduleId: scheduled.id,
+        },
+        'next_opening',
+        shift,
+      );
+      delete settings.nextOpeningAudit;
+      return;
+    }
+    if (shift.blindOpening?.depth) return;
     if (scheduled.global) {
       shift.v5GlobalStatus = 'counting';
       shift.blindOpening = { ...shift.blindOpening, status: 'pending', depth: 'deep' };
@@ -1189,6 +1238,7 @@ function applyCommandCore(
   let outcome: CountOutcome | undefined;
   let inventoryAdjustment: Audit['inventoryAdjustment'];
   let purchaseDownloads: Audit['purchaseDownloads'];
+  let auditSchedule: Audit['auditSchedule'];
   const notify = (channel: State['notifications'][number]['channel'], value: string) =>
     state.notifications.push({
       id: makeId(`notify:${channel}`),
@@ -1346,6 +1396,7 @@ function applyCommandCore(
     );
     return key;
   };
+  const candyBatch = command.type === 'v4' && p.action === 'open_candy_batch';
   const operating = () => {
     assert(actor.online || actor.primary, 'El apoyo requiere conexión.', 'ONLINE_REQUIRED');
     assert(
@@ -1361,7 +1412,8 @@ function applyCommandCore(
       !shiftBlocksSales(shift) ||
         (settings.v4Enabled &&
           (!!shift.blindClosing || shift.v4ClosingStarted) &&
-          ['open_package', 'open_bag', 'open_supply', 'report_damage', 'expense'].includes(command.type)),
+          (candyBatch ||
+            ['open_package', 'open_bag', 'open_supply', 'report_damage', 'expense'].includes(command.type))),
       'Las ventas están en pausa hasta completar el conteo.',
       'SHIFT_COUNT',
     );
@@ -1610,7 +1662,54 @@ function applyCommandCore(
 
   switch (command.type) {
     case 'v4': {
-      const result = applyV4({ state, command, actor, at: receivedAt, ...correction });
+      const context = { state, command, actor, at: receivedAt, ...correction };
+      if (p.action === 'submit_audit') {
+        ({ referenceId: ref, message } = submitOperationalAudit(context));
+        break;
+      }
+      if (p.action === 'start_closing') {
+        assert(!settings.auditRequest?.scope, 'Completa el arqueo antes de cerrar.', 'AUDIT_ACTIVE');
+        const scheduled = settings.nextClosingAudit;
+        const shift = state.shifts.find((s) => s.id === p.shiftId && s.status === 'open');
+        if (scheduled?.scope && shift && !shift.v4ClosingStarted && !shift.closingCountId) {
+          cashier(actor, state, shift.id);
+          assert(
+            actor.online && hasPermission(actor, 'shifts'),
+            'El cierre corresponde al cajero con conexión.',
+            'FORBIDDEN',
+          );
+          assert(!shiftBlocksSales(shift), 'Completa la apertura antes de cerrar.');
+          ref = startOperationalAudit(
+            state,
+            command,
+            receivedAt,
+            {
+              cash: scheduled.cash,
+              items: scheduled.items,
+              payments: [],
+              scope: scheduled.scope,
+              by: scheduled.by,
+              bookedAt: scheduled.at,
+              scheduleId: scheduled.id,
+            },
+            'next_closing',
+            shift,
+          );
+          delete settings.nextClosingAudit;
+          shift.v4ClosingStarted = true;
+          message = 'Presenta el arqueo programado para continuar con el cierre.';
+          break;
+        }
+      }
+      if (p.action === 'global_count')
+        assert(
+          !settings.auditRequest?.scope,
+          'Completa el arqueo activo antes de iniciar otro.',
+          'AUDIT_ACTIVE',
+        );
+      const result: ReturnType<typeof applyV4> = candyBatch
+        ? openCandyPackage({ ...context, at: command.at }, { shift: operating(), employeePreview })
+        : applyV4(context);
       purchaseDownloads = result.purchaseDownloads;
       ref = result.referenceId;
       message = result.message;
@@ -1765,6 +1864,11 @@ function applyCommandCore(
       break;
     }
     case 'request_shift': {
+      assert(
+        settings.auditRequest?.moment !== 'without_shift',
+        'Completa el arqueo antes de abrir el turno.',
+        'AUDIT_ACTIVE',
+      );
       const directOpening = actor.role === 'admin' && actor.online;
       if (directOpening) admin(actor);
       else
@@ -1818,6 +1922,11 @@ function applyCommandCore(
       break;
     }
     case 'authorize_shift': {
+      assert(
+        settings.auditRequest?.moment !== 'without_shift',
+        'Completa el arqueo antes de abrir el turno.',
+        'AUDIT_ACTIVE',
+      );
       const offline = !!actor.offlineAdminId && !actor.online && actor.primary;
       if (!offline) admin(actor);
       const shift = required(
@@ -1856,6 +1965,11 @@ function applyCommandCore(
     }
     case 'start_audit': {
       if (p.activateScheduled === true) {
+        assert(
+          actor.online && (actor.role === 'admin' || hasPermission(actor, 'shifts')),
+          'La activación requiere conexión y permiso de caja.',
+          'FORBIDDEN',
+        );
         const scheduled = settings.scheduledSurpriseAudit;
         if (!scheduled || scheduled.id !== p.scheduleId) {
           message = 'La programación ya fue atendida.';
@@ -1870,13 +1984,136 @@ function applyCommandCore(
           shift && !settings.auditId && !shiftBlocksSales(shift),
           'El arqueo programado espera un turno disponible.',
         );
-        startAudit(shift, scheduled.selection, scheduled.by);
+        assert(
+          actor.role === 'admin' || isShiftCashier(actor, shift),
+          'Solo la caja del turno puede iniciar este conteo.',
+          'FORBIDDEN',
+        );
+        if (scheduled.scope) {
+          assert(businessDay(scheduled.at) === businessDay(receivedAt), 'El arqueo sorpresa venció.');
+          startOperationalAudit(
+            state,
+            command,
+            receivedAt,
+            {
+              ...scheduled.selection,
+              scope: scheduled.scope,
+              by: scheduled.by,
+              bookedAt: scheduled.bookedAt ?? scheduled.at,
+              scheduleId: scheduled.id,
+            },
+            'surprise',
+            shift,
+          );
+        } else startAudit(shift, scheduled.selection, scheduled.by);
         delete settings.scheduledSurpriseAudit;
         message = 'Arqueo sorpresa programado iniciado.';
         ref = settings.auditId;
         break;
       }
       admin(actor);
+      if (p.scope !== undefined || p.expectedScheduleId !== undefined) {
+        const when = p.when;
+        assert(
+          ['without_shift', 'in_shift', 'surprise', 'next_opening', 'next_closing'].includes(when),
+          'Momento de arqueo inválido.',
+        );
+        const scheduled =
+          when === 'surprise'
+            ? settings.scheduledSurpriseAudit
+            : when === 'next_opening'
+              ? settings.nextOpeningAudit
+              : when === 'next_closing'
+                ? settings.nextClosingAudit
+                : undefined;
+        assert(
+          p.expectedScheduleId === (scheduled && (scheduled.id ?? scheduled.at)),
+          'La programación cambió o ya fue iniciada.',
+        );
+        if (p.cancel === true) {
+          assert(scheduled, 'No hay un arqueo programado.');
+          if (when === 'surprise') delete settings.scheduledSurpriseAudit;
+          if (when === 'next_opening') delete settings.nextOpeningAudit;
+          if (when === 'next_closing') delete settings.nextClosingAudit;
+          auditSchedule = { moment: when, before: scheduled };
+          ref = scheduled.id ?? settings.id;
+          message = 'Programación quitada.';
+          break;
+        }
+        const scope = p.scope;
+        assert(
+          scope === 'default' || scope === 'global' || scope === 'custom',
+          'Alcance de arqueo inválido.',
+        );
+        const selection = operationalAuditSelection(state, scope, p.cash, p.items);
+        if (when === 'surprise') {
+          const scheduledAt = isoDate(p.scheduledAt, 'Hora del arqueo');
+          assert(
+            scheduledAt > receivedAt && businessDay(scheduledAt) === businessDay(receivedAt),
+            'Selecciona una hora de hoy que aún no haya pasado.',
+          );
+          settings.scheduledSurpriseAudit = {
+            id: command.id,
+            at: scheduledAt,
+            by: actor.id,
+            selection,
+            scope,
+            bookedAt: receivedAt,
+          };
+        } else if (when === 'next_opening' || when === 'next_closing') {
+          const next = {
+            ...selection,
+            id: command.id,
+            by: actor.id,
+            at: receivedAt,
+            scope,
+            mode: scope === 'custom' ? ('custom' as const) : ('full' as const),
+            global: scope === 'global',
+            onDate: scheduled && 'onDate' in scheduled ? scheduled.onDate : undefined,
+          };
+          if (when === 'next_opening') settings.nextOpeningAudit = next;
+          else settings.nextClosingAudit = next;
+        } else {
+          const shift = state.shifts.find((s) => s.status === 'open');
+          if (when === 'in_shift') {
+            assert(shift && p.shiftId === shift.id, 'El turno abierto cambió.');
+            assert(!shiftBlocksSales(shift), 'El turno tiene un conteo pendiente.');
+          } else {
+            assert(
+              !shift && !state.shifts.some((s) => s.status === 'provisional'),
+              'Hay un turno abierto o pendiente de sincronizar.',
+            );
+          }
+          ref = startOperationalAudit(
+            state,
+            command,
+            receivedAt,
+            {
+              ...selection,
+              scope,
+              by: actor.id,
+              bookedAt: receivedAt,
+            },
+            when,
+            shift,
+          );
+          message = 'Arqueo iniciado.';
+          break;
+        }
+        auditSchedule = {
+          moment: when,
+          before: scheduled,
+          after:
+            when === 'surprise'
+              ? settings.scheduledSurpriseAudit
+              : when === 'next_opening'
+                ? settings.nextOpeningAudit
+                : settings.nextClosingAudit,
+        };
+        ref = command.id;
+        message = 'Arqueo programado.';
+        break;
+      }
       if (p.scheduleId !== undefined) {
         assert(
           settings.scheduledSurpriseAudit?.id === p.scheduleId,
@@ -1989,7 +2226,16 @@ function applyCommandCore(
       const kind = p.kind;
       assert(kind === 'opening' || kind === 'closing', 'Tipo de conteo inválido.');
       const shift = cashier(actor, state, p.shiftId);
-      assert(!settings.auditId, 'Completa el arqueo solicitado antes de continuar.');
+      assert(
+        !settings.auditId,
+        'Completa el arqueo solicitado antes de continuar.',
+        settings.auditRequest?.scope ? 'AUDIT_ACTIVE' : 'VALIDATION',
+      );
+      if (kind === 'closing')
+        assert(
+          !settings.nextClosingAudit || shift.v4ClosingStarted || shift.closingCountId,
+          'Inicia el cierre desde Turno y caja para presentar el arqueo programado.',
+        );
       const current = kind === 'opening' ? shift.blindOpening : shift.blindClosing;
       const recount =
         kind === 'closing'
@@ -2162,6 +2408,7 @@ function applyCommandCore(
           'Selecciona cómo se resuelve la diferencia.',
         );
       const opening = required(shift.blindOpening, 'Apertura en revisión');
+      assert(!opening.scheduledAuditReviewId, 'Aprueba o rechaza el arqueo desde Revisiones.');
       assert(
         opening.status === 'review' || opening.status === 'authorized',
         'La apertura no está en revisión.',
@@ -2334,7 +2581,9 @@ function applyCommandCore(
         shift.openedAt ??= command.at;
         shift.authorizedBy = actor.id;
         activateOpeningAudit(shift, true);
-        message = 'Ventas habilitadas. La diferencia de apertura sigue en revisión.';
+        message = settings.auditRequest?.scope
+          ? 'Presenta el arqueo programado antes de vender.'
+          : 'Ventas habilitadas. La diferencia de apertura sigue en revisión.';
       } else if (action === 'request_audit') {
         assert(!shift.reconcileClosingId, 'El arqueo completo ya fue presentado. Aprueba el conteo.');
         assert(shift.status === 'open' && opening.status === 'review', 'El turno ya fue habilitado.');
@@ -2396,6 +2645,10 @@ function applyCommandCore(
     case 'finish_audit': {
       const kind = command.type === 'finish_audit' ? 'audit' : p.kind;
       assert(['opening', 'closing', 'audit'].includes(kind), 'Tipo de conteo inválido.');
+      if (settings.auditRequest?.scope) {
+        assert(kind !== 'audit', 'Actualiza Dexter para presentar el arqueo solicitado.');
+        assert(false, 'Completa el arqueo solicitado antes de continuar.', 'AUDIT_ACTIVE');
+      }
       const shift = required(
         state.shifts.find((x) => x.id === p.shiftId),
         'Turno',
@@ -2413,7 +2666,13 @@ function applyCommandCore(
       } else {
         cashier(actor, state, shift.id);
         assert(!shift.blindOpening && !shift.blindClosing, 'Presenta el conteo ciego del turno.');
-        if (kind === 'closing') verifyClosingCountMode(shift, p.closingCountMode);
+        if (kind === 'closing') {
+          assert(
+            !settings.nextClosingAudit || shift.v4ClosingStarted || shift.closingCountId,
+            'Inicia el cierre desde Turno y caja para presentar el arqueo programado.',
+          );
+          verifyClosingCountMode(shift, p.closingCountMode);
+        }
       }
       const auditRequest = kind === 'audit' ? settings.auditRequest : undefined;
       const openingAudit = auditRequest?.opening === true;
@@ -2595,7 +2854,7 @@ function applyCommandCore(
         state.counts.find((c) => c.id === p.countId),
         'Conteo',
       );
-      assert(!count.global, 'El arqueo global se aprueba desde su solicitud de revisión.');
+      assert(!count.global && !count.auditScope, 'El arqueo se aprueba desde su solicitud de revisión.');
       const list = adjustableCountArticles(state, count);
       assert(list.length, 'Este conteo no tiene artículos físicos para ajustar.');
       assert(!countInventoryAdjustment(state, count.id), 'Este conteo ya se usó para ajustar el inventario.');
@@ -2634,6 +2893,7 @@ function applyCommandCore(
     }
     case 'submit_closing': {
       assert(actor.online, 'Conéctate para presentar el cierre.');
+      assert(!settings.auditRequest?.scope, 'Completa el arqueo antes de cerrar.', 'AUDIT_ACTIVE');
       const shift = required(
         state.shifts.find((s) => s.id === p.shiftId),
         'Turno',
@@ -3704,7 +3964,8 @@ function applyCommandCore(
             countHasDifferences(count) &&
               !resolutions[count.id] &&
               !countInventoryAdjustment(state, count.id) &&
-              !count.global,
+              !count.global &&
+              !count.auditScope,
             'El arqueo no está pendiente de revisión.',
           );
           resolutions[count.id] = { by: actor.id, at: receivedAt, notes: text(p.notes, 'Nota', 1500) };
@@ -3847,7 +4108,7 @@ function applyCommandCore(
           'Solo el responsable del turno abierto o un admin puede reportar pérdidas.',
           'FORBIDDEN',
         );
-        const loss = prepareReportedLoss(state, p.loss, command.at);
+        const loss = prepareReportedLoss(state, p.loss, command.at, { reportedAt, employeePreview });
         if (loss.evidenceId) evidence(loss.evidenceId);
         ref = makeId('reported-loss');
         state.requests.push({
@@ -3863,10 +4124,8 @@ function applyCommandCore(
           referenceId: shift?.id,
           reportedLoss: loss,
         });
-        notify(
-          'mermas',
-          `${loss.description} · ${loss.reason} · ${loss.from}–${loss.until}. Pendiente de aprobación.`,
-        );
+        const when = loss.occurredAt ?? `${loss.from}–${loss.until}`;
+        notify('mermas', `${loss.description} · ${loss.reason} · ${when}. Pendiente de aprobación.`);
         break;
       }
       assert(actor.online || actor.primary, 'El apoyo requiere conexión.');
@@ -3949,6 +4208,18 @@ function applyCommandCore(
         ),
         'Solicitud pendiente',
       );
+      const auditCount =
+        request.type === 'difference'
+          ? state.counts.find((count) => count.id === request.referenceId && count.auditScope)
+          : undefined;
+      if (auditCount) {
+        ({ referenceId: ref, message } = reviewOperationalAudit(
+          { state, command, actor, at: receivedAt },
+          auditCount,
+          request,
+        ));
+        break;
+      }
       assert(
         !state.counts.some((c) => c.id === request.referenceId && c.global),
         'Revisa el arqueo global con su aprobación de inventario.',
@@ -5072,20 +5343,66 @@ function applyCommandCore(
     }
     case 'save_goal': {
       admin(actor);
+      const existing =
+        p.goalId === undefined
+          ? undefined
+          : required(
+              state.goals.find((g) => g.id === id(p.goalId)),
+              'Meta',
+            );
+      if (existing) {
+        assert(!existing.archive, 'La meta está archivada.');
+        assert(
+          p.goalRevision === (existing.history?.length ?? 0),
+          'La meta cambió. Abre de nuevo el formulario.',
+        );
+      }
+      if (p.action === 'archive') {
+        assert(existing, 'Selecciona la meta que quieres archivar.');
+        existing.archive = { by: actor.id, at: receivedAt };
+        ref = existing.id;
+        break;
+      }
       const startsAt = isoDate(p.startsAt, 'Fecha del período'),
         endsAt = isoDate(p.endsAt, 'Fecha del período');
       assert(['week', 'month'].includes(p.period) && endsAt > startsAt, 'Período inválido.');
-      ref = makeId('goal');
-      state.goals.push({
-        id: ref,
+      assert(p.repeatWeekly === undefined || typeof p.repeatWeekly === 'boolean', 'Repetición inválida.');
+      const repeatWeekly = p.repeatWeekly === true;
+      const weekFrom = periodStart(operatingDay(state.settings[0], receivedAt), 'week');
+      const { from, to } = goalDates({ startsAt, endsAt });
+      if (repeatWeekly) {
+        assert(
+          p.period === 'week' && from === periodStart(from, 'week') && to === addDays(from, 6),
+          'La primera semana debe empezar un lunes y terminar el domingo.',
+        );
+        assert(
+          !state.goals.some((g) => g.id !== existing?.id && !g.archive && g.repeatWeekly),
+          'Ya existe una meta semanal repetida. Edita o archiva esa meta para continuar.',
+        );
+      }
+      const terms = {
         period: p.period,
         startsAt,
         endsAt,
         cups: quantity(p.cups, 'Meta en vasos', 1000000, true),
         amount: money(p.amount, 'Meta en pesos', true),
-        by: actor.id,
-        at: receivedAt,
-      });
+        repeatWeekly,
+        repeatFrom: repeatWeekly ? (existing && weekFrom > from ? weekFrom : from) : undefined,
+      };
+      if (existing) {
+        (existing.history ??= []).push({
+          before: goalTerms(existing),
+          after: terms,
+          by: actor.id,
+          at: receivedAt,
+          weekFrom,
+        });
+        Object.assign(existing, terms);
+        ref = existing.id;
+      } else {
+        ref = makeId('goal');
+        state.goals.push({ ...terms, id: ref, by: actor.id, at: receivedAt });
+      }
       break;
     }
     case 'register_attachment': {
@@ -5157,6 +5474,7 @@ function applyCommandCore(
         ? 'Registro con configuración anterior o autorización de contingencia.'
         : message,
     ...(inventoryAdjustment ? { inventoryAdjustment } : {}),
+    ...(auditSchedule ? { auditSchedule } : {}),
     ...(purchaseDownloads ? { purchaseDownloads } : {}),
   };
   state.audit.push(audit);
@@ -5176,8 +5494,8 @@ function applyCommandCore(
   };
 }
 
-export function redactState(full: State, actor: Actor): State {
-  if (actor.role !== 'admin') return structuredClone(employeeView(full, actor));
+export function redactState(full: State, actor: Actor, at?: string): State {
+  if (actor.role !== 'admin') return structuredClone(employeeView(full, actor, at));
   const state = structuredClone(full);
   state.orders = state.orders.filter((order) => order.cashHandoff !== 'draft' || order.sellerId === actor.id);
   for (const transfer of state.transfers) {
