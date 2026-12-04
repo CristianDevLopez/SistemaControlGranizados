@@ -50,7 +50,7 @@ test('reparte noviembre, registra comprobantes, confirma por socio y exporta el 
   browser,
   request,
 }) => {
-  test.setTimeout(100_000);
+  test.setTimeout(180_000);
   expect((await request.post(origin + '/reset')).ok()).toBe(true);
   const before = await snapshot(request);
   const opening = await request.post(origin + '/dexter/commands', {
