@@ -1125,6 +1125,7 @@ export function createGateway(options: GatewayOptions) {
             if (actor.role !== 'admin') {
               assert(
                 staffCommands.has(command.type) ||
+                  (command.type === 'start_audit' && command.payload.activateScheduled === true) ||
                   (command.type === 'v4' &&
                     [
                       'receive',
@@ -1133,6 +1134,7 @@ export function createGateway(options: GatewayOptions) {
                       'open_candy_batch',
                       'request_opening_void',
                       'global_count',
+                      'submit_audit',
                       'register_article',
                       'sync_reregister',
                       'sync_check',
@@ -1199,6 +1201,10 @@ export function createGateway(options: GatewayOptions) {
             const e = error as Error & { code?: string };
             if (e.code === 'RETRY_SYNC' || e.code === 'RATE_LIMIT' || isRetryableDatabaseCode(e.code))
               throw error;
+            if (e.code === 'AUDIT_ACTIVE' && e instanceof DomainError) {
+              results.push({ id: command.id, status: 'conflict', code: e.code, message: e.message });
+              break;
+            }
             if (e instanceof DomainError && e.code === 'SYNC_DISCARDED') {
               results.push({
                 id: command.id,

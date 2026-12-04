@@ -467,7 +467,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
           entries = await queued();
         }
         const unresolved: OutboxEntry[] = [];
+        let auditBlocked = false;
         for (const entry of entries.filter(awaitsSync)) {
+          const finishesAudit =
+            entry.command.type === 'finish_audit' ||
+            (entry.command.type === 'v4' && entry.command.payload.action === 'submit_audit');
+          if (auditBlocked && !finishesAudit) continue;
           const reviewDependency = syncReviewDependency(entry, unresolved);
           if (entry.status === 'conflict' || (!reviewDependency && syncBlocker(entry, unresolved))) {
             unresolved.push(entry);
@@ -484,6 +489,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
           const result = response?.results?.[0];
           if (result?.id !== entry.id || !['accepted', 'review', 'conflict'].includes(result.status))
             throw new ApiError('Respuesta incompleta del servidor.', 'INVALID_RESPONSE', 502);
+          if (result.code === 'AUDIT_ACTIVE') {
+            // Conserva la operación pendiente y permite que el conteo que la desbloquea avance.
+            auditBlocked = true;
+            continue;
+          }
           recentResults.current.set(entry.id, result);
           const status: OutboxEntry['status'] =
             result.finalRejection || isFinalRejection(entry, result)

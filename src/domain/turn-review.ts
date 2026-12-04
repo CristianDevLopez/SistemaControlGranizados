@@ -22,6 +22,7 @@ export function shiftTransfers(state: State, shift: Shift) {
 export function pendingInventoryAudit(state: State, shift: Shift, count: Count) {
   return (
     count.kind === 'audit' &&
+    !count.auditScope &&
     !count.global &&
     !shift.blindOpening?.auditCountIds?.includes(count.id) &&
     Object.keys(count.items).length > 0 &&

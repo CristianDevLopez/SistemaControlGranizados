@@ -1,5 +1,5 @@
 import { InventorySections, CandyOpeningDialog } from './InventorySections.tsx';
-import { GlobalCountDialog } from './V5Inventory.tsx';
+import { AuditLauncher } from './OperationalAudit.tsx';
 import { OpeningHistory } from './OpeningVoids.tsx';
 import { ReportLoss } from './ReportLoss.tsx';
 import { OpenBagDialog } from './OpenBagDialog.tsx';
@@ -7,7 +7,7 @@ import { candies } from '../domain/v4-catalog.ts';
 import { supplies } from '../domain/supplies.ts';
 import { AddPackages } from './AddPackages.tsx';
 import { useState, type ReactNode } from 'react';
-import { Candy, ClipboardCheck, Droplets, PackageOpen, TriangleAlert } from 'lucide-react';
+import { Candy, Droplets, PackageOpen, TriangleAlert } from 'lucide-react';
 import { canWork } from '../domain/access.ts';
 import { articles, stockBalances } from '../domain/engine.ts';
 import { operatingShift } from '../domain/employee-view.ts';
@@ -241,8 +241,7 @@ export function Inventory() {
       label: `${item.name} (${item.unit})`,
     }));
   const [addingPackages, setAddingPackages] = useState(false);
-  const [candyOpen, setCandyOpen] = useState(false),
-    [globalOpen, setGlobalOpen] = useState(false);
+  const [candyOpen, setCandyOpen] = useState(false);
   const [query, setQuery] = useState('');
   const availableSupplies = supplies(state).filter(
     (item) =>
@@ -301,15 +300,6 @@ export function Inventory() {
       run: () => setLossOpen(true),
     },
   ];
-  if (admin)
-    actions.push({
-      key: 'audit',
-      label: 'Arqueo',
-      text: 'Registra el conteo global del turno abierto.',
-      Icon: ClipboardCheck,
-      disabled: !active,
-      run: () => setGlobalOpen(true),
-    });
   const proposeCorrection = () =>
     setForm({
       title: 'Proponer corrección de inventario',
@@ -357,6 +347,7 @@ export function Inventory() {
               <small id={`inventory-action-${key}`}>{text}</small>
             </div>
           ))}
+          {admin && <AuditLauncher inventory />}
         </div>
       </div>
       {!admin && <OpeningHistory shiftOnly />}
@@ -372,7 +363,6 @@ export function Inventory() {
         </>
       )}
       {candyOpen && <CandyOpeningDialog onClose={() => setCandyOpen(false)} />}
-      {globalOpen && active && <GlobalCountDialog shift={active} onClose={() => setGlobalOpen(false)} />}
 
       {lossOpen && <ReportLoss onClose={() => setLossOpen(false)} />}
       {bagOpen && <OpenBagDialog onClose={() => setBagOpen(false)} />}

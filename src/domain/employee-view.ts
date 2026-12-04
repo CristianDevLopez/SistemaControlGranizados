@@ -181,7 +181,15 @@ export function employeeView(full: State, actor: Actor): State {
       expenseLimit: settings.expenseLimit,
       expenseCategories: settings.expenseCategories,
       maxClosingBase: settings.maxClosingBase ?? settings.cashLimit,
-      scheduledSurpriseAudit: settings.scheduledSurpriseAudit,
+      scheduledSurpriseAudit: settings.scheduledSurpriseAudit?.scope
+        ? {
+            id: settings.scheduledSurpriseAudit.id,
+            at: settings.scheduledSurpriseAudit.at,
+            scope: settings.scheduledSurpriseAudit.scope,
+            by: '',
+            selection: { cash: false, items: [], payments: [] },
+          }
+        : settings.scheduledSurpriseAudit,
       auditId: settings.auditId,
       openingChecklist:
         isCashier && (active.blindOpening?.depth || (audit?.opening && !active.openingCountId))
@@ -197,6 +205,12 @@ export function employeeView(full: State, actor: Actor): State {
               items: audit.items,
               payments: [],
               opening: audit.opening,
+              scope: audit.scope,
+              moment: audit.moment,
+              attempts: audit.attempts,
+              countFields: audit.countFields,
+              tanks: audit.tanks,
+              openBags: audit.openBags,
               at: audit.at,
               by: '',
             }
@@ -596,7 +610,8 @@ export function employeeView(full: State, actor: Actor): State {
     ),
   }));
   safe.counts = safe.counts.map((count) =>
-    full.shifts.some((s) => s.id === count.shiftId && s.blindOpening?.selection) && count.kind === 'opening'
+    count.auditScope ||
+    (full.shifts.some((s) => s.id === count.shiftId && s.blindOpening?.selection) && count.kind === 'opening')
       ? {
           ...count,
           expectedCash: undefined,
@@ -605,6 +620,9 @@ export function employeeView(full: State, actor: Actor): State {
           differences: {},
           expectedPayments: undefined,
           paymentDifferences: undefined,
+          requestedBy: count.auditScope ? undefined : count.requestedBy,
+          auditReferenceCountId: count.auditScope ? undefined : count.auditReferenceCountId,
+          auditBookItems: undefined,
         }
       : count,
   );

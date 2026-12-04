@@ -86,7 +86,7 @@ export function adminRequests(state: State) {
           item.type === 'courtesy_excess' || item.change?.kind === 'save_promotion'
             ? 'promotions'
             : (item.type === 'difference' &&
-                  state.counts.some((c) => c.id === item.referenceId && c.global)) ||
+                  state.counts.some((c) => c.id === item.referenceId && (c.global || c.auditScope))) ||
                 item.change?.kind === 'correct_inventory' ||
                 item.change?.kind === 'open_package' ||
                 item.change?.kind === 'open_bag'

@@ -208,23 +208,30 @@ test('Acciones permite programar arqueo sorpresa sin interrumpir el turno actual
   page,
   request,
 }) => {
+  const now = '2026-12-03T16:00:00.000Z';
+  await request.post('http://127.0.0.1:5180/test/time', { data: { at: now } });
+  await page.clock.setFixedTime(new Date(now));
   await login(page);
   await nav(page, 'Turno y caja');
-  await expect(page.getByRole('button', { name: 'Programar arqueo sorpresa', exact: true })).toHaveCount(0);
+  const audit = page.getByRole('button', { name: 'Arqueo', exact: true });
+  await expect(audit).toHaveCount(0);
   await page.getByRole('button', { name: 'Acciones', exact: true }).click();
-  await page.getByRole('button', { name: 'Programar arqueo sorpresa', exact: true }).click();
+  await audit.click();
   const dialog = page.getByRole('dialog');
-  const when = new Date(Date.now() - 5 * 3600000 + 3600000).toISOString().slice(0, 16);
-  await dialog.getByLabel('Fecha y hora (Colombia)', { exact: false }).fill(when);
-  await dialog.getByRole('button', { name: 'Guardar', exact: true }).click();
+  await dialog.getByLabel('Momento').selectOption('surprise');
+  await dialog.getByLabel(/Hora de hoy/).fill('12:00');
+  await dialog.getByRole('button', { name: 'Guardar programación', exact: true }).click();
   await expect(dialog).toHaveCount(0);
   await expect
     .poll(async () => (await snapshot(request)).state.settings[0].scheduledSurpriseAudit?.at)
-    .toBe(new Date(when + '-05:00').toISOString());
+    .toBe('2026-12-03T17:00:00.000Z');
   expect((await snapshot(request)).state.settings[0].auditId).toBeFalsy();
-  await expect(page.getByRole('button', { name: 'Programar arqueo sorpresa', exact: true })).toBeDisabled();
+  await expect(page.getByText(/Programado · Sorpresa · Predeterminado/)).toBeVisible();
+  await audit.click();
+  await expect(dialog.getByRole('option', { name: 'Sorpresa', exact: true })).toHaveCount(0);
+  await dialog.getByRole('button', { name: 'Cancelar', exact: true }).click();
   await page.getByRole('button', { name: 'Turno actual', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'Programar arqueo sorpresa', exact: true })).toHaveCount(0);
+  await expect(audit).toHaveCount(0);
   await page.screenshot({
     path: 'test-results/v61-turno-' + test.info().project.name + '.png',
     fullPage: true,
