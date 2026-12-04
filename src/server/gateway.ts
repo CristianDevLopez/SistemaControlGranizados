@@ -822,6 +822,7 @@ export function createGateway(options: GatewayOptions) {
             ? operationalHistory(loaded.state, pendingCommandIds, pendingConfigVersions)
             : loaded.state,
           actor,
+          now().toISOString(),
         );
         const profiles = await store.profiles();
         if (

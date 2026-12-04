@@ -1,5 +1,4 @@
-import { inOperatingGoal, operatingDay } from '../domain/operating-day.ts';
-import { addDays } from '../domain/business-date.ts';
+import { GoalsPanel } from './GoalsPanel.tsx';
 import { OperatingDaySettings } from './OperatingDay.tsx';
 import { V5InventorySettings } from './V5InventorySettings.tsx';
 import { ParameterHistory } from './ParameterHistory.tsx';
@@ -1065,79 +1064,7 @@ export function Settings() {
           {!state.locations.length && <Empty title="Registra quién recibirá los remanentes" />}
         </Panel>
       )}
-      {tab === 'goals' && (
-        <Panel
-          title="Metas de ventas"
-          action={
-            <button
-              className="button primary small"
-              onClick={() =>
-                setForm({
-                  title: 'Crear meta',
-                  fields: [
-                    {
-                      name: 'period',
-                      label: 'Período',
-                      type: 'select',
-                      required: true,
-                      value: 'week',
-                      options: [
-                        { value: 'week', label: 'Semanal' },
-                        { value: 'month', label: 'Mensual' },
-                      ],
-                    },
-                    {
-                      name: 'startsAt',
-                      label: 'Desde (día operativo)',
-                      type: 'date',
-                      required: true,
-                      value: operatingDay(settings),
-                    },
-                    {
-                      name: 'endsAt',
-                      label: 'Hasta (día operativo, incluido)',
-                      type: 'date',
-                      required: true,
-                      value: addDays(operatingDay(settings), 6),
-                    },
-                    { name: 'cups', label: 'Meta en vasos', type: 'number', min: 0, required: true },
-                    { name: 'amount', label: 'Meta en pesos', type: 'money', min: 0, required: true },
-                  ],
-                  save: async (v) => {
-                    await app.run('save_goal', {
-                      ...v,
-                      startsAt: v.startsAt + 'T00:00:00-05:00',
-                      endsAt: addDays(v.endsAt, 1) + 'T00:00:00-05:00',
-                    });
-                  },
-                })
-              }
-            >
-              <Plus size={16} />
-              Crear meta
-            </button>
-          }
-        >
-          {state.goals.map((g) => {
-            const orders = state.orders.filter((o) => o.status === 'paid' && inOperatingGoal(state, o, g)),
-              amount = orders.reduce((n, o) => n + o.total, 0),
-              cups = orders.flatMap((o) => o.lines).reduce((n, l) => n + l.quantity, 0);
-            return (
-              <div className="goal-card" key={g.id}>
-                <h3>{g.period === 'week' ? 'Meta semanal' : 'Meta mensual'}</h3>
-                <small>
-                  {date(g.startsAt)} — {date(g.endsAt)}
-                </small>
-                <p>
-                  {money(amount)} de {money(g.amount)} · {cups} de {g.cups} vasos
-                </p>
-                <progress value={amount} max={g.amount || 1} />
-              </div>
-            );
-          })}
-          {!state.goals.length && <Empty title="Configura la primera meta" />}
-        </Panel>
-      )}
+      {tab === 'goals' && <GoalsPanel />}
       {tab === 'records' && sub === 'history' && <ParameterHistory />}
       {form && (
         <Modal title={form.title} onClose={() => setForm(null)}>

@@ -168,11 +168,12 @@ test('el administrador consulta aperturas y mantiene el historial de turnos', as
   ).toBeVisible();
 
   await nav(page, 'Hoy');
-  await expect(page.getByRole('heading', { name: 'Turno de hoy' })).toBeVisible();
-  await expect(page.getByText('1 pedido pagado', { exact: true })).toBeVisible();
-  await expect(
-    page.getByText('Bolsa de líquido · Sabor de prueba con licor', { exact: false }),
-  ).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Día operativo', exact: true })).toBeVisible();
+  const cups = page.locator('.stat').filter({ hasText: 'Vasos vendidos hoy' });
+  await expect(cups.getByText('1', { exact: true })).toBeVisible();
+  await expect(page.getByText('Bolsa de líquido · Sabor de prueba con licor', { exact: false })).toHaveCount(
+    0,
+  );
   await expect(page.getByRole('columnheader', { name: 'Ayer al cierre' })).toHaveCount(0);
   await nav(page, 'Revisar turnos');
   await expect(page.getByRole('columnheader', { name: 'Ayer al cierre' })).toBeVisible();
