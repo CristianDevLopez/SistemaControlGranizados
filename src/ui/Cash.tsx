@@ -748,7 +748,7 @@ function EmployeeCash() {
                     <button
                       className="button primary"
                       disabled={!app.online}
-                      onClick={() => setCount('opening_audit')}
+                      onClick={() => setCount(operationalAudit ? 'audit' : 'opening_audit')}
                     >
                       Presentar arqueo de apertura
                     </button>
