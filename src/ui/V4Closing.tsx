@@ -7,6 +7,8 @@ import { useState } from 'react';
 import { articles } from '../domain/engine.ts';
 import { closingProposal } from '../domain/v4-closing.ts';
 import { servedCupLoss } from '../domain/v4-runtime.ts';
+import { TurnCorrectionButton, TurnCorrectionSummary } from './TurnCorrection.tsx';
+import { canApproveTurnCorrection } from '../domain/turn-correction.ts';
 import type { Command, Count } from '../domain/types.ts';
 import { useApp } from '../lib/store.tsx';
 import { FieldsForm, Modal, date, localDateTime, money, utc, type Field } from './components.tsx';
@@ -672,7 +674,8 @@ export function V4Closing({
             Registrar revisión posterior
           </button>
         )}
-      {latest?.posterior && (
+      <TurnCorrectionButton shift={shift} />
+      {latest?.posterior && !latest.turnCorrection && (
         <div className="notice info">
           <p>Revisión posterior · {latest.evidenceNotes}</p>
           {latest.evidenceId && <EvidenceButton id={latest.evidenceId} />}
@@ -692,7 +695,8 @@ export function V4Closing({
         <div className="notice warning">
           Propuesta v{latest.version} de {profiles.find((p) => p.id === latest.by)?.name}. Pendiente de otro
           administrador.
-          {submitted && latest.by !== actor.id && shift.cashierId !== actor.id && (
+          {latest.turnCorrection && <TurnCorrectionSummary proposal={latest} />}
+          {submitted && canApproveTurnCorrection(state, shift, latest, actor.id) && (
             <FieldsForm
               fields={[fieldNote]}
               submit="Aprobar propuesta"
@@ -736,6 +740,7 @@ export function V4Closing({
               {correctionLabels[String(c.kind)] ?? 'Corrección'} · {String(c.notes)}
             </p>
           ))}
+          {v.turnCorrection && <TurnCorrectionSummary proposal={v} />}
           <div className="table-wrap">
             <table>
               <thead>
