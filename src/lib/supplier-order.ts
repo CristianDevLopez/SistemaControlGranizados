@@ -3,14 +3,15 @@ export interface SupplierOrder {
   supplier: string;
   day: string;
   note: string;
-  items: { name: string; quantity: number; unit: string }[];
+  items: { name: string; quantity: number; unit: string; bagsPerBox?: number }[];
 }
 export function supplierDocuments(
-  rows: { name: string; quantity: number; unit: string; supplierId: string }[],
+  rows: { id?: string; name: string; quantity: number; unit: string; supplierId: string }[],
   suppliers: { id: string; name: string }[],
   selected: string,
   day: string,
   note: string,
+  bagsPerBox?: number,
 ): SupplierOrder[] {
   const positive = rows.filter((r) => r.quantity > 0 && (!selected || r.supplierId === selected));
   if (positive.some((r) => !suppliers.some((s) => s.id === r.supplierId)))
@@ -18,9 +19,40 @@ export function supplierDocuments(
   return suppliers.flatMap((s) => {
     const items = positive
       .filter((r) => r.supplierId === s.id)
-      .map(({ name, quantity, unit }) => ({ name, quantity, unit }));
+      .map(({ id, name, quantity, unit }) => ({
+        name,
+        quantity,
+        unit,
+        ...(s.id === 'frolix' && id?.startsWith('sealed_bag:') && bagsPerBox ? { bagsPerBox } : {}),
+      }));
     return items.length ? [{ supplier: s.name, day, note: note.trim(), items }] : [];
   });
+}
+
+export function supplierOrderAmounts(doc: SupplierOrder) {
+  const totals = new Map<string, number>();
+  const number = (n: number) => n.toLocaleString('es-CO');
+  function format(unit: string, quantity: number) {
+    if (unit === 'cajas') return number(quantity) + (quantity === 1 ? ' caja' : ' cajas');
+    if (unit === 'bolsas') return number(quantity) + (quantity === 1 ? ' bolsa' : ' bolsas');
+    return number(quantity) + ' ' + unit;
+  }
+  const amounts = doc.items.map((item) => {
+    const parts: [string, number][] = item.bagsPerBox
+      ? [
+          ['cajas', Math.floor(item.quantity / item.bagsPerBox)],
+          ['bolsas', item.quantity % item.bagsPerBox],
+        ]
+      : [[item.unit, item.quantity]];
+    return parts
+      .filter(([, quantity]) => quantity > 0)
+      .map(([unit, quantity]) => {
+        totals.set(unit, (totals.get(unit) ?? 0) + quantity);
+        return format(unit, quantity);
+      })
+      .join(' y ');
+  });
+  return { amounts, total: [...totals].map(([unit, quantity]) => format(unit, quantity)).join(' · ') };
 }
 
 function drawOrder(doc: SupplierOrder) {
@@ -79,24 +111,18 @@ function drawOrder(doc: SupplierOrder) {
   line('Cantidad', 18, true, '#182b2a', true);
   y += 34;
   const rules: number[] = [y - 22];
-  const totals = new Map<string, number>();
-  for (const item of doc.items) {
-    const amount = item.quantity.toLocaleString('es-CO') + ' ' + item.unit;
+  const { amounts, total } = supplierOrderAmounts(doc);
+  for (const [index, item] of doc.items.entries()) {
+    const amount = amounts[index];
     ctx.font = font(21, true);
     const amountWidth = ctx.measureText(amount).width;
     line(amount, 21, true, '#182b2a', true);
     wrapped(item.name, Math.max(160, width - margin * 2 - amountWidth - 20), 22);
     y += 15;
     rules.push(y - 23);
-    totals.set(item.unit, (totals.get(item.unit) ?? 0) + item.quantity);
   }
   y += 12;
-  wrapped(
-    'Total · ' + [...totals].map(([unit, n]) => n.toLocaleString('es-CO') + ' ' + unit).join(' · '),
-    width - margin * 2,
-    22,
-    true,
-  );
+  wrapped('Total · ' + total, width - margin * 2, 22, true);
   if (doc.note) {
     y += 20;
     wrapped(doc.note, width - margin * 2, 21);

@@ -41,6 +41,7 @@ function DownloadDialog({ rows, day, onClose }: { rows: Selected[]; day: string;
   const app = useApp(),
     { state, actor } = app.data!;
   const suppliers = orderSuppliers(state);
+  const { bagsPerBox } = logisticsRules(state);
   const [selected, select] = useState(''),
     [format, setFormat] = useState<'pdf' | 'png'>('pdf'),
     [note, setNote] = useState('');
@@ -56,7 +57,7 @@ function DownloadDialog({ rows, day, onClose }: { rows: Selected[]; day: string;
     setReady(undefined);
     setError('');
     async function prepare() {
-      const docs = supplierDocuments(rows, suppliers, selected, day, note);
+      const docs = supplierDocuments(rows, suppliers, selected, day, note, bagsPerBox);
       if (!docs.length) throw new Error('Este proveedor no tiene artículos para pedir.');
       const files = await Promise.all(docs.map((d) => orderFile(d, format)));
       const items = rows
@@ -68,7 +69,7 @@ function DownloadDialog({ rows, day, onClose }: { rows: Selected[]; day: string;
     return () => {
       active = false;
     };
-  }, [actor.role, rows, suppliers, selected, day, note, format]);
+  }, [actor.role, rows, suppliers, selected, day, note, format, bagsPerBox]);
   const canShare =
     !!ready && typeof navigator.canShare === 'function' && navigator.canShare({ files: ready.files });
   async function deliver(share: boolean) {
