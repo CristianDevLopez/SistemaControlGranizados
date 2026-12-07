@@ -3,6 +3,7 @@ import { OpeningVoidReview } from './OpeningVoids.tsx';
 import { GlobalCountExpected } from './V5Inventory.tsx';
 import { operatingDay, shiftBusinessDate, OPERATING_DAY_LABEL } from '../domain/operating-day.ts';
 import { V4Closing } from './V4Closing.tsx';
+import { ShiftAuthorization } from './ShiftAuthorization.tsx';
 import { cupPackageHints, previousShiftForOpening } from '../domain/closing-hints.ts';
 import { orderedFlavors } from '../domain/flavors.ts';
 import { useState } from 'react';
@@ -178,6 +179,11 @@ export function TurnReview({
       !openingCount ||
       !['review', 'authorized'].includes(openingReview ?? '') ||
       shift.blindOpening?.scheduledAuditReviewId
+    )
+      return null;
+    if (
+      shift.operationsReview?.countResolutions?.[openingCount.id] &&
+      shift.blindOpening?.reviewReason === 'audit'
     )
       return null;
     return {
@@ -469,6 +475,7 @@ export function TurnReview({
         ) : (
           <Modal title={`Turno de ${name(shift.cashierId)}`} onClose={onClose ?? (() => setSelected(null))}>
             <div className="detail-content turn-review">
+              <ShiftAuthorization shift={shift} />
               {error && (
                 <p className="form-error" role="alert">
                   {error}
@@ -972,7 +979,7 @@ export function TurnReview({
                             {!!priorCount.difference && <p>Efectivo · {money(priorCount.difference)}</p>}
                           </div>
                         )}
-                        {openingCount && (
+                        {openingApproval() && (
                           <button
                             className="button primary"
                             onClick={() => {
@@ -983,14 +990,34 @@ export function TurnReview({
                             Aprobar apertura y ajustar inventario
                           </button>
                         )}
+                        {shift.openingAuthorization?.mode === 'contingency' && (
+                          <button
+                            className="button secondary"
+                            onClick={() =>
+                              setAction({
+                                title: 'Revisar apertura de contingencia',
+                                command: 'review_blind_opening',
+                                payload: { shiftId: shift.id, action: 'review_contingency' },
+                                fields: [note],
+                              })
+                            }
+                          >
+                            Revisar apertura de contingencia
+                          </button>
+                        )}
                         <button
                           hidden={openingReview === 'authorized'}
                           className="button secondary"
                           onClick={() =>
-                            void run('review_blind_opening', { shiftId: shift.id, action: 'authorize' })
+                            setAction({
+                              title: 'Autorizar apertura',
+                              command: 'review_blind_opening',
+                              payload: { shiftId: shift.id, action: 'authorize' },
+                              fields: [note],
+                            })
                           }
                         >
-                          Autorizar ventas · No mueve inventario ni plata
+                          Autorizar apertura
                         </button>
                         <button
                           className="button secondary"
@@ -1161,7 +1188,7 @@ export function TurnReview({
               setAction(null);
             }}
           >
-            {action.command === 'review_blind_opening' &&
+            {action.payload?.action === 'approve_count' &&
               app.data!.actor.role === 'admin' &&
               openingHints.map((hint) => (
                 <div className="notice info" key={hint.sizeId}>

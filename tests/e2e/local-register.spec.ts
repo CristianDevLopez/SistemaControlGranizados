@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import type { Snapshot } from '../../src/domain/types.ts';
-import { admin, cashier, cmd, support } from '../support/fixture.ts';
+import { admin, cashier, support } from '../support/fixture.ts';
 import { enterVisibleClosing } from '../support/visible-closing.ts';
 
 const service = 'http://127.0.0.1:5180';
@@ -107,27 +107,12 @@ test('releva a dos cajeros en una tablet y recupera un cierre pendiente con el m
 
   await loginCashier(page, support.username!, '654321');
   await navigation(page, 'Mi turno');
-  await expect(page.getByText(/Un administrador debe confirmar el cierre anterior/)).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Abrir turno', exact: true })).toBeDisabled();
-
   const closed = await snapshot();
-  const operation = cmd(
-    'v4',
-    { action: 'closing_proposal', shiftId: first.id, notes: 'Revisión ficticia de relevo' },
-    admin,
-    {
-      branchId: closed.branch!.id,
-      at: new Date().toISOString(),
-      shiftId: first.id,
-      configVersion: closed.state.settings[0].version,
-    },
-  );
-  const review = await (
-    await request.post(gateway + '/commands', { headers, data: { commands: [operation] } })
-  ).json();
-  expect(review.results[0].status, JSON.stringify(review)).toBe('accepted');
-  await page.reload();
-  await navigation(page, 'Mi turno');
+  expect(closed.state.shifts.find((item) => item.id === first.id)?.closingReview).toMatchObject({
+    status: 'approved',
+    automatic: true,
+  });
+  await expect(page.getByRole('button', { name: 'Abrir turno', exact: true })).toBeEnabled();
   await page.getByRole('button', { name: 'Abrir turno', exact: true }).click();
   await expect(page.getByText(/Relevo de caja. Cuenta la apertura/)).toBeVisible();
   await countOpening(page);

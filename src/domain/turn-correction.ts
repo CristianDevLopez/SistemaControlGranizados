@@ -427,6 +427,12 @@ export function approveTurnCorrection(ctx: V4Context, shift: Shift, proposal: Cl
       countId: applied.count.id,
       by: reviewer.id,
       at: ctx.at,
+      notes: applied.reviewNotes,
+      inventoryAdjustments: Object.fromEntries(
+        applied
+          .turnCorrection!.inventory.filter((item) => item.todayBefore !== item.todayAfter)
+          .map((item) => [item.article, item.todayAfter - item.todayBefore]),
+      ),
     };
   }
   finishV4(before, ctx.state, command, author, ctx.at, true);

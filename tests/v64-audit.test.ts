@@ -243,8 +243,20 @@ it('consume la próxima apertura en la autorización, exige recuento a ciegas y 
     { requestId: ref, approve: true, notes: 'Revisado' },
     other,
   ).state;
-  expect(approved.shifts[0].blindOpening?.status).toBe('reviewed');
+  expect(approved.shifts[0].blindOpening?.status).toBe('review');
   expect(stockBalances(approved).coronita).toBe(2);
+  expect(() => order(approved)).toThrow(/ventas están en pausa/);
+  const authorized = run(
+    approved,
+    'review_blind_opening',
+    {
+      action: 'authorize',
+      shiftId: shift.result.referenceId,
+      notes: 'Arqueo aprobado y caja verificada',
+    },
+    other,
+  ).state;
+  expect(authorized.shifts[0].openingAuthorization).toMatchObject({ by: other.id, reason: 'audit' });
 });
 
 it('Global exige tanques, bolsas abiertas y paquetes de dulces y conserva la calibración del corte', () => {
@@ -313,7 +325,7 @@ it('conserva una apertura ya contada cuando su revisión activa el arqueo progra
   const active = run(
     scheduled,
     'review_blind_opening',
-    { shiftId: ids.shift, action: 'authorize' },
+    { shiftId: ids.shift, action: 'authorize', notes: 'Abrir tras el arqueo' },
     other,
   ).state;
   expect(active.settings[0].auditRequest).toMatchObject({ moment: 'next_opening', referenceCountId: id });
@@ -324,7 +336,7 @@ it('conserva una apertura ya contada cuando su revisión activa el arqueo progra
   ]);
   expect(counted.shifts[0]).toMatchObject({
     openingCountId: id,
-    blindOpening: { countIds: [id], status: 'authorized' },
+    blindOpening: { countIds: [id], status: 'review' },
   });
   expect(counted.requests.at(-1)).toMatchObject({
     status: 'pending',

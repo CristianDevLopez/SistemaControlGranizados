@@ -8,6 +8,7 @@ import { articles } from '../domain/engine.ts';
 import { closingProposal } from '../domain/v4-closing.ts';
 import { servedCupLoss } from '../domain/v4-runtime.ts';
 import { TurnCorrectionButton, TurnCorrectionSummary } from './TurnCorrection.tsx';
+import { ShiftAuthorization } from './ShiftAuthorization.tsx';
 import { canApproveTurnCorrection } from '../domain/turn-correction.ts';
 import type { Command, Count } from '../domain/types.ts';
 import { useApp } from '../lib/store.tsx';
@@ -147,14 +148,18 @@ export function V4Closing({
     { name: 'verified', label: 'Verifiqué el ingreso en la cuenta', type: 'checkbox' },
   ];
   const pending = latest?.status === 'pending',
-    editable = submitted && (!latest || latest.status === 'rejected') && actor.id !== shift.cashierId;
+    editable =
+      submitted &&
+      shift.closingReview?.status !== 'approved' &&
+      (!latest || latest.status === 'rejected') &&
+      actor.id !== shift.cashierId;
   const submit = async (adjust: boolean) => {
     setBusy(true);
     setError('');
     try {
       await app.run('v4', {
         ...payload,
-        notes: notes || (unchangedMatch ? 'Conteo confirmado sin diferencias.' : ''),
+        notes,
         adjust,
         expectedPreview: { cash: display.expectedCash, items: display.expectedItems },
       });
@@ -170,6 +175,7 @@ export function V4Closing({
   };
   return (
     <div className="fields-form">
+      <ShiftAuthorization shift={shift} />
       {error && (
         <p className="form-error" role="alert">
           {error}
@@ -576,7 +582,7 @@ export function V4Closing({
           <div className="button-row">
             <button
               className="button primary"
-              disabled={busy || (!unchangedMatch && !notes.trim()) || !!previewError}
+              disabled={busy || !notes.trim() || !!previewError}
               onClick={() => void submit(true)}
             >
               {unchangedMatch ? 'Confirmar' : 'Confirmar y ajustar inventario'}
@@ -584,7 +590,7 @@ export function V4Closing({
             {!unchangedMatch && (
               <button
                 className="button secondary"
-                disabled={busy || (!unchangedMatch && !notes.trim()) || !!previewError}
+                disabled={busy || !notes.trim() || !!previewError}
                 onClick={() => void submit(false)}
               >
                 Confirmar sin ajustar inventario

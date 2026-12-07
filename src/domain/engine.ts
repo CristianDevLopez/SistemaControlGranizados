@@ -1225,6 +1225,8 @@ function applyCommandCore(
     const scheduled = settings.nextOpeningAudit;
     if (!scheduled || (scheduled.onDate && scheduled.onDate > businessDay(command.at))) return;
     if (scheduled.scope) {
+      shift.blindOpening = { ...shift.blindOpening, status: 'audit', reviewReason: 'audit' };
+      delete shift.openingAuthorization;
       startOperationalAudit(
         state,
         command,
@@ -1937,9 +1939,7 @@ function applyCommandCore(
         deviceId: actor.deviceId,
         status: directOpening ? 'open' : 'requested',
         requestedAt: command.at,
-        ...(directOpening
-          ? { openedAt: command.at, authorizedBy: actor.registerAuthorizedBy ?? actor.id }
-          : {}),
+        ...(directOpening ? { openedAt: command.at } : {}),
         ...(registerOpening && last?.deviceId === actor.deviceId ? { previousRegisterShiftId: last.id } : {}),
         blindOpening: { status: 'pending', depth },
         reconcileClosingId,
@@ -1990,10 +1990,18 @@ function applyCommandCore(
       shift.openedAt = command.at;
       shift.status = 'open';
       assignReturnedCash(state, shift);
-      if (shift.blindOpening?.depth) {
-        assert(!offline, 'La apertura requiere hacer el conteo con conexión.');
+      if (offline) {
+        shift.blindOpening = { ...shift.blindOpening, status: 'authorized' };
+        shift.openingSkipped = true;
+        shift.openingAuthorization = {
+          mode: 'contingency',
+          reason: 'contingency',
+          at: command.at,
+          by: actor.offlineAdminId,
+        };
+      } else if (shift.blindOpening?.depth) {
         configureOpeningCount(shift, p.openingItems);
-      } else if (!offline && shift.cashierId !== actor.id) shift.blindOpening = { status: 'pending' };
+      } else if (shift.cashierId !== actor.id) shift.blindOpening = { status: 'pending' };
       else activateOpeningAudit(shift, shift.cashierId !== actor.id || actor.role !== 'admin');
       if (offline) {
         shift.offlineAuthorizedBy = actor.offlineAdminId;
@@ -2279,7 +2287,6 @@ function applyCommandCore(
           !settings.nextClosingAudit || shift.v4ClosingStarted || shift.closingCountId,
           'Inicia el cierre desde Turno y caja para presentar el arqueo programado.',
         );
-      const countedBy = actor.registerAuthorizedBy ? '' : ` · ${actor.name}`;
       const current = kind === 'opening' ? shift.blindOpening : shift.blindClosing;
       const recount =
         kind === 'closing'
@@ -2318,7 +2325,7 @@ function applyCommandCore(
           expected.expectedCash,
           p.blind === true ? attempt : undefined,
         );
-        notify('mermas', `Conteo de cierre enviado${countedBy} · conteo ${attempt}.`);
+        notify('mermas', `Conteo de cierre enviado · conteo ${attempt}.`);
         count.visibleClosing = true;
         shift.visibleClosing = true;
         count.expectedPayments = expected.expectedPayments;
@@ -2389,7 +2396,7 @@ function applyCommandCore(
           ([article, delta]) => delta !== compensatedInventory(state, count, article),
         );
       const status =
-        kind === 'opening' && shift.reconcileClosingId
+        (kind === 'opening' && shift.reconcileClosingId) || attempt === 2
           ? 'review'
           : !outstanding
             ? 'matched'
@@ -2401,9 +2408,16 @@ function applyCommandCore(
         status === 'matched' ? 'COUNT_MATCHED' : status === 'recount' ? 'COUNT_RECOUNT' : 'COUNT_REVIEW';
       if (kind === 'opening') {
         shift.blindOpening = { ...shift.blindOpening, status, countIds };
+        if (status === 'review')
+          shift.blindOpening.reviewReason = shift.reconcileClosingId
+            ? 'audit'
+            : outstanding
+              ? 'differences'
+              : 'second';
         if (status !== 'recount') shift.openingCountId = count.id;
         if (status === 'matched') {
           shift.openedAt ??= command.at;
+          shift.openingAuthorization = { mode: 'automatic', reason: 'first', at: command.at };
           activateOpeningAudit(shift, true);
         }
       } else if (shift.blindOpening?.depth) {
@@ -2422,7 +2436,10 @@ function applyCommandCore(
           shift.closingCountId = count.id;
           shift.closedAt = command.at;
           shift.status = 'closed';
-          shift.closingReview = status === 'review' ? { status: 'pending' } : undefined;
+          shift.closingReview =
+            status === 'review'
+              ? { status: 'pending' }
+              : { status: 'approved', countId: count.id, automatic: true, at: command.at };
           shift.retained = count.cash;
           shift.remittance = 0;
           settings.lastCountId = count.id;
@@ -2430,12 +2447,12 @@ function applyCommandCore(
           finishOrders(shift);
         }
       }
-      if (kind === 'closing' || kind === 'opening')
+      if (kind === 'closing' || status === 'review')
         notify(
           'mermas',
           kind === 'closing'
-            ? `Cierre enviado${countedBy} · ${outstanding ? 'con diferencias' : 'sin diferencias'} · conteo ${attempt}.`
-            : `Apertura enviada${countedBy} · ${outstanding ? 'con diferencias' : 'sin diferencias'} · conteo ${attempt}.`,
+            ? `Cierre enviado · ${outstanding ? 'con diferencias' : 'sin diferencias'} · conteo ${attempt}.`
+            : `Apertura por autorizar · ${shift.blindOpening?.reviewReason === 'second' ? 'coincidió al segundo conteo' : 'con diferencias'}.`,
         );
       break;
     }
@@ -2459,10 +2476,11 @@ function applyCommandCore(
       );
       const action = p.action;
       assert(
-        action === 'authorize' || action === 'request_audit' || action === 'approve_count',
+        ['authorize', 'request_audit', 'approve_count', 'review_contingency'].includes(action),
         'Acción inválida.',
       );
       const notes = p.notes == null || p.notes === '' ? undefined : text(p.notes, 'Nota', 1500);
+      if (action !== 'request_audit') assert(notes, 'Escribe una nota para autorizar la apertura.');
       if (action === 'approve_count') {
         const originalCount = state.counts.find(
           (c) => c.id === (opening.auditCountIds?.at(-1) ?? shift.openingCountId),
@@ -2481,6 +2499,10 @@ function applyCommandCore(
           state.counts.find((item) => item.id === (opening.auditCountIds?.at(-1) ?? shift.openingCountId)),
           'Conteo de apertura',
         );
+        assert(
+          !shift.operationsReview?.countResolutions?.[count.id] || opening.reviewReason !== 'audit',
+          'El inventario del arqueo ya fue aprobado. Autoriza la apertura con una nota.',
+        );
         const previous = previousShiftForOpening(state, shift);
         const prior = state.counts.find(
           (item) => item.id === (previous?.closingReview?.countId ?? previous?.closingCountId),
@@ -2494,6 +2516,7 @@ function applyCommandCore(
         const balances = count.expectedItems ?? stockBalances(state, count.cutoffAt ?? count.at);
         const attributed: Record<string, number> = {};
         const uncovered: Record<string, { difference: number; lastFullCountAt?: string }> = {};
+        const inventoryAdjustments: Record<string, number> = {};
         const lastFullCount = state.counts
           .filter(
             (item) =>
@@ -2560,6 +2583,8 @@ function applyCommandCore(
               ? -(sealedDeltas[key] ?? 0)
               : corrected - (balances[key] ?? 0) - (sealedDeltas[key] ?? 0) - (packageDeltas[key] ?? 0);
           if (adjustment) movement(key, adjustment, 'audit_adjustment', count.id, key, receivedAt);
+          const applied = adjustment + (packageDeltas[key] ?? 0) + (sealedDeltas[key] ?? 0);
+          if (applied && !(inventoryUpdated.has(key) && value == null)) inventoryAdjustments[key] = applied;
           if (!adjustment) continue;
           if (p.resolution === 'count_error') continue;
           if (prior && Object.hasOwn(prior.items, key)) attributed[key] = adjustment;
@@ -2640,6 +2665,15 @@ function applyCommandCore(
           shift.base = p.cash == null ? count.cash : money(p.cash, 'Efectivo corregido', true);
         shift.openedAt ??= command.at;
         shift.authorizedBy = actor.id;
+        shift.openingAuthorization ??= {
+          mode: 'admin',
+          reason: opening.reviewReason ?? 'differences',
+          at: receivedAt,
+          by: actor.id,
+          notes,
+        };
+        if (Object.keys(inventoryAdjustments).length)
+          shift.openingAuthorization.inventoryAdjustments = inventoryAdjustments;
         opening.status = 'reviewed';
         opening.review = { by: actor.id, at: receivedAt, notes };
         if (count.kind === 'audit') {
@@ -2655,19 +2689,35 @@ function applyCommandCore(
       }
       if (action === 'authorize') {
         assert(shift.status === 'open' && opening.status === 'review', 'La apertura ya fue autorizada.');
-        const counted = state.counts.find((count) => count.id === shift.openingCountId)?.cash;
-        opening.status = 'authorized';
+        const count = state.counts.find(
+          (item) => item.id === (opening.auditCountIds?.at(-1) ?? shift.openingCountId),
+        );
+        const outstanding =
+          count && countHasDifferences(count) && !shift.operationsReview?.countResolutions?.[count.id];
+        opening.status = outstanding ? 'authorized' : 'reviewed';
+        if (count?.cash !== undefined && !outstanding) shift.base = count.cash;
         shift.openedAt ??= command.at;
         shift.authorizedBy = actor.id;
+        shift.openingAuthorization = {
+          mode: 'admin',
+          reason: opening.reviewReason ?? 'differences',
+          at: receivedAt,
+          by: actor.id,
+          notes,
+        };
         activateOpeningAudit(shift, true);
         message = settings.auditRequest?.scope
           ? 'Presenta el arqueo programado antes de vender.'
-          : 'Ventas habilitadas. La diferencia de apertura sigue en revisión.';
+          : outstanding
+            ? 'Ventas habilitadas. La diferencia de apertura sigue en revisión.'
+            : 'Apertura autorizada. Ya se puede vender.';
       } else if (action === 'request_audit') {
         assert(!shift.reconcileClosingId, 'El arqueo completo ya fue presentado. Aprueba el conteo.');
         assert(shift.status === 'open' && opening.status === 'review', 'El turno ya fue habilitado.');
-        const allowed = blindCountArticles(state).map((x) => x.id);
-        const items = p.all === true ? allowed : (p.items ?? []);
+        const allowed = physicalArticles(state)
+          .filter((item) => item.id !== 'nevera')
+          .map((x) => x.id);
+        const items = p.all === true ? blindCountArticles(state).map((x) => x.id) : (p.items ?? []);
         const cash = p.all === true || p.cash === true;
         assert(
           Array.isArray(items) &&
@@ -2681,10 +2731,30 @@ function applyCommandCore(
         message = 'Arqueo de apertura solicitado.';
       } else {
         assert(
-          opening.status === 'authorized' && notes,
-          'Autoriza el turno y escribe una nota para revisarlo.',
+          opening.status === 'authorized' && shift.openingAuthorization?.mode === 'contingency',
+          'La apertura ya no está pendiente de revisión por contingencia.',
         );
         opening.status = 'reviewed';
+        shift.openingAuthorization = {
+          mode: 'admin',
+          reason: 'contingency',
+          at: receivedAt,
+          by: actor.id,
+          notes,
+        };
+        shift.authorizedBy = actor.id;
+        for (const request of state.requests.filter(
+          (item) =>
+            item.type === 'difference' &&
+            item.referenceId === shift.id &&
+            item.status === 'pending' &&
+            item.notes.includes('autorización offline'),
+        )) {
+          request.status = 'approved';
+          request.reviewedBy = actor.id;
+          request.reviewedAt = receivedAt;
+          request.resolutionNotes = notes;
+        }
         message = 'Apertura revisada.';
       }
       opening.review = { by: actor.id, at: receivedAt, notes };
@@ -2707,22 +2777,10 @@ function applyCommandCore(
       count.requestedBy = audit.by;
       (opening.auditCountIds ??= []).push(count.id);
       opening.audit = undefined;
-      if (countHasDifferences(count)) {
-        opening.status = 'review';
-        outcome = 'COUNT_REVIEW';
-        notify(
-          'mermas',
-          actor.registerAuthorizedBy
-            ? 'El arqueo de apertura requiere revisión.'
-            : `El arqueo de apertura del turno de ${actor.name} requiere revisión.`,
-        );
-      } else {
-        opening.status = 'reviewed';
-        shift.openedAt ??= command.at;
-        shift.authorizedBy = audit.by;
-        outcome = 'COUNT_MATCHED';
-        activateOpeningAudit(shift, true);
-      }
+      opening.status = 'review';
+      opening.reviewReason = 'audit';
+      outcome = 'COUNT_REVIEW';
+      notify('mermas', 'Apertura por autorizar · arqueo de apertura.');
       break;
     }
     case 'count':
@@ -3104,14 +3162,21 @@ function applyCommandCore(
       shift.status = 'closed';
       shift.retained = retained;
       shift.remittance = sent;
-      shift.closingReview = { status: 'pending' };
+      const automatic = count.blindAttempt === 1 && !countHasDifferences(count) && flow.versions.length === 1;
+      shift.closingReview = automatic
+        ? { status: 'approved', countId: count.id, automatic: true, at: receivedAt }
+        : { status: 'pending' };
       shift.blindClosing!.status = countHasDifferences(count) ? 'review' : 'matched';
       if (flow.versions.length === 1) {
         settings.lastCountId = count.id;
         settings.lastRetainedCash = retained;
         finishOrders(shift);
       }
-      message = notes ? 'Cierre corregido y reenviado.' : 'Cierre enviado para aprobación.';
+      message = automatic
+        ? 'Cierre automático · coincidió al primer conteo.'
+        : notes
+          ? 'Cierre corregido y reenviado.'
+          : 'Cierre enviado para aprobación.';
       ref = shift.id;
       break;
     }
@@ -3135,6 +3200,11 @@ function applyCommandCore(
       );
       assert(shift.cashierId !== actor.id, 'Otro administrador debe confirmar el cierre.', 'FORBIDDEN');
       if (shift.closingFlow) {
+        const notes = original.blindAttempt
+          ? text(p.notes, 'Nota de revisión', 1500)
+          : typeof p.notes === 'string'
+            ? p.notes.trim().slice(0, 1500)
+            : '';
         assert(
           ['pending', 'returned'].includes(shift.closingReview?.status ?? ''),
           'El cierre no está pendiente de aprobación.',
@@ -3218,7 +3288,7 @@ function applyCommandCore(
             ]),
           ),
           difference: cash - expectedCash,
-          notes: typeof p.notes === 'string' ? p.notes.trim().slice(0, 1500) : '',
+          notes,
           retained: cash - sent,
           paymentLabels: Object.fromEntries([
             ...Object.entries(expected.paymentLabels),
@@ -3252,6 +3322,7 @@ function applyCommandCore(
             if (p.items?.[key] == null) adjusted.add(key);
         const adjustInventory = p.adjustInventory !== false;
         delete shift.closingFlow.returned;
+        const eventCount = state.stock.length;
         if (adjustInventory) reconcileInventory(reviewed, adjusted);
         state.counts.push(reviewed);
         shift.closingReview = {
@@ -3259,6 +3330,10 @@ function applyCommandCore(
           countId: reviewed.id,
           by: actor.id,
           at: receivedAt,
+          notes,
+          inventoryAdjustments: Object.fromEntries(
+            state.stock.slice(eventCount).map((item) => [item.article, item.quantity]),
+          ),
           ...(adjustInventory ? {} : { inventoryVerification: { status: 'pending' } }),
         };
         message = adjustInventory
