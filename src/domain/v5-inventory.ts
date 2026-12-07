@@ -11,6 +11,7 @@ import { tankReading, legacyTankReading } from './tank-levels.ts';
 import { assert, articles, eventId, quantity, stockBalances, cashExpected } from './engine.ts';
 import { candies, componentCost } from './v4-catalog.ts';
 import { hasPermission } from './access.ts';
+import { recordSupplyObservations } from './supply-consumption.ts';
 import { v4Move, v4Note, addMerma, type V4Context } from './v4-runtime.ts';
 import type { State, Count, Shift } from './types.ts';
 
@@ -176,7 +177,7 @@ export function applyInventoryV5(ctx: V4Context) {
       Object.entries(items).map(([id, n]) => [id, n - (balances[id] ?? 0)]),
     );
     const id = eventId(command, 'global-count');
-    state.counts.push({
+    const count: Count = {
       id,
       kind: shift.openingCountId ? 'audit' : 'opening',
       global: true,
@@ -201,7 +202,9 @@ export function applyInventoryV5(ctx: V4Context) {
       ],
       itemLabels: Object.fromEntries(globalArticles(state).map((a) => [a.id, a.name])),
       notes: String(p.notes ?? ''),
-    });
+    };
+    recordSupplyObservations(state, count);
+    state.counts.push(count);
     previous.push(id);
     if (
       previous.length === 1 &&

@@ -37,3 +37,7 @@ export function supplies(state: State) {
       result.push({ id: supply.id, name: supply.name, unit: 'paquetes', initialized: true });
   return result;
 }
+
+export function isConsumableSupply(state: State, id: string) {
+  return id.startsWith('supply:') && !candies(state).some((item) => item.id === id);
+}

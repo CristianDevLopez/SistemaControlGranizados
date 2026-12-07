@@ -19,6 +19,7 @@ import { candies } from './v4-catalog.ts';
 import { purchaseAdjustedCount } from './expense-correction.ts';
 import { closingCupPackageHints, packageHintCorrections } from './closing-hints.ts';
 import { approveTurnCorrection, stageTurnCorrection } from './turn-correction.ts';
+import { isConsumableSupply } from './supplies.ts';
 
 function restoreState(target: State, snapshot: State) {
   Object.assign(target, structuredClone(snapshot));
@@ -187,7 +188,9 @@ export function closingProposal(ctx: V4Context) {
     state.settings[0].nextOpeningAudit = {
       mode: 'full',
       cash: true,
-      items: articles(state).map((a) => a.id),
+      items: articles(state)
+        .filter((a) => !isConsumableSupply(state, a.id))
+        .map((a) => a.id),
       payments: [],
       by: actor.id,
       at,

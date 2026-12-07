@@ -2,6 +2,8 @@ import { recordBusinessDate } from '../domain/operating-day.ts';
 import { businessDay } from '../domain/business-date.ts';
 import { candyPerformance, liquidIntervals } from '../domain/performance-report.ts';
 import { tankReadingHistory } from '../domain/tank-reading-history.ts';
+import { approvedSupplyCounts } from '../domain/supply-consumption.ts';
+import { supplies } from '../domain/supplies.ts';
 import { exportRange, localDates, v4ExportRows, type ExportRange } from './v4-export.ts';
 import { strToU8, zipSync } from 'fflate';
 import type { State } from '../domain/types.ts';
@@ -445,6 +447,27 @@ export function exportZip(
         'esperado_oz',
         'margen_oz',
       ],
+    ),
+  );
+  const supplyNames = new Map(supplies(input.state).map((item) => [item.id, item.name]));
+  files['consumo_insumos.csv'] = strToU8(
+    csv(
+      approvedSupplyCounts(input.state).flatMap((count) =>
+        Object.entries(count.supplyObservations ?? {}).flatMap(([id, observation]) =>
+          observation.kind === 'consumption'
+            ? [
+                {
+                  insumo: count.itemLabels?.[id] ?? supplyNames.get(id) ?? id,
+                  cantidad: observation.quantity,
+                  desde: observation.from,
+                  hasta: observation.to,
+                  arqueo: count.id,
+                },
+              ]
+            : [],
+        ),
+      ),
+      ['insumo', 'cantidad', 'desde', 'hasta', 'arqueo'],
     ),
   );
   files['perdidas_reportadas.csv'] = strToU8(
