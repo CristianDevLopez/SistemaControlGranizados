@@ -6,6 +6,8 @@ import {
   profitAmount,
   profitSettlements,
 } from '../src/domain/profit-distributions.ts';
+import { adminRequests } from '../src/domain/requests.ts';
+import { reviewInbox } from '../src/domain/review-inbox.ts';
 import type { Actor, Command, State } from '../src/domain/types.ts';
 import { createGateway } from '../src/server/gateway.ts';
 import { PgBackend } from './support/backend.ts';
@@ -66,6 +68,35 @@ test('valida período, origen, socios activos únicos y saldo sin crear movimien
   expect(state.transfers).toEqual([]);
   expect(previousProfitPeriod('2027-01-01T04:59:00.000Z')).toBe('2026-11');
   expect(previousProfitPeriod('2027-01-01T05:00:00.000Z')).toBe('2026-12');
+});
+
+test('Para mí asigna la entrega al custodio y luego la confirmación a su socio', () => {
+  const requested = distribution(initial(), proposal, daniel);
+  const requestId = requested.result.referenceId!;
+  const approved = twice(requested.state, requestId);
+  const sh = approved.transfers.filter(isProfitLine).find((line) => line.recipientId === daniel.id)!;
+  const inbox = (state: State, actor: Actor) =>
+    reviewInbox(state, actor, access.profiles, adminRequests(state));
+  expect(inbox(approved, gallo).actionable.find((task) => task.key === sh.id)?.effect).toBe(
+    'Registrar la entrega desde Gallo banco',
+  );
+  expect(inbox(approved, daniel).waiting.find((task) => task.key === sh.id)?.assignees).toEqual([gallo.id]);
+  const delivered = distribution(
+    approved,
+    { action: 'deliver', transferId: sh.id },
+    gallo,
+    deliveredAt,
+  ).state;
+  expect(inbox(delivered, daniel).actionable.find((task) => task.key === sh.id)?.effect).toBe(
+    'Confirmar la recepción',
+  );
+  const settled = distribution(
+    delivered,
+    { action: 'confirm', transferId: sh.id },
+    daniel,
+    deliveredAt,
+  ).state;
+  expect(inbox(settled, daniel).actionable.some((task) => task.key === sh.id)).toBe(false);
 });
 
 test('reparte noviembre desde Gallo banco con dos admins, comprobante y débito por entrega', () => {
