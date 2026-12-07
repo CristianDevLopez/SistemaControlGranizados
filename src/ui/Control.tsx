@@ -1,3 +1,4 @@
+import { TurnCorrectionButton } from './TurnCorrection.tsx';
 import { closingCupPackageHints, cupPackageHints, previousShiftForOpening } from '../domain/closing-hints.ts';
 import { legacyOpeningNeedsReview } from '../domain/turn-review.ts';
 import { isProfitLine } from '../domain/profit-distributions.ts';
@@ -772,6 +773,7 @@ function LegacyControl({
                             Revisar turno
                           </button>
                         )}
+                        <TurnCorrectionButton shift={shift} />
                       </RequestCard>
                     );
                   }
