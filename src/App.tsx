@@ -62,7 +62,7 @@ const pages = [
   { id: 'money', label: 'Dinero', icon: Wallet, admin: true, group: 'ADMINISTRACIÓN' },
   { id: 'dashboard', label: 'Ventas', icon: LayoutDashboard, admin: true },
   { id: 'promotions', label: 'Promociones', icon: Ticket, admin: true },
-  { id: 'review', label: 'Revisar turnos', icon: ClipboardList, admin: true },
+  { id: 'review', label: 'Turnos', icon: ClipboardList, admin: true },
   { id: 'changes', label: 'Registro de cambios', icon: ShieldCheck, admin: true },
   { id: 'settings', label: 'Configuración', icon: SettingsIcon, admin: true },
   { id: 'locals', label: 'Locales y mensualidades', icon: Building2, admin: true },

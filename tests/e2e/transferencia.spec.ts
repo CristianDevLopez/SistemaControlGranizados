@@ -182,7 +182,7 @@ test('configura Nequi y lo identifica al cobrar, en el ticket y separado del efe
   await page.reload();
   await expect(page.getByRole('heading', { name: 'Hagamos un gran día.' })).toBeVisible();
   await nav(page, 'Turno y caja');
-  await nav(page, 'Revisar turnos');
+  await nav(page, 'Turnos');
   await page.getByRole('button', { name: 'Ver turno' }).click();
   await expect(page.getByRole('dialog').getByText('Transferencias del turno', { exact: true })).toBeVisible();
   await expect(page.getByRole('dialog').getByText('Sin verificar', { exact: true })).toHaveCount(2);

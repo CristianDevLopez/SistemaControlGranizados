@@ -248,7 +248,7 @@ test('programa una apertura completa y permite proponer un ajuste de inventario 
   await page.getByRole('button', { name: 'Acciones', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Arqueo', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Cerrar y contar caja' })).toHaveCount(0);
-  await nav(page, 'Revisar turnos');
+  await nav(page, 'Turnos');
   await page.getByRole('button', { name: /^Ver turno/ }).click();
   await page
     .getByRole('button', { name: /^Revisar conteo/ })
@@ -287,7 +287,7 @@ test('programa una apertura completa y permite proponer un ajuste de inventario 
   expect((await response.json()).results[0].status).toBe('accepted');
   await page.reload();
   await expect(page.getByRole('heading', { name: 'Hagamos un gran día.' })).toBeVisible();
-  await nav(page, 'Revisar turnos');
+  await nav(page, 'Turnos');
   await page.getByRole('button', { name: /^Ver turno/ }).click();
   await page
     .getByRole('button', { name: /^Revisar conteo/ })

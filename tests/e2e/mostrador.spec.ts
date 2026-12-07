@@ -175,7 +175,7 @@ test('el administrador consulta aperturas y mantiene el historial de turnos', as
     0,
   );
   await expect(page.getByRole('columnheader', { name: 'Ayer al cierre' })).toHaveCount(0);
-  await nav(page, 'Revisar turnos');
+  await nav(page, 'Turnos');
   await expect(page.getByRole('columnheader', { name: 'Ayer al cierre' })).toBeVisible();
   await expect(page.getByRole('row').filter({ hasText: 'Vasos sueltos · 12 oz' })).toContainText('-1');
 });
