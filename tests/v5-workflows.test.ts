@@ -137,7 +137,11 @@ it('la revisión posterior exige otra persona y solo ajusta hoy cuando se solici
   s.shifts[0].closingReview = { status: 'approved', countId: s.shifts[0].closingCountId };
   const original = structuredClone(s.counts),
     article = 'cup:' + s.sizes[0].id;
+  const activeFlavors = s.flavors.filter((flavor) => flavor.active);
+  const liquid = 'liquid:' + activeFlavors[0].id;
+  const ounces = (s.sizes[0].ounces * 2) / activeFlavors.length;
   const before = stockBalances(s)[article];
+  const beforeLiquid = stockBalances(s)[liquid] ?? 0;
   s = run(
     s,
     'v4',
@@ -162,10 +166,26 @@ it('la revisión posterior exige otra persona y solo ajusta hoy cuando se solici
   ).state;
   expect(stockBalances(s)[article]).toBe(before);
   expect(s.counts).toEqual(original);
-  expect(s.requests.find((r) => r.merma?.posterior)?.merma).toMatchObject({
+  const loss = s.requests.find((r) => r.merma?.posterior)!;
+  expect(loss.merma).toMatchObject({
     quantity: 2,
     shiftId: ids.shift,
+    saleValue: s.sizes[0].alcoholPrice,
+    components: { [liquid]: ounces },
   });
+  expect(stockBalances(s)[liquid]).toBeCloseTo(beforeLiquid - ounces);
+  s = run(
+    s,
+    'v4',
+    {
+      action: 'reconcile',
+      mermaId: loss.id,
+      kind: 'empty',
+      notes: 'La grabación muestra vasos vacíos',
+    },
+    admin,
+  ).state;
+  expect(stockBalances(s)[liquid]).toBeCloseTo(beforeLiquid);
 });
 it('volver a registrar un cobro recupera una sola venta y un único consumo de dulces', () => {
   const created = order(ready());

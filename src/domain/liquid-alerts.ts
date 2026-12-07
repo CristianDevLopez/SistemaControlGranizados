@@ -2,10 +2,82 @@ import { effectiveOpeningMovements } from './opening-void.ts';
 import { operatingDay } from './operating-day.ts';
 import { liquidPerformanceReport, liquidIntervals } from './performance-report.ts';
 import { businessDay, periodStart } from './business-date.ts';
-import { stockBalances, eventId } from './engine.ts';
-import type { Actor, Command, Request, State } from './types.ts';
+import { assert, stockBalances, eventId, quantity } from './engine.ts';
+import { captureTankReadings, netBagOunces, openBagFractions } from './v5-inventory.ts';
+import { v4Move, type V4Context } from './v4-runtime.ts';
+import type { TankReading } from './tank-levels.ts';
+import type { Actor, Command, Count, Request, State } from './types.ts';
 
 export type LiquidAlertKind = 'unregistered_bag' | 'impossible_content' | 'early_bag' | 'unexplained_week';
+
+export type LiquidAlertReading = {
+  tanks: TankReading[];
+  measuredAt: string;
+  morningCountId?: string;
+  bagOunces: number;
+  bagLevel: number;
+  ounces: number;
+  uncertaintyOunces: number;
+  expectedOunces: number;
+  differenceOunces: number;
+  adjustmentOunces: number;
+  sealedExpected?: number;
+  sealedCounted?: number;
+  openedBagIds?: string[];
+};
+
+export function morningReadingForAlert(state: State, request: Request, until?: string) {
+  const flavorId = request.liquidAlert?.flavorId;
+  if (!flavorId) return undefined;
+  return state.counts
+    .filter(
+      (count) =>
+        !count.revisesId &&
+        (count.cutoffAt ?? count.at) > request.at &&
+        (!until || (count.cutoffAt ?? count.at) <= until) &&
+        count.morningReadings?.tanks.some((reading) => reading.flavorId === flavorId),
+    )
+    .sort((a, b) => (a.cutoffAt ?? a.at).localeCompare(b.cutoffAt ?? b.at))
+    .at(-1);
+}
+
+export function readingForLiquidAlert(
+  state: State,
+  request: Request,
+  measuredAt: string,
+  input?: unknown,
+  morning?: Count,
+) {
+  const flavorId = request.liquidAlert?.flavorId;
+  if (!flavorId) return undefined;
+  const data = morning ? morning.morningReadings : captureTankReadings(state, input, flavorId);
+  const tanks = data?.tanks.filter((reading) => reading.flavorId === flavorId) ?? [];
+  const bagLevel = data?.openBagLevels[flavorId];
+  const bagOunces = data?.openBagOunces?.[flavorId];
+  if (!tanks.length || bagLevel === undefined || bagOunces === undefined) return undefined;
+  const zone = openBagFractions.indexOf(bagLevel);
+  const bagUncertainty = zone <= 0 ? 0 : (openBagFractions[zone] - openBagFractions[zone - 1]) / 2;
+  const ounces = rounded(tanks.reduce((sum, reading) => sum + reading.ounces, bagOunces));
+  const expectedOunces = stockBalances(state)['liquid:' + flavorId] ?? 0;
+  const differenceOunces = ounces - expectedOunces;
+  return {
+    tanks,
+    measuredAt: morning ? (morning.cutoffAt ?? morning.at) : measuredAt,
+    morningCountId: morning?.id,
+    bagLevel,
+    bagOunces,
+    ounces,
+    expectedOunces,
+    differenceOunces,
+    uncertaintyOunces: rounded(
+      tanks.reduce(
+        (sum, reading) => sum + reading.uncertaintyOunces,
+        bagUncertainty * state.settings[0].bagOunces,
+      ),
+    ),
+    needsSealedCount: differenceOunces > (state.settings[0].v5?.liquidAlertSealedCountOunces ?? 150),
+  };
+}
 
 export function liquidAlertOpeningIds(state: State, request: Request) {
   const alert = request.liquidAlert;
@@ -179,6 +251,95 @@ export function resolveLiquidAlert(ctx: {
   request.resolutionNotes = ctx.notes;
   request.liquidAlert.resolvedAt = ctx.at;
   request.liquidAlert.resolvedBy = ctx.actor.id;
+}
+
+export function resolveLiquidAlertWithReading(ctx: V4Context) {
+  const { state, actor, command, at } = ctx;
+  const p = command.payload;
+  const request = state.requests.find((item) => item.id === p.requestId);
+  const alert = request?.liquidAlert;
+  assert(actor.role === 'admin', 'Solo un administrador puede resolver el aviso.', 'FORBIDDEN');
+  assert(
+    request?.status === 'pending' && alert?.kind === 'unregistered_bag',
+    'Aviso de líquido no disponible.',
+  );
+  const morning = p.morningCountId ? morningReadingForAlert(state, request, at) : undefined;
+  assert(
+    !p.morningCountId || morning?.id === p.morningCountId,
+    'La lectura de la mañana cambió. Vuelve a revisar.',
+  );
+  const result = readingForLiquidAlert(state, request, at, p.reading, morning);
+  assert(result, 'Completa los niveles de los tanques y el resto de la bolsa.');
+  const { needsSealedCount, ...measurement } = result;
+  const flavorId = alert.flavorId;
+  const liquid = 'liquid:' + flavorId;
+  const sealed = 'sealed_bag:' + flavorId;
+  const openingIds: string[] = [];
+  let sealedCounted: number | undefined;
+  let sealedExpected: number | undefined;
+  if (needsSealedCount) {
+    sealedCounted = quantity(p.sealedCount, 'Bolsas selladas', 1000000, true);
+    assert(Number.isInteger(sealedCounted), 'Cuenta las bolsas selladas completas.');
+    sealedExpected = stockBalances(state)[sealed] ?? 0;
+    const missing = sealedExpected - sealedCounted;
+    if (missing > 0) {
+      assert(
+        Number.isInteger(missing) && missing <= 1000,
+        'Revisa el conteo de bolsas selladas en un arqueo.',
+      );
+      const stamp = Date.parse(typeof p.openedAt === 'string' && p.openedAt ? p.openedAt : request.at);
+      assert(
+        Number.isFinite(stamp) && stamp <= Date.parse(measurement.measuredAt),
+        'Indica la hora en que se abrió la bolsa.',
+      );
+      const openedAt = new Date(stamp).toISOString();
+      const shift = state.shifts.find(
+        (item) =>
+          item.openedAt &&
+          item.openedAt <= openedAt &&
+          (!item.closedAt || openedAt <= item.closedAt) &&
+          !item.closingArchive,
+      );
+      assert(
+        shift && openedAt > (state.settings[0].rehearsalBaseline?.at ?? ''),
+        'La hora de la apertura debe pertenecer a un turno posterior al último arqueo.',
+      );
+      const ounces = netBagOunces(state);
+      const movementContext = { ...ctx, at: openedAt };
+      for (let index = 0; index < missing; index++) {
+        const id = eventId(command, 'liquid-alert-opening:' + index);
+        openingIds.push(id);
+        state.bags.push({
+          id,
+          flavorId,
+          source: 'count',
+          ounces,
+          openedAt,
+          by: actor.id,
+          shiftId: shift.id,
+          levelBefore: 'unknown',
+        });
+        v4Move(movementContext, sealed, -1, 'open_bag', id);
+        v4Move(movementContext, liquid, ounces, 'open_bag', id);
+      }
+    }
+  }
+  const adjustmentOunces = measurement.ounces - (stockBalances(state)[liquid] ?? 0);
+  v4Move(ctx, liquid, adjustmentOunces, 'liquid_reading_adjustment', request.id);
+  alert.reading = {
+    ...measurement,
+    adjustmentOunces,
+    ...(needsSealedCount && { sealedCounted, sealedExpected, openedBagIds: openingIds }),
+  };
+  const hasSurplus =
+    sealedCounted !== undefined && sealedExpected !== undefined && sealedCounted > sealedExpected;
+  const notes = hasSurplus
+    ? 'Resuelto con lectura · Revisar sobrante de bolsas en el siguiente arqueo'
+    : 'Resuelto con lectura';
+  resolveLiquidAlert({ state, actor, at, requestId: request.id, notes });
+  for (const notice of state.notifications.filter((item) => item.referenceId === request.id))
+    notice.resolved = { by: actor.name, at, outcome: 'Resuelto con lectura', eventId: command.id };
+  return { referenceId: request.id, message: 'Lectura aplicada al inventario.' };
 }
 
 export function processLiquidAlerts(ctx: LiquidAlertContext) {

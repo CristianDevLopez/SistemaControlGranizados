@@ -180,6 +180,24 @@ test('el administrador consulta aperturas y mantiene el historial de turnos', as
   await expect(page.getByRole('row').filter({ hasText: 'Vasos sueltos · 12 oz' })).toContainText('-1');
 });
 
+test('la caja avisa cuando se acaban los vasos y registra un paquete en un toque', async ({
+  page,
+  request,
+}) => {
+  await enter(page);
+  const before = await cashierCommands(request);
+  const size = before.state.sizes.find((item) => item.active)!;
+  const open = page.getByRole('button', { name: 'Abrí 1 paquete de ' + size.name, exact: true });
+  await expect(open).toBeVisible();
+  await expect(page.getByRole('button').filter({ hasText: 'Sabor de prueba con licor' })).toBeEnabled();
+  await open.click();
+  await expect(open).toHaveCount(0);
+  const after = await cashierCommands(request);
+  expect(after.state.packages).toHaveLength(before.state.packages.length + 1);
+  expect(after.state.packages.at(-1)).toMatchObject({ sizeId: size.id });
+  expect(after.state.stock).toEqual([]);
+});
+
 test('el encargado registra aperturas y solo ve las del turno, sin saldos ni diferencias', async ({
   page,
 }) => {

@@ -102,6 +102,14 @@ const options: Record<string, string> = {
   upgrade: 'Tamaño superior',
   nxm: 'Lleva N, paga M',
   free: 'Producto gratis',
+  review: 'En revisión',
+  reviewed: 'Revisada',
+  matched: 'Coincidió',
+  recount: 'Por recontar',
+  authorized: 'Autorizada',
+  audit: 'Arqueo solicitado',
+  count_error: 'Dejar el inventario en lo contado, sin pérdidas',
+  previous_shortage: 'Crear la pérdida en el turno anterior',
 };
 const date = (value: string) =>
   new Intl.DateTimeFormat('es-CO', {
@@ -114,9 +122,14 @@ export function Difference({ change }: { change: Pick<ChangeRecord, 'before' | '
   const { state } = useApp().data!;
   const before = change.before ?? {},
     after = change.after ?? {};
+  const beforeItems = before.items as Record<string, number> | undefined;
+  const afterItems = after.items as Record<string, number> | undefined;
+  const itemKeys = [...new Set([...Object.keys(beforeItems ?? {}), ...Object.keys(afterItems ?? {})])].filter(
+    (item) => (beforeItems?.[item] ?? 0) !== (afterItems?.[item] ?? 0),
+  );
   const keys = [...new Set([...Object.keys(before), ...Object.keys(after)])].filter(
     (key) =>
-      !['id', 'rank', 'action', 'expectedAmount'].includes(key) &&
+      !['id', 'rank', 'action', 'items', 'expectedAmount'].includes(key) &&
       JSON.stringify(before[key]) !== JSON.stringify(after[key]),
   );
   const inventory = new Map(articles(state).map((article) => [article.id, article.name]));
@@ -162,6 +175,7 @@ export function Difference({ change }: { change: Pick<ChangeRecord, 'before' | '
         inventory.get(value) ??
         catalog.get(value) ??
         options[value] ??
+        stateNames[value] ??
         (/^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(value) ? 'Registro anterior' : value)
       );
     }
@@ -175,7 +189,7 @@ export function Difference({ change }: { change: Pick<ChangeRecord, 'before' | '
         .join(' · ');
     return String(value);
   };
-  if (!keys.length) return null;
+  if (!keys.length && !itemKeys.length) return null;
   return (
     <div className="table-wrap">
       <table>
@@ -184,6 +198,7 @@ export function Difference({ change }: { change: Pick<ChangeRecord, 'before' | '
             <th>Campo</th>
             <th>Antes</th>
             <th>Después</th>
+            {itemKeys.length > 0 && <th>Diferencia</th>}
           </tr>
         </thead>
         <tbody>
@@ -192,8 +207,25 @@ export function Difference({ change }: { change: Pick<ChangeRecord, 'before' | '
               <th scope="row">{inventory.get(key) ?? labels[key] ?? key}</th>
               <td>{formatValue(key, before[key])}</td>
               <td>{formatValue(key, after[key])}</td>
+              {itemKeys.length > 0 && <td>—</td>}
             </tr>
           ))}
+          {itemKeys.map((key) => {
+            const was = beforeItems?.[key] ?? 0;
+            const now = afterItems?.[key] ?? 0;
+            const difference = now - was;
+            return (
+              <tr key={key}>
+                <th scope="row">{inventory.get(key) ?? 'Artículo retirado'}</th>
+                <td>{formatValue(key, was)}</td>
+                <td>{formatValue(key, now)}</td>
+                <td>
+                  {difference > 0 ? '+' : ''}
+                  {formatValue(key, difference)}
+                </td>
+              </tr>
+            );
+          })}
         </tbody>
       </table>
     </div>
@@ -206,6 +238,23 @@ export function ChangeRequestCard({ request }: { request: Request }) {
   ) : (
     <StandardChangeRequestCard request={request} />
   );
+}
+
+function approvalEffect(change: NonNullable<Request['change']>) {
+  if (change.kind === 'review_blind_opening') {
+    const createsLoss = change.after?.resolution === 'previous_shortage';
+    const stockEffect = createsLoss
+      ? 'Aplica el conteo y registra los faltantes en el turno anterior.'
+      : 'Ajusta el inventario a lo contado. No crea pérdidas.';
+    const cashEffect =
+      change.before?.base !== change.after?.base ? ' Actualiza la base registrada.' : ' No mueve plata.';
+    return stockEffect + cashEffect;
+  }
+  if (Object.values(change.inventoryDelta ?? {}).some(Boolean))
+    return 'Aplica las cantidades de inventario indicadas en el resumen.';
+  if (change.access === 'device') return 'Actualiza el acceso del equipo indicado.';
+  if (change.access === 'user') return 'Actualiza los permisos del usuario indicado.';
+  return 'Aplica los cambios que figuran en la columna Después cuando se completen las aprobaciones.';
 }
 
 function StandardChangeRequestCard({ request }: { request: Request }) {
@@ -246,6 +295,7 @@ function StandardChangeRequestCard({ request }: { request: Request }) {
         {change.proposedBy.name} ·{' '}
         {(request.status === 'pending' && pendingSince(request.at)) || date(change.proposedBy.at)}
       </p>
+      <p>{approvalEffect(change)}</p>
       <Difference change={change} />
       {typeof change.command.payload.notes === 'string' && change.command.payload.notes.trim() && (
         <p>{change.command.payload.notes}</p>

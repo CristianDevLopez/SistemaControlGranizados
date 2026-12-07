@@ -617,6 +617,7 @@ export interface Request {
     estimatedOunces: number;
     resolvedAt?: string;
     resolvedBy?: ID;
+    reading?: import('./liquid-alerts.ts').LiquidAlertReading;
   };
   id: ID;
   type:
@@ -862,6 +863,7 @@ export interface State {
   transferSummary?: { name: string; amount: number }[];
   /** Proyección operativa para mostrador, sin movimientos privados de inventario. */
   cupBalances?: Record<string, number>;
+  cupsNeedingPackage?: string[];
   todayCups?: import('./today.ts').TodayCups;
   settings: Settings[];
   flavors: Flavor[];

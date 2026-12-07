@@ -1,22 +1,34 @@
 import { purchaseAdjustedCount } from '../domain/expense-correction.ts';
-import { closingHints } from '../domain/closing-hints.ts';
+import { closingHints, closingCupPackageHints, packageHintCorrections } from '../domain/closing-hints.ts';
 import { EvidenceButton } from './EvidenceButton.tsx';
 import { candyAdditions } from '../domain/additions.ts';
 import { candies } from '../domain/v4-catalog.ts';
 import { useState } from 'react';
 import { articles } from '../domain/engine.ts';
 import { closingProposal } from '../domain/v4-closing.ts';
+import { servedCupLoss } from '../domain/v4-runtime.ts';
 import type { Command, Count } from '../domain/types.ts';
 import { useApp } from '../lib/store.tsx';
 import { FieldsForm, Modal, date, localDateTime, money, utc, type Field } from './components.tsx';
 import { parseMoney } from '../lib/money.ts';
 
-export function V4Closing({ count }: { count: Count }) {
+export function V4Closing({
+  count,
+  initialPackageHints = [],
+}: {
+  count: Count;
+  initialPackageHints?: string[];
+}) {
   const app = useApp(),
     { state, actor, profiles } = app.data!,
     shift = state.shifts.find((s) => s.id === count.shiftId)!;
   const employee = state.counts.find((c) => c.id === shift.closingCountId) ?? count;
-  const [corrections, setCorrections] = useState<Record<string, unknown>[]>([]),
+  const packageHints = closingCupPackageHints(state, shift, purchaseAdjustedCount(state, employee));
+  const [corrections, setCorrections] = useState<Record<string, unknown>[]>(() =>
+      packageHints
+        .filter((hint) => initialPackageHints.includes(hint.sizeId))
+        .flatMap((hint) => packageHintCorrections(hint, shift.closedAt ?? employee.at)),
+    ),
     [items, setItems] = useState<Record<string, string>>({}),
     [cash, setCash] = useState(''),
     [notes, setNotes] = useState(''),
@@ -24,6 +36,10 @@ export function V4Closing({ count }: { count: Count }) {
     [busy, setBusy] = useState(false);
   const [form, setForm] = useState<{ kind: string; title: string; fields: Field[] }>();
   const [posteriorArticle, setPosteriorArticle] = useState('');
+  const [posteriorDelta, setPosteriorDelta] = useState(0);
+  const servedLoss =
+    form?.kind === 'posterior' &&
+    servedCupLoss(state, employee, posteriorArticle, -posteriorDelta, shift.closedAt ?? employee.at);
   const [previewId] = useState(() => crypto.randomUUID());
   const latest = shift.v4Reviews?.at(-1);
   const submitted = shift.status === 'closed' && !shift.closingArchive;
@@ -98,8 +114,12 @@ export function V4Closing({ count }: { count: Count }) {
     note: 'Nota del administrador',
   };
   const fieldNote: Field = { name: 'notes', label: 'Motivo', type: 'textarea', required: true };
-  const action = (kind: string, title: string, fields: Field[]) =>
+  const action = (kind: string, title: string, fields: Field[]) => {
+    setPosteriorArticle('');
+    setPosteriorDelta(0);
     setForm({ kind, title, fields: [...fields, fieldNote] });
+  };
+  const [posteriorPackageHints, setPosteriorPackageHints] = useState<string[]>([]);
   const orderOptions = state.orders
     .filter((o) => o.shiftId === shift.id && o.status === 'paid')
     .map((o) => ({ value: o.id, label: '#' + o.number + ' · ' + money(o.total) }));
@@ -450,27 +470,22 @@ export function V4Closing({ count }: { count: Count }) {
               Cambiar medio de pago
             </button>
           </div>
-          {Object.entries(employee.differences ?? {})
+          {packageHints
             .filter(
-              ([id, n]) =>
-                id.startsWith('cup:') &&
-                n === state.settings[0].cupPackageUnits &&
-                (employee.differences?.[id.replace('cup:', 'package:')] ?? 0) === -1,
+              (hint) =>
+                !corrections.some(
+                  (item) => item.kind === 'opening_add' && item.article === 'package:' + hint.sizeId,
+                ),
             )
-            .map(([id]) => (
-              <p className="notice info" key={id}>
-                Sobran {state.settings[0].cupPackageUnits} vasos y falta 1 paquete. ¿Apertura sin registrar?{' '}
+            .map((hint) => (
+              <p className="notice info" key={hint.sizeId}>
+                {hint.label}{' '}
                 <button
                   className="text-button"
                   onClick={() =>
                     setCorrections((c) => [
                       ...c,
-                      {
-                        kind: 'opening_add',
-                        article: id.replace('cup:', 'package:'),
-                        at: shift.closedAt ?? employee.at,
-                        notes: 'Apertura olvidada detectada en el cierre',
-                      },
+                      ...packageHintCorrections(hint, shift.closedAt ?? employee.at),
                     ])
                   }
                 >
@@ -610,7 +625,8 @@ export function V4Closing({ count }: { count: Count }) {
         actor.id !== shift.cashierId && (
           <button
             className="button secondary"
-            onClick={() =>
+            onClick={() => {
+              setPosteriorPackageHints([]);
               action('posterior', 'Revisión posterior del turno', [
                 {
                   name: 'article',
@@ -650,8 +666,8 @@ export function V4Closing({ count }: { count: Count }) {
                       label: r.notes + ' · ' + (names.get(r.merma!.article) ?? r.merma!.article),
                     })),
                 },
-              ])
-            }
+              ]);
+            }}
           >
             Registrar revisión posterior
           </button>
@@ -747,20 +763,30 @@ export function V4Closing({ count }: { count: Count }) {
       {form && (
         <Modal title={form.title} onClose={() => setForm(undefined)}>
           <FieldsForm
-            fields={form.fields.map((f) =>
-              form.kind === 'posterior' && f.name === 'delta' && posteriorArticle === 'cash'
-                ? { ...f, type: 'money', allowNegative: true }
-                : f,
-            )}
-            onValuesChange={(v) => setPosteriorArticle(v.article ?? '')}
+            fields={form.fields.map((f) => {
+              if (form.kind !== 'posterior') return f;
+              const required =
+                ['article', 'delta'].includes(f.name) && posteriorPackageHints.length > 0
+                  ? !!posteriorArticle && f.name === 'delta'
+                  : f.required;
+              return f.name === 'delta' && posteriorArticle === 'cash'
+                ? { ...f, required, type: 'money', allowNegative: true }
+                : { ...f, required };
+            })}
+            onValuesChange={(v) => {
+              setPosteriorArticle(v.article ?? '');
+              setPosteriorDelta(Number(v.delta) || 0);
+            }}
             onSubmit={async (values) => {
               if (form.kind === 'posterior')
                 await app.run('v4', {
                   action: 'closing_postreview',
                   shiftId: shift.id,
                   ...values,
-                  findings: { [String(values.article)]: Number(values.delta) },
+                  findings:
+                    values.article && values.delta ? { [String(values.article)]: Number(values.delta) } : {},
                   reconcileTo: values.mermaId ? { [String(values.article)]: values.mermaId } : {},
+                  ...(posteriorPackageHints.length > 0 && { packageHintIds: posteriorPackageHints }),
                 });
               else if (form.kind === 'reject')
                 await app.run('v4', {
@@ -787,7 +813,39 @@ export function V4Closing({ count }: { count: Count }) {
                 ]);
               setForm(undefined);
             }}
-          />
+          >
+            {form.kind === 'posterior' &&
+              actor.role === 'admin' &&
+              packageHints.map((hint) => (
+                <p className="notice info" key={hint.sizeId}>
+                  {hint.label}{' '}
+                  <button
+                    type="button"
+                    className="text-button"
+                    aria-pressed={posteriorPackageHints.includes(hint.sizeId)}
+                    onClick={() =>
+                      setPosteriorPackageHints((items) =>
+                        items.includes(hint.sizeId)
+                          ? items.filter((id) => id !== hint.sizeId)
+                          : [...items, hint.sizeId],
+                      )
+                    }
+                  >
+                    {posteriorPackageHints.includes(hint.sizeId) ? 'Quitar apertura' : 'Agregar apertura'}
+                  </button>
+                </p>
+              ))}
+            {servedLoss && (
+              <p className="notice info">
+                Pérdida de {-posteriorDelta} {posteriorDelta === -1 ? 'vaso servido' : 'vasos servidos'} de{' '}
+                {servedLoss.size.name} con licor · costo {money(servedLoss.unitCost * -posteriorDelta)} ·
+                venta {money(servedLoss.saleValue * -posteriorDelta)}.
+                {servedLoss.flavorCount > 0 &&
+                  ` Se descuentan ${(servedLoss.ouncesPerFlavor * -posteriorDelta).toLocaleString('es-CO')} oz de cada sabor sin una lectura posterior.`}
+                {servedLoss.hasCandy && ' Se descuentan los dulces de la receta.'}
+              </p>
+            )}
+          </FieldsForm>
         </Modal>
       )}
     </div>

@@ -47,6 +47,8 @@ export interface V5InventorySettings {
   candyAlertsEnabled?: boolean;
   liquidAlertToleranceOunces?: number;
   liquidAlertHalfBagOunces?: number;
+  liquidAlertSealedCountOunces?: number;
+  cupPackageHintMargin?: number;
   scheduledCatalog?: { id: string; effectiveAt: string; by: string; payload: Record<string, unknown> }[];
 }
 export const packageArticle = (id: string) => 'candy_pack:' + id;
@@ -388,6 +390,8 @@ export function applyInventoryV5(ctx: V4Context) {
       'lossPhotoThreshold',
       'liquidAlertToleranceOunces',
       'liquidAlertHalfBagOunces',
+      'liquidAlertSealedCountOunces',
+      'cupPackageHintMargin',
     ] as const)
       if (p[key] !== undefined)
         config[key] = quantity(
@@ -399,9 +403,15 @@ export function applyInventoryV5(ctx: V4Context) {
               ? state.settings[0].bagOunces
               : key === 'liquidAlertHalfBagOunces'
                 ? state.settings[0].bagOunces
-                : 365,
+                : key === 'liquidAlertSealedCountOunces'
+                  ? 10000
+                  : key === 'cupPackageHintMargin'
+                    ? state.settings[0].cupPackageUnits
+                    : 365,
           true,
         );
+    if (p.cupPackageHintMargin !== undefined)
+      assert(Number.isInteger(config.cupPackageHintMargin), 'El margen de vasos debe ser entero.');
     if (p.morningReadingsEnabled !== undefined)
       config.morningReadingsEnabled = p.morningReadingsEnabled === true;
     if (p.unexplainedThresholds !== undefined) {
@@ -723,10 +733,16 @@ export function setInventoryReference(ctx: V4Context, count: Count) {
 
 /** Una medición incompleta nunca impide abrir caja. */
 export function captureMorningReadings(state: State, input: any): Count['morningReadings'] {
-  if (state.settings[0].v5?.morningReadingsEnabled === false || !input) return undefined;
+  if (state.settings[0].v5?.morningReadingsEnabled === false) return undefined;
+  return captureTankReadings(state, input);
+}
+
+export function captureTankReadings(state: State, input: any, flavorId?: string): Count['morningReadings'] {
+  if (!input) return undefined;
   const tanks: import('./tank-levels.ts').TankReading[] = [];
   const bags: Record<string, number> = {};
-  for (const m of machines(state)) {
+  const configured = machines(state).filter((machine) => !flavorId || machine.flavorId === flavorId);
+  for (const m of configured) {
     const bag = input.openBagLevels?.[m.flavorId];
     if (bag === undefined || bag === '' || !openBagFractions.includes(Number(bag))) continue;
     const zone = tankReading(m, input.machineZones?.[m.id]);
@@ -739,7 +755,7 @@ export function captureMorningReadings(state: State, input: any): Count['morning
   const complete = tanks.filter(
     (r) =>
       tanks.filter((t) => t.flavorId === r.flavorId).length ===
-      machines(state).filter((m) => m.flavorId === r.flavorId).length,
+      configured.filter((m) => m.flavorId === r.flavorId).length,
   );
   const completeFlavors = new Set(complete.map((r) => r.flavorId));
   return complete.length

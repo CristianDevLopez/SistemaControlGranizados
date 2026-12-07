@@ -1,3 +1,4 @@
+import { closingCupPackageHints, cupPackageHints, previousShiftForOpening } from '../domain/closing-hints.ts';
 import { legacyOpeningNeedsReview } from '../domain/turn-review.ts';
 import { isProfitLine } from '../domain/profit-distributions.ts';
 import { ProfitMovements } from './ProfitDistributions.tsx';
@@ -153,6 +154,7 @@ function LegacyControl({
   const [category, setCategory] = useState(initialCategory);
   const [shiftId, setShiftId] = useState<string>();
   const [transferId, setTransferId] = useState<string>();
+  const [packageHint, setPackageHint] = useState<{ kind: 'opening' | 'closing'; sizeId: string }>();
   const [action, setAction] = useState<{
     title: string;
     command: CommandType;
@@ -669,6 +671,19 @@ function LegacyControl({
                   if (entry.source === 'shift') {
                     const shift = entry.item;
                     const requested = shift.status === 'requested';
+                    const closingCount = state.counts.find((count) => count.id === shift.closingCountId);
+                    const openingCount = state.counts.find((count) => count.id === shift.openingCountId);
+                    const showClosingHint = !!closingCount && shift.status === 'closed';
+                    const hint =
+                      actor.id === shift.cashierId || !entry.pending
+                        ? undefined
+                        : showClosingHint
+                          ? closingCupPackageHints(state, shift, closingCount)[0]
+                          : openingCount &&
+                              ['review', 'authorized'].includes(shift.blindOpening?.status ?? '') &&
+                              previousShiftForOpening(state, shift)
+                            ? cupPackageHints(state, openingCount)[0]
+                            : undefined;
                     return (
                       <RequestCard
                         pending={entry.pending}
@@ -691,6 +706,24 @@ function LegacyControl({
                           >
                             Cerrar revisión de apertura
                           </button>
+                        )}
+                        {hint && (
+                          <div className="notice info">
+                            <p>{hint.label}</p>
+                            <button
+                              className="button small secondary"
+                              disabled={!app.online}
+                              onClick={() => {
+                                setPackageHint({
+                                  kind: showClosingHint ? 'closing' : 'opening',
+                                  sizeId: hint.sizeId,
+                                });
+                                setShiftId(shift.id);
+                              }}
+                            >
+                              Agregar apertura
+                            </button>
+                          </div>
                         )}
                         {requested ? (
                           <button
@@ -789,7 +822,17 @@ function LegacyControl({
         ) : null}
       </Panel>
 
-      {shiftId && <TurnReview key={shiftId} shiftId={shiftId} onClose={() => setShiftId(undefined)} />}
+      {shiftId && (
+        <TurnReview
+          key={shiftId}
+          shiftId={shiftId}
+          initialPackageHint={packageHint}
+          onClose={() => {
+            setShiftId(undefined);
+            setPackageHint(undefined);
+          }}
+        />
+      )}
       {transferId && (
         <Modal title="Detalle del movimiento" onClose={() => setTransferId(undefined)}>
           <Money transferId={transferId} />

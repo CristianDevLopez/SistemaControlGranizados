@@ -1,6 +1,7 @@
 import { recordBusinessDate } from '../domain/operating-day.ts';
 import { businessDay } from '../domain/business-date.ts';
 import { candyPerformance, liquidIntervals } from '../domain/performance-report.ts';
+import { tankReadingHistory } from '../domain/tank-reading-history.ts';
 import { exportRange, localDates, v4ExportRows, type ExportRange } from './v4-export.ts';
 import { strToU8, zipSync } from 'fflate';
 import type { State } from '../domain/types.ts';
@@ -412,21 +413,38 @@ export function exportZip(
       });
   files['lecturas_tanques.csv'] = strToU8(
     csv(
-      input.state.counts.flatMap((c) =>
-        [...(c.tankReadings ?? []), ...(c.morningReadings?.tanks ?? [])].map((r) => ({
-          conteo: c.id,
-          fecha: c.at,
-          tanque: r.machineId,
-          sabor: input.state.flavors.find((f) => f.id === r.flavorId)?.name,
-          zona: r.zoneId,
-          litros: r.liters,
-          onzas: r.ounces,
-          version_rayas: r.marksVersion,
-          capacidad_litros: r.capacityLiters,
-          resto_bolsa: c.morningReadings?.openBagLevels[r.flavorId] ?? c.openBagLevels?.[r.flavorId],
-          resto_bolsa_oz: c.morningReadings?.openBagOunces?.[r.flavorId],
-        })),
-      ),
+      tankReadingHistory(input.state).map(({ reading, ...row }) => ({
+        conteo: row.recordId,
+        fecha: row.at,
+        tanque: reading.machineId,
+        sabor: input.state.flavors.find((f) => f.id === reading.flavorId)?.name,
+        zona: reading.zoneId,
+        litros: reading.liters,
+        onzas: reading.ounces,
+        version_rayas: reading.marksVersion,
+        capacidad_litros: reading.capacityLiters,
+        resto_bolsa: row.bagLevel,
+        resto_bolsa_oz: row.bagOunces,
+        origen: row.source,
+        esperado_oz: row.expectedOunces,
+        margen_oz: reading.uncertaintyOunces,
+      })),
+      [
+        'conteo',
+        'fecha',
+        'tanque',
+        'sabor',
+        'zona',
+        'litros',
+        'onzas',
+        'version_rayas',
+        'capacidad_litros',
+        'resto_bolsa',
+        'resto_bolsa_oz',
+        'origen',
+        'esperado_oz',
+        'margen_oz',
+      ],
     ),
   );
   files['perdidas_reportadas.csv'] = strToU8(

@@ -781,22 +781,36 @@ export function Pos() {
               : 'Registra pedidos desde el equipo de caja mientras vuelve la conexión.'}
         </div>
       )}
-      {actor.role === 'admin' &&
-        active &&
+      {active &&
         !state.settings[0].auditId &&
         size &&
         usesCupPackages(size) &&
-        (cupBalances(state)[`cup:${size.id}`] ?? 0) <= 0 && (
+        (actor.role === 'admin'
+          ? (cupBalances(state)['cup:' + size.id] ?? 0) <= 0
+          : state.cupsNeedingPackage?.includes(size.id)) && (
           <div className="notice warning" aria-live="polite">
-            <span>
-              Según el sistema no quedan vasos sueltos de {size.name}. ¿Deseas registrar la apertura de un
-              paquete? Cada paquete agrega {state.settings[0].cupPackageUnits} vasos. Si ya lo abriste,
-              regístralo para evitar faltantes.
-            </span>
+            <span>Según la app se acabaron los vasos sueltos de {size.name}.</span>
             {canWork(actor, state, 'inventory') ? (
-              <button className="button secondary" disabled={busy} onClick={() => setPackageSize(size.id)}>
-                Agregar paquetes
-              </button>
+              <>
+                <span>Abre un paquete nuevo y regístralo aquí. Si ya lo abriste, regístralo ahora.</span>
+                <div className="button-row">
+                  <button
+                    className="button secondary"
+                    disabled={busy}
+                    onClick={() =>
+                      void action(async () => {
+                        await app.run('open_package', { quantities: { [size.id]: 1 } });
+                        app.toast('Paquete agregado.');
+                      })
+                    }
+                  >
+                    Abrí 1 paquete de {size.name}
+                  </button>
+                  <button className="text-button" disabled={busy} onClick={() => setPackageSize(size.id)}>
+                    Abrí más de uno
+                  </button>
+                </div>
+              </>
             ) : (
               <span>Pide al responsable de inventario que registre la apertura.</span>
             )}
