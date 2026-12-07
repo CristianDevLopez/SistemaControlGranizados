@@ -200,7 +200,7 @@ test('la pista explica la apertura y deja la propuesta para otro administrador',
         closingCountMode: 'full',
         cash: 20000,
         items: Object.fromEntries(
-          physicalArticles(state).map((a) => [a.id, a.id === cup ? 120 : a.id === pack ? 1 : 0]),
+          physicalArticles(state).map((a) => [a.id, a.id === cup ? 119 : a.id === pack ? 1 : 0]),
         ),
       },
       cashier,
@@ -210,14 +210,14 @@ test('la pista explica la apertura y deja la propuesta para otro administrador',
   await expect(page.getByRole('heading', { name: 'Revisión del cierre', exact: true })).toBeVisible();
   await page
     .locator('.notice.info')
-    .filter({ hasText: '¿Apertura sin registrar?' })
+    .filter({ hasText: '¿Paquete abierto sin registrar?' })
     .getByRole('button', { name: 'Agregar apertura', exact: true })
     .click();
   await page.getByLabel('Nota del admin', { exact: true }).fill('Paquete abierto sin registrar, verificado.');
   await page.getByRole('button', { name: 'Confirmar y ajustar inventario', exact: true }).click();
   await expect(page.getByText(/Pendiente de otro administrador/)).toBeVisible();
   const result = (await snapshot(request)).state.shifts[0].v4Reviews[0];
-  expect(result.count.differences[cup]).toBe(0);
+  expect(result.count.differences[cup]).toBe(-1);
   expect(result.count.differences[pack]).toBe(0);
 });
 test('Mermas muestra las cuatro cifras y Telegram permite editar el destino', async ({ page }) => {

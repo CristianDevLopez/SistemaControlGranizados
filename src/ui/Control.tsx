@@ -175,6 +175,7 @@ function LegacyControl({
     });
   const entries = adminRequests(state);
   const inbox = reviewInbox(state, actor, profiles, entries);
+  const myEffects = new Map(inbox.actionable.map((task) => [task.entry.item.id, task.effect]));
   const isMine = category === 'mine';
   const mineProfitIds = isMine
     ? new Set(
@@ -407,6 +408,7 @@ function LegacyControl({
                     return (
                       <RequestCard
                         pending={entry.pending}
+                        effect={isMine ? myEffects.get(entry.item.id) : undefined}
                         key={request.id}
                         title={
                           auditCount?.global
@@ -622,6 +624,7 @@ function LegacyControl({
                     return (
                       <RequestCard
                         pending={entry.pending}
+                        effect={isMine ? myEffects.get(entry.item.id) : undefined}
                         key={payment.id}
                         title={account?.name ?? 'Transferencia'}
                         at={payment.at}
@@ -660,6 +663,7 @@ function LegacyControl({
                     return (
                       <RequestCard
                         pending={entry.pending}
+                        effect={isMine ? myEffects.get(entry.item.id) : undefined}
                         key={entry.item.id}
                         title="Conteo de inventario"
                         at={entry.at}
@@ -706,6 +710,7 @@ function LegacyControl({
                     return (
                       <RequestCard
                         pending={entry.pending}
+                        effect={isMine ? myEffects.get(entry.item.id) : undefined}
                         key={shift.id}
                         title={shiftRequestLabel(shift)}
                         status={entry.pending ? 'pending' : 'reviewed'}
@@ -771,7 +776,9 @@ function LegacyControl({
                           </button>
                         ) : (
                           <button className="button small primary" onClick={() => setShiftId(shift.id)}>
-                            Revisar turno
+                            {isMine && shift.v4Reviews?.at(-1)?.status === 'pending'
+                              ? 'Aprobar propuesta'
+                              : 'Revisar turno'}
                           </button>
                         )}
                         <TurnCorrectionButton shift={shift} />
@@ -786,6 +793,7 @@ function LegacyControl({
                     return (
                       <RequestCard
                         pending={entry.pending}
+                        effect={isMine ? myEffects.get(entry.item.id) : undefined}
                         key={expense.id}
                         title={`Gasto · ${expense.category}`}
                         status={expense.status}
@@ -814,6 +822,7 @@ function LegacyControl({
                   return (
                     <RequestCard
                       pending={entry.pending}
+                      effect={isMine ? myEffects.get(entry.item.id) : undefined}
                       key={transfer.id}
                       title={
                         transfer.type === 'profit'
@@ -953,6 +962,7 @@ function LegacyControl({
 
 function RequestCard({
   pending,
+  effect,
   title,
   status,
   at,
@@ -962,6 +972,7 @@ function RequestCard({
   status: string;
   at: string;
   pending: boolean;
+  effect?: string;
   children: import('react').ReactNode;
 }) {
   return (
@@ -973,8 +984,9 @@ function RequestCard({
           </Badge>
           <h3>{title}</h3>
         </div>
-        <small>{(pending && pendingSince(at)) || date(at)}</small>
+        <small>{effect ? 'Pendiente desde ' + date(at) : (pending && pendingSince(at)) || date(at)}</small>
       </div>
+      {effect && <p>{effect}.</p>}
       {children}
     </article>
   );
