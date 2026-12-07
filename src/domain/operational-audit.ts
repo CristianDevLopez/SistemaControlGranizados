@@ -36,7 +36,7 @@ import {
   reconcileSealedBags,
   setInventoryReference,
 } from './v5-inventory.ts';
-import { v4Move, v4Note, type V4Context } from './v4-runtime.ts';
+import { v4Move, v4Note, v4Notify, type V4Context } from './v4-runtime.ts';
 import { isConsumableSupply } from './supplies.ts';
 import { recordSupplyObservations } from './supply-consumption.ts';
 
@@ -376,12 +376,13 @@ export function submitOperationalAudit(ctx: V4Context) {
     status: 'pending',
     notes: 'Arqueo por aprobar · ' + auditMomentLabels[audit.moment!],
   });
-  if (shift && initialOpening) {
-    shift.openingCountId = count.id;
+  if (shift && audit.opening) {
+    shift.openingCountId ??= count.id;
     shift.blindOpening = {
       ...shift.blindOpening,
-      countIds: [...(audit.attempts ?? []), count.id],
-      status: differs ? 'review' : 'matched',
+      auditCountIds: [...(audit.attempts ?? []), count.id],
+      status: 'review',
+      reviewReason: 'audit',
       scheduledAuditReviewId: requestId,
     };
   }
@@ -431,9 +432,15 @@ export function reviewOperationalAudit(ctx: V4Context, count: Count, request: St
   if (shift?.blindOpening?.scheduledAuditReviewId === request.id) {
     delete shift.blindOpening.scheduledAuditReviewId;
     if (shift.blindOpening.status === 'review') {
-      shift.blindOpening.status = p.approve ? 'reviewed' : 'pending';
+      shift.blindOpening.status = p.approve ? 'review' : 'pending';
       if (p.approve && count.cash !== undefined) shift.base = count.cash;
-      if (!p.approve) delete shift.openingCountId;
+      if (p.approve) {
+        ((shift.operationsReview ??= {}).countResolutions ??= {})[count.id] = { at, by: actor.id, notes };
+        v4Notify(ctx, 'apertura_diferencias', 'Apertura por autorizar · arqueo de apertura.', shift.id);
+      } else {
+        if (shift.openingCountId === count.id) delete shift.openingCountId;
+        delete shift.blindOpening.auditCountIds;
+      }
     }
   }
   return { referenceId: request.id, message: p.approve ? 'Arqueo aprobado.' : 'Arqueo rechazado.' };

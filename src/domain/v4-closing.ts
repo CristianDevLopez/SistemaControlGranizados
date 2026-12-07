@@ -33,6 +33,7 @@ export function closingProposal(ctx: V4Context) {
     staged = ctx.approvedClosing ? shift?.v4Reviews?.at(-1) : undefined;
   assert(shift, 'Turno no disponible.');
   assert(!shift.closingArchive, 'Este cierre está archivado y no admite nuevos ajustes.');
+  assert(!shift.closingReview?.automatic, 'El cierre automático ya quedó aprobado. Usa Corregir este turno.');
   assert(
     shift.status === 'closed',
     'Falta enviar el cierre. El cajero debe confirmar la entrega de efectivo en Turno y caja.',
@@ -182,6 +183,20 @@ export function closingProposal(ctx: V4Context) {
     countId: proposal.count.id,
     by: actor.id,
     at,
+    notes,
+    inventoryAdjustments: Object.fromEntries(
+      Object.keys(proposal.count.items).flatMap((article) => {
+        const delta = state.stock
+          .filter(
+            (item) =>
+              item.referenceId === id &&
+              item.article === article &&
+              ['admin_count', 'approved_employee_count'].includes(item.reason),
+          )
+          .reduce((sum, item) => sum + item.quantity, 0);
+        return delta ? [[article, delta]] : [];
+      }),
+    ),
     ...(!proposal.adjust ? { inventoryVerification: { status: 'pending' as const } } : {}),
   };
   if (!proposal.adjust)
@@ -608,7 +623,13 @@ export function resolveClosing(ctx: V4Context) {
     applied.reviewedBy = actor.id;
     applied.reviewedAt = at;
     applied.status = 'approved';
-    shift.closingReview = { ...shift.closingReview, status: 'approved', by: proposerId };
+    shift.closingReview = {
+      ...shift.closingReview,
+      status: 'approved',
+      by: actor.id,
+      at,
+      notes: proposal.reviewNotes,
+    };
     return;
   }
   if (proposal.posterior) {

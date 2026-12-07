@@ -131,7 +131,11 @@ export function adminRequests(state: State) {
       });
     }
     const pending = shiftReviewPending(item) || legacyOpeningNeedsReview(state, item);
-    if (pending || (!historical && (item.closingReview?.status === 'approved' || item.authorizedBy)))
+    if (
+      pending ||
+      (!historical &&
+        (item.closingReview?.status === 'approved' || item.authorizedBy || item.openingAuthorization))
+    )
       queue.push({
         source: 'shift',
         item,

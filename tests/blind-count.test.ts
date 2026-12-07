@@ -1,6 +1,11 @@
 import { expect, it } from 'vitest';
 import { shiftBlocksSales } from '../src/domain/access.ts';
-import { applyCommand, blindCountArticles, stockBalances } from '../src/domain/engine.ts';
+import {
+  applyCommand,
+  blindCountArticles,
+  stockBalances,
+  visibleClosingPreview,
+} from '../src/domain/engine.ts';
 import type { State } from '../src/domain/types.ts';
 import { admin, cashier, cmd, fixture, ids, NOW, order, run } from './support/fixture.ts';
 
@@ -87,9 +92,9 @@ it('compara efectivo y todos los artículos exactos, sin copitas ni líquido abi
   const mismatched = run(state, 'submit_blind_count', { ...payload, items: { ...itemCounts, coronita: 1 } });
   expect(mismatched.result.code).toBe('COUNT_RECOUNT');
   const matched = run(mismatched.state, 'submit_blind_count', { ...payload, attempt: 2 });
-  expect(matched.result.message).toBe('Todo coincide. ¡Buen turno!');
-  expect(matched.state.shifts[0].blindClosing?.status).toBe('matched');
-  expect(matched.state.shifts[0].closingReview).toBeUndefined();
+  expect(matched.result.code).toBe('COUNT_REVIEW');
+  expect(matched.state.shifts[0].blindClosing?.status).toBe('review');
+  expect(matched.state.shifts[0].closingReview?.status).toBe('pending');
 });
 
 it('pausa la apertura tras el recuento y notifica, hasta que un admin autoriza o solicita arqueo', () => {
@@ -99,21 +104,27 @@ it('pausa la apertura tras el recuento y notifica, hasta que un admin autoriza o
   expect(() => order(initial)).toThrow(/ventas están en pausa/);
   const first = run(initial, 'submit_blind_count', payload);
   expect(first.result.code).toBe('COUNT_RECOUNT');
-  expect(first.state.notifications).toHaveLength(1);
-  expect(first.state.notifications[0].text).toMatch(/conteo 1/);
-  const second = run(first.state, 'submit_blind_count', { ...payload, attempt: 2 });
+  expect(first.state.notifications).toHaveLength(0);
+  const second = run(first.state, 'submit_blind_count', { ...payload, cash: 20000, attempt: 2 });
   expect(second.result.code).toBe('COUNT_REVIEW');
-  expect(second.state.notifications).toHaveLength(2);
-  expect(second.state.notifications[1]).toMatchObject({ channel: 'mermas', status: 'pending' });
+  expect(second.state.notifications).toHaveLength(1);
+  expect(second.state.notifications[0]).toMatchObject({
+    channel: 'mermas',
+    status: 'pending',
+    text: 'Apertura por autorizar · coincidió al segundo conteo.',
+  });
   expect(() => order(second.state)).toThrow(/ventas están en pausa/);
+  expect(() =>
+    run(second.state, 'review_blind_opening', { shiftId: ids.shift, action: 'authorize' }, admin),
+  ).toThrow(/nota/);
 
   const authorized = run(
     second.state,
     'review_blind_opening',
-    { shiftId: ids.shift, action: 'authorize' },
+    { shiftId: ids.shift, action: 'authorize', notes: 'Segundo conteo verificado' },
     admin,
   );
-  expect(authorized.state.shifts[0].blindOpening?.status).toBe('authorized');
+  expect(authorized.state.shifts[0].blindOpening?.status).toBe('reviewed');
   expect(order(authorized.state).order.id).toBeTruthy();
   expect(authorized.state.counts).toEqual(second.state.counts);
 
@@ -130,10 +141,88 @@ it('pausa la apertura tras el recuento y notifica, hasta que un admin autoriza o
     auditId,
     items: { coronita: 0 },
   });
-  expect(done.result.code).toBe('COUNT_MATCHED');
-  expect(done.state.shifts[0].blindOpening?.status).toBe('reviewed');
+  expect(done.result.code).toBe('COUNT_REVIEW');
+  expect(done.state.shifts[0].blindOpening?.status).toBe('review');
   expect(done.state.counts.slice(0, 2)).toEqual(second.state.counts);
   expect(done.state.counts[2].items).toEqual({ coronita: 0 });
   expect(done.state.counts[2].cash).toBeUndefined();
-  expect(order(done.state).order.id).toBeTruthy();
+  expect(() => order(done.state)).toThrow(/ventas están en pausa/);
+});
+
+it('abre y cierra automáticamente con el primer conteo, después de repartir el efectivo', () => {
+  const initial = fixture();
+  initial.shifts[0].blindOpening = { status: 'pending', depth: 'simple' };
+  const opening = run(initial, 'submit_blind_count', {
+    kind: 'opening',
+    shiftId: ids.shift,
+    attempt: 1,
+    cash: 20000,
+    items: items(initial),
+  });
+  expect(opening.state.shifts[0].openingAuthorization).toMatchObject({ mode: 'automatic', reason: 'first' });
+  expect(shiftBlocksSales(opening.state.shifts[0])).toBe(false);
+  const preview = visibleClosingPreview(opening.state, opening.state.shifts[0]);
+  const closing = run(opening.state, 'submit_blind_count', {
+    kind: 'closing',
+    shiftId: ids.shift,
+    blind: true,
+    attempt: 1,
+    cash: preview.expectedCash,
+    items: preview.expectedItems,
+  });
+  expect(closing.state.shifts[0].status).toBe('open');
+  const submitted = run(closing.state, 'submit_closing', {
+    shiftId: ids.shift,
+    countId: closing.state.shifts[0].closingCountId,
+    retained: 20000,
+    sent: 0,
+    verified: true,
+    cashTotal: 0,
+    transferTotal: 0,
+  });
+  expect(submitted.state.shifts[0].closingReview).toMatchObject({ status: 'approved', automatic: true });
+  expect(
+    applyCommand(submitted.state, cmd('request_shift', {}, cashier, { shiftId: undefined }), cashier, NOW)
+      .result.status,
+  ).toBe('accepted');
+});
+
+it('preserva el permiso inicial desde otro equipo y permite la apertura de contingencia de un turno nuevo', () => {
+  const initial = fixture();
+  initial.shifts = [];
+  const requested = run(initial, 'request_shift');
+  const id = requested.result.referenceId;
+  const permitted = run(requested.state, 'authorize_shift', { shiftId: id, base: 0 }, admin);
+  expect(permitted.state.shifts[0]).toMatchObject({
+    authorizedBy: admin.id,
+    blindOpening: { status: 'pending' },
+  });
+  expect(shiftBlocksSales(permitted.state.shifts[0])).toBe(true);
+  const offline = { ...cashier, online: false, offlineAdminId: admin.id };
+  const contingency = run(
+    requested.state,
+    'authorize_shift',
+    { shiftId: id, base: 0, offline: true },
+    offline,
+  );
+  expect(contingency.state.shifts[0].openingAuthorization).toMatchObject({
+    mode: 'contingency',
+    by: admin.id,
+  });
+  expect(shiftBlocksSales(contingency.state.shifts[0])).toBe(false);
+  const reviewed = run(
+    contingency.state,
+    'review_blind_opening',
+    {
+      shiftId: id,
+      action: 'review_contingency',
+      notes: 'Caja contada al volver la conexión',
+    },
+    admin,
+  );
+  expect(reviewed.state.shifts[0].openingAuthorization).toMatchObject({
+    mode: 'admin',
+    reason: 'contingency',
+    by: admin.id,
+  });
 });

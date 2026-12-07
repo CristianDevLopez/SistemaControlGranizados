@@ -237,6 +237,7 @@ export interface StockMovement {
   eventId: ID;
 }
 export interface BlindOpening {
+  reviewReason?: 'second' | 'differences' | 'audit';
   scheduledAuditReviewId?: ID;
   selection?: AuditSelection;
   depth?: 'simple' | 'deep';
@@ -288,6 +289,14 @@ export interface Shift {
   requestedAt: string;
   openedAt?: string;
   authorizedBy?: ID;
+  openingAuthorization?: {
+    mode: 'automatic' | 'admin' | 'contingency';
+    at: string;
+    by?: ID;
+    reason: 'first' | 'second' | 'differences' | 'audit' | 'contingency';
+    notes?: string;
+    inventoryAdjustments?: Record<string, number>;
+  };
   base: number;
   openingSkipped: boolean;
   openingCountId?: ID;
@@ -328,6 +337,8 @@ export interface Shift {
     by?: ID;
     at?: string;
     notes?: string;
+    automatic?: boolean;
+    inventoryAdjustments?: Record<string, number>;
     employeeCharge?: number;
     inventoryVerification?: { status: 'pending' | 'verified'; countId?: ID };
     openingChecks?: { countId: ID; differences: Record<string, number>; cash?: number }[];
