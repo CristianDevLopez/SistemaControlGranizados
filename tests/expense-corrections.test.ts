@@ -158,13 +158,15 @@ describe('correcciones aprobadas de compras y gastos', () => {
         expect(v4ExportRows(final).gastos_clasificados).toHaveLength(0);
         expect(v4ExportRows(final).compras).toHaveLength(1);
         expect(applyCommand(final, approval, other, NOW).state.stock).toEqual(final.stock);
-        const reverse = run(
-          final,
-          'v4',
-          correction(final.expenses[0], 'to_expense', { category: 'Aseo' }),
-          admin,
-        );
-        const undone = decide(reverse.state, reverse.result.referenceId!, true).state;
+        const reversal = correction(final.expenses[0], 'to_expense', { category: 'Aseo' });
+        const reverse = run(final, 'v4', reversal, admin);
+        const undone = decide(reverse.state, reverse.result.referenceId!, true, {
+          inventoryTiming: 'original',
+          expenseCountEffects: expenseCountEffects(
+            reverse.state,
+            planExpenseCorrection(reverse.state, reversal, NOW),
+          ),
+        }).state;
         expect(undone.shipments[0].status).toBe('voided');
         expect(undone.expenses[0].shipmentId).toBeUndefined();
         expect(stockBalances(undone)[article]).toBe(0);
@@ -173,9 +175,110 @@ describe('correcciones aprobadas de compras y gastos', () => {
           unitCost: null,
         });
         expect(undone.stock.filter((row) => row.reason === 'purchase_reversal')).toHaveLength(1);
+        expect(purchaseAdjustedCount(undone, count).differences?.[article]).toBe(0);
         expect(cashExpected(undone, ids.shift, countAt)).toBe(10000);
       },
     );
+  }
+
+  for (const timing of ['original', 'approval'] as const) {
+    it('reemplaza 16 oz por 12 oz con ingreso en ' + timing + ' y conserva caja y arqueo original', () => {
+      const { state, expense, article, countId } = closedExpenseSample();
+      const incorrect = 'package:' + state.sizes[1].id;
+      const originalCount = state.counts[0];
+      Object.assign(originalCount, {
+        items: { [incorrect]: 0, [article]: 2 },
+        expectedItems: { [incorrect]: 0, [article]: 0 },
+        differences: { [incorrect]: 0, [article]: 2 },
+      });
+      state.settings[0].rehearsalBaseline = { at: originalCount.at, countId, by: admin.id };
+      const convert = correction(expense, 'to_purchase', {
+        category: 'Vasos y desechables',
+        items: [{ article: incorrect, quantity: 2, unitCost: 5000 }],
+      });
+      const proposed = run(state, 'v4', convert, admin);
+      const purchased = decide(proposed.state, proposed.result.referenceId!, true, {
+        inventoryTiming: 'original',
+        expenseCountEffects: expenseCountEffects(state, planExpenseCorrection(state, convert, NOW)),
+      }).state;
+
+      const edit = correction(purchased.expenses[0], 'edit', {
+        items: [{ article, quantity: 2, unitCost: 5000 }],
+      });
+      expect(() =>
+        run(purchased, 'v4', { ...edit, items: [{ article, quantity: 2, unitCost: 4000 }] }, admin),
+      ).toThrow(/monto del gasto/);
+      const later = '2026-10-23T18:00:00.000Z';
+      const propose = applyCommand(purchased, cmd('v4', edit, admin, { at: later }), admin, later);
+      const plan = planExpenseCorrection(propose.state, edit, later);
+      const effects = expenseCountEffects(propose.state, plan, timing);
+      expect(effects.find((effect) => effect.article === incorrect)).toMatchObject({ before: -2, after: 0 });
+      expect(effects.find((effect) => effect.article === article)?.after).toBe(
+        timing === 'original' ? 0 : undefined,
+      );
+      const vote = (proof: unknown) =>
+        applyCommand(
+          propose.state,
+          cmd(
+            'resolve_change',
+            {
+              requestId: propose.result.referenceId,
+              approve: true,
+              inventoryTiming: timing,
+              expenseCountEffects: proof,
+            },
+            other,
+            { at: later },
+          ),
+          other,
+          later,
+        );
+      expect(() => vote([])).toThrow(/vista previa/);
+      const edited = vote(effects).state;
+      expect(edited.counts).toEqual(purchased.counts);
+      expect(edited.shipments[0]).toMatchObject({
+        id: purchased.shipments[0].id,
+        items: [{ article, quantity: 2, unitCost: 5000 }],
+      });
+      expect(edited.stock.slice(-2).map(({ article, at, quantity }) => ({ article, at, quantity }))).toEqual([
+        { article: incorrect, at, quantity: -2 },
+        { article, at: timing === 'original' ? at : later, quantity: 2 },
+      ]);
+      expect(stockBalances(edited)).toMatchObject({ [incorrect]: 0, [article]: 4 });
+      expect(cashExpected(edited, ids.shift, countAt)).toBe(cashExpected(state, ids.shift, countAt));
+      expect(purchaseAdjustedCount(edited, originalCount).differences).toEqual({
+        [incorrect]: 0,
+        [article]: timing === 'original' ? 0 : 2,
+      });
+
+      const remove = correction(edited.expenses[0], 'to_expense', { category: 'Aseo' });
+      const finishAt = '2026-10-23T19:00:00.000Z';
+      const removeRequest = applyCommand(edited, cmd('v4', remove, admin, { at: finishAt }), admin, finishAt);
+      const removalPlan = planExpenseCorrection(removeRequest.state, remove, finishAt);
+      const reversed = applyCommand(
+        removeRequest.state,
+        cmd(
+          'resolve_change',
+          {
+            requestId: removeRequest.result.referenceId,
+            approve: true,
+            inventoryTiming: 'original',
+            expenseCountEffects: expenseCountEffects(edited, removalPlan),
+          },
+          other,
+          { at: finishAt },
+        ),
+        other,
+        finishAt,
+      ).state;
+      expect(reversed.stock.at(-1)).toMatchObject({
+        article,
+        quantity: -2,
+        at: timing === 'original' ? at : later,
+      });
+      expect(purchaseAdjustedCount(reversed, originalCount).differences).toEqual(originalCount.differences);
+      expect(stockBalances(reversed)).toMatchObject({ [incorrect]: 0, [article]: 2 });
+    });
   }
 
   it('anula un gasto aprobado sin reabrir el turno y conserva el original al rechazar', () => {

@@ -6,6 +6,7 @@ import { expenseCustodianMessage, permissionLabels } from './access.ts';
 import {
   expenseCorrectionCanApprove,
   expenseCorrectionLabels,
+  hasExpenseInventoryChange,
   isExpenseCorrection,
   planExpenseCorrection,
 } from './expense-correction.ts';
@@ -534,9 +535,12 @@ export function applyChangeApproval(
     if (isExpenseCorrection(proposal)) {
       const plan = planExpenseCorrection(state, change.command.payload, receivedAt);
       check(expenseCorrectionCanApprove(state, actor.id, plan), expenseCustodianMessage, 'FORBIDDEN');
-      if (plan.action === 'to_purchase') {
-        const timing = command.payload.inventoryTiming;
-        check(timing === 'original' || timing === 'approval', 'Selecciona cuándo ingresará el inventario.');
+      if (hasExpenseInventoryChange(plan)) {
+        const timing = command.payload.inventoryTiming ?? 'original';
+        check(
+          timing === 'original' || timing === 'approval',
+          'Selecciona la fecha del ajuste de inventario.',
+        );
         expenseTiming = timing;
       } else {
         expenseTiming = 'approval';
@@ -582,7 +586,8 @@ export function applyChangeApproval(
     );
     finish('approved');
     if (appliedValues.expenseCorrection && expenseTiming) {
-      const stock = applied.state.stock.find((movement) => movement.eventId === command.id);
+      const movements = applied.state.stock.filter((movement) => movement.eventId === command.id);
+      const stock = movements.find((movement) => movement.reason === 'expense_purchase') ?? movements[0];
       if (stock) {
         appliedValues.expenseCorrection.inventoryTiming = expenseTiming;
         appliedValues.expenseCorrection.stockAt = stock.at;
