@@ -1,5 +1,6 @@
 import { legacyOpeningNeedsReview } from '../domain/turn-review.ts';
-import { profitPeriodName } from '../domain/profit-distributions.ts';
+import { isProfitLine } from '../domain/profit-distributions.ts';
+import { ProfitMovements } from './ProfitDistributions.tsx';
 import { archivedShiftReview } from '../domain/closing-archive.ts';
 import { OpeningVoidReview } from './OpeningVoids.tsx';
 import { ReportedLossTime } from './ReportLoss.tsx';
@@ -166,7 +167,12 @@ function LegacyControl({
       fields: [{ name: 'notes', label: 'Nota de resolución', type: 'textarea', required: true }],
     });
   const entries = adminRequests(state);
-  const visible = entries.filter((item) => (filter === 'all' || item.pending) && item.category === category);
+  const visible = entries.filter(
+    (item) =>
+      (filter === 'all' || item.pending) &&
+      item.category === category &&
+      (item.source !== 'transfer' || !isProfitLine(item.item)),
+  );
   const entryOrderId = (entry: (typeof entries)[number]) =>
     entry.source === 'request' && entry.item.originalCommand
       ? syncOrderId(entry.item.originalCommand)
@@ -290,6 +296,12 @@ function LegacyControl({
           </div>
         }
       >
+        {category === 'profits' && (
+          <ProfitMovements
+            reviewFilter={filter === 'all' ? 'all' : 'pending'}
+            hasOtherMovements={visible.length > 0}
+          />
+        )}
         {visible.length ? (
           <div className="requests-list">
             {groups.map((group, groupIndex) => (
@@ -748,17 +760,11 @@ function LegacyControl({
                       pending={entry.pending}
                       key={transfer.id}
                       title={
-                        transfer.profitShare
-                          ? (transfer.profitShare.returnsFunds
-                              ? 'Devolución de utilidades'
-                              : 'Reparto de utilidades') +
-                            ' · ' +
-                            profitPeriodName(transfer.profitShare.period)
-                          : transfer.type === 'profit'
-                            ? 'Retiro de utilidades'
-                            : transfer.type === 'reimbursement'
-                              ? 'Reembolso'
-                              : 'Traslado de efectivo'
+                        transfer.type === 'profit'
+                          ? 'Retiro de utilidades'
+                          : transfer.type === 'reimbursement'
+                            ? 'Reembolso'
+                            : 'Traslado de efectivo'
                       }
                       status={transfer.status}
                       at={transfer.at}
@@ -776,11 +782,11 @@ function LegacyControl({
               </section>
             ))}
           </div>
-        ) : (
+        ) : category !== 'profits' ? (
           <Empty
             title={filter === 'pending' ? 'Sin solicitudes pendientes' : 'Sin solicitudes en esta vista'}
           />
-        )}
+        ) : null}
       </Panel>
 
       {shiftId && <TurnReview key={shiftId} shiftId={shiftId} onClose={() => setShiftId(undefined)} />}

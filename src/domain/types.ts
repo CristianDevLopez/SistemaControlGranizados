@@ -547,12 +547,14 @@ export interface Transfer {
     approvals: { by: ID; at: string }[];
     correctsId?: ID;
     returnsFunds?: boolean;
+    deliveryNote?: string;
   };
 }
 export type PromoEffect = 'fixed' | 'upgrade' | 'nxm' | 'free';
 export interface Promotion {
   versus?: { a: ID; b: ID };
   shareText?: string;
+  customerMessage?: string;
   checkoutText?: string;
   limitedSchedule?: boolean;
   id: ID;

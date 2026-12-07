@@ -11,6 +11,7 @@ import type { Count, Expense, Payment, Request, Shift, State, Transfer } from '.
 
 export const requestCategories = {
   shifts: 'Caja',
+  profits: 'Utilidades',
   payments: 'Medios de pago',
   operations: 'Inventario',
   expenses: 'Gastos',
@@ -148,7 +149,7 @@ export function adminRequests(state: State) {
         item,
         at: item.at,
         pending,
-        category: item.type === 'reimbursement' ? 'expenses' : 'shifts',
+        category: item.type === 'profit' ? 'profits' : item.type === 'reimbursement' ? 'expenses' : 'shifts',
       });
   }
   for (const item of state.expenses) {

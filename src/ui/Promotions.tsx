@@ -1,7 +1,7 @@
-import { promotionMessage, verificationText } from '../domain/v4-catalog.ts';
+import { customerGreeting, promotionMessage, verificationText } from '../domain/v4-catalog.ts';
 import { orderedFlavors } from '../domain/flavors.ts';
 import { useEffect, useState } from 'react';
-import QRCode from 'qrcode';
+import { couponImage } from '../lib/coupon-image.ts';
 import { Plus, Ticket, Gift, Download, Share2, CalendarClock, Power, Copy } from 'lucide-react';
 import { useApp } from '../lib/store.tsx';
 import type { Coupon, Promotion, PromoEffect, State } from '../domain/types.ts';
@@ -404,6 +404,12 @@ function CourtesyDialog({ onClose, onIssued }: { onClose: () => void; onIssued: 
             value: true,
           },
           {
+            name: 'customerMessage',
+            label: 'Mensaje para el cliente (opcional)',
+            type: 'textarea',
+            maxLength: 120,
+          },
+          {
             name: 'expiresAt',
             label: 'Vence (hora de Colombia)',
             type: 'datetime-local',
@@ -471,12 +477,17 @@ function PromotionDialog({ promotion, onClose }: { promotion: Promotion | null; 
       type: 'textarea',
       value: promotion?.checkoutText ?? verificationText,
     },
-    {
-      name: 'shareText',
-      label: 'Mensaje para compartir',
-      type: 'textarea',
-      value: promotion?.shareText ?? '',
-    },
+    ...(delivery === 'coupon'
+      ? [
+          {
+            name: 'customerMessage',
+            label: 'Mensaje para el cliente (opcional)',
+            type: 'textarea' as const,
+            value: promotion?.customerMessage ?? '',
+            maxLength: 120,
+          },
+        ]
+      : []),
     {
       name: 'alcohol',
       label: 'Tipo de sabor',
@@ -669,11 +680,9 @@ function PromotionDialog({ promotion, onClose }: { promotion: Promotion | null; 
   );
 }
 function CouponDialog({ coupon, onClose }: { coupon: Coupon; onClose: () => void }) {
-  const app = useApp(),
-    [qr, setQr] = useState('');
-  useEffect(() => {
-    void QRCode.toDataURL(coupon.code, { width: 350, margin: 3, errorCorrectionLevel: 'M' }).then(setQr);
-  }, [coupon.code]);
+  const app = useApp();
+  const [image, setImage] = useState<{ file: File; url: string }>();
+  const [imageError, setImageError] = useState(false);
   const state = app.data!.state;
   const promotion = coupon.benefit ?? state.promotions.find((x) => x.id === coupon.promotionId);
   const name = promotion?.name;
@@ -681,14 +690,58 @@ function CouponDialog({ coupon, onClose }: { coupon: Coupon; onClose: () => void
   const conditions = promotion
     ? `${effect(promotion)} · Tamaños: ${promotion.sizeIds.map((id) => state.sizes.find((s) => s.id === id)?.name).join(', ') || 'todos'} · Sabores: ${promotion.flavorIds.map((id) => state.flavors.find((f) => f.id === id)?.name).join(', ') || 'todos'} · ${promotion.stackable === false ? 'No acumulable' : 'Acumulable en productos distintos'} · ${promotion.alcohol === 'all' ? 'Con o sin licor' : promotion.alcohol === 'yes' ? 'Con licor' : 'Sin licor'} · Horario ${promotion.startTime}–${promotion.endTime} Colombia · Días: ${promotion.days.length ? promotion.days.map((d) => ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'][d]).join(', ') : 'todos'}`
     : '';
-  const shareText = promotion ? promotionMessage(promotion, coupon, state) : coupon.code;
+  const greeting = customerGreeting(promotion);
+  const benefit = description ?? (promotion ? promotion.name + ' · ' + effect(promotion) : 'Cupón Dexter’s');
+  const expiry = date(coupon.expiresAt);
+  const shareText = promotion
+    ? promotionMessage(promotion, coupon, state)
+    : greeting + '\nCódigo: ' + coupon.code;
+
+  useEffect(() => {
+    let active = true;
+    let url: string | undefined;
+    setImage(undefined);
+    setImageError(false);
+    void couponImage(coupon.code, greeting, benefit, expiry)
+      .then((file) => {
+        if (!active) return;
+        url = URL.createObjectURL(file);
+        setImage({ file, url });
+      })
+      .catch(() => {
+        if (active) setImageError(true);
+      });
+    return () => {
+      active = false;
+      if (url) URL.revokeObjectURL(url);
+    };
+  }, [coupon.code, greeting, benefit, expiry]);
+
+  async function shareCoupon() {
+    const title = 'Cupón Dexter’s';
+    const files = image ? [image.file] : [];
+    try {
+      if (files.length && navigator.share && navigator.canShare?.({ files })) {
+        await navigator.share({ title, text: shareText, files });
+        return;
+      }
+      app.toast('Este equipo no deja adjuntar el QR. Usa Descargar QR.');
+      if (navigator.share) await navigator.share({ title, text: shareText });
+      else await navigator.clipboard.writeText(shareText);
+    } catch (error) {
+      if (!(error instanceof Error && error.name === 'AbortError'))
+        app.toast('No se pudo compartir. Usa Descargar QR o Copiar código.');
+    }
+  }
+
   return (
     <Modal title={promotion?.courtesyOnly ? 'Cortesía Dexter’s' : 'Cupón Dexter’s'} onClose={onClose}>
       <div className="coupon-preview">
         <Gift size={28} />
         <h3>{name}</h3>
         {description && <p>{description}</p>}
-        {qr && <img src={qr} alt={`QR del cupón ${coupon.code}`} />}
+        {image && <img src={image.url} alt={'QR del cupón ' + coupon.code} />}
+        {imageError && <p role="alert">No se pudo generar el QR.</p>}
         <strong>{coupon.code}</strong>
         <p>{conditions}</p>
         <p>
@@ -699,24 +752,16 @@ function CouponDialog({ coupon, onClose }: { coupon: Coupon; onClose: () => void
         <div className="button-row">
           <button
             className="button primary"
-            onClick={async () => {
-              try {
-                if (navigator.share) await navigator.share({ title: 'Cupón Dexter’s', text: shareText });
-                else {
-                  await navigator.clipboard.writeText(shareText);
-                  app.toast('Mensaje copiado.');
-                }
-              } catch {}
-            }}
+            disabled={!image && !imageError}
+            onClick={() => void shareCoupon()}
           >
             <Share2 size={16} /> Compartir
           </button>
           <button
             className="button secondary"
-            disabled={!qr}
-            onClick={async () => {
-              const blob = await (await fetch(qr)).blob();
-              downloadFile(blob, 'cupon-' + coupon.code + '.png', 'image/png');
+            disabled={!image}
+            onClick={() => {
+              if (image) downloadFile(image.file, image.file.name, image.file.type);
             }}
           >
             <Download size={16} /> Descargar QR
