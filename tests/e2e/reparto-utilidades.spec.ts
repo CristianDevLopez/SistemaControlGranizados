@@ -108,10 +108,23 @@ test('reparte noviembre, registra comprobantes, confirma por socio y exporta el 
     await expect(daniel.getByText('2 de 2 aprobaciones')).toBeVisible();
     await page.reload();
     await openMoney(page);
+    const menu = page.getByRole('button', { name: 'Abrir menú', exact: true });
+    if (await menu.isVisible()) await menu.click();
+    await page
+      .getByRole('navigation')
+      .getByRole('button', { name: /^Revisiones/ })
+      .click();
+    await expect(profitTable(page)).toHaveCount(0);
+    await page.getByRole('button', { name: /^Utilidades ·/ }).click();
+    await expect(partner(page, 'Administrador de prueba')).toContainText(
+      'Aprobado. Falta que Administrador de prueba registre la entrega desde Gallo banco.',
+    );
     for (const person of ['Administrador de prueba', 'Otro administrador', 'Tercer administrador']) {
       const row = partner(page, person);
       await row.getByRole('button', { name: 'Registrar entrega' }).click();
-      await dialog(page).locator('input[type=file]').setInputFiles('public/dexter.jpg');
+      if (person === 'Administrador de prueba')
+        await dialog(page).getByLabel('Nota (opcional)').fill('Entrega sin foto');
+      else await dialog(page).locator('input[type=file]').setInputFiles('public/dexter.jpg');
       await dialog(page).getByRole('button', { name: 'Registrar entrega' }).click();
       await expect(dialog(page)).toHaveCount(0);
       await expect(row).toContainText(person === 'Administrador de prueba' ? 'Recibida' : 'Entregada');
@@ -132,10 +145,14 @@ test('reparte noviembre, registra comprobantes, confirma por socio y exporta el 
     expect(movements.map((line) => line.status)).toEqual(['confirmed', 'confirmed', 'confirmed']);
     expect(
       movements.every(
-        (line) =>
+        (line, index) =>
           line.amount === 800000 &&
           line.from === account.referenceId &&
-          after.state.attachments.some((item) => item.id === line.evidenceId && item.status === 'uploaded'),
+          (index === 0
+            ? !line.evidenceId && line.profitShare?.deliveryNote === 'Entrega sin foto'
+            : after.state.attachments.some(
+                (item) => item.id === line.evidenceId && item.status === 'uploaded',
+              )),
       ),
     ).toBe(true);
     expect(after.state.expenses).toEqual(before.state.expenses);

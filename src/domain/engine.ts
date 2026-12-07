@@ -5191,6 +5191,12 @@ function applyCommandCore(
             : p.checkoutText
               ? text(p.checkoutText, 'Texto de la casilla', 250)
               : '',
+        customerMessage:
+          p.customerMessage === undefined
+            ? state.promotions.find((promotion) => promotion.id === key)?.customerMessage
+            : p.customerMessage === ''
+              ? undefined
+              : text(p.customerMessage, 'Mensaje para el cliente', 120),
         shareText: typeof p.shareText === 'string' ? p.shareText.slice(0, 1000) : undefined,
         ...(p.versus ? { versus: { a: id(p.versus.a), b: id(p.versus.b) } } : {}),
         limitedSchedule:
@@ -5315,6 +5321,10 @@ function applyCommandCore(
           flavorIds,
           alcohol: spec.alcohol,
           courtesyOnly: true,
+          customerMessage:
+            spec.customerMessage === undefined || spec.customerMessage === ''
+              ? undefined
+              : text(spec.customerMessage, 'Mensaje para el cliente', 120),
           checkoutText: settings.v4Enabled ? verificationText : undefined,
           allowMixed: spec.allowMixed !== false,
           stackable: spec.stackable !== false,

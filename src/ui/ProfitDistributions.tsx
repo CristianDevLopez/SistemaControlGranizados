@@ -15,7 +15,17 @@ import type { Transfer } from '../domain/types.ts';
 import { csv, downloadFile } from '../lib/export.ts';
 import { moneyText, parseMoney } from '../lib/money.ts';
 import { useApp } from '../lib/store.tsx';
-import { Badge, date, Empty, FieldsForm, Modal, money, MoneyInput, Panel } from './components.tsx';
+import {
+  Badge,
+  date,
+  Empty,
+  FieldsForm,
+  Modal,
+  money,
+  MoneyInput,
+  Panel,
+  type Field,
+} from './components.tsx';
 import { EvidenceButton } from './EvidenceButton.tsx';
 
 type ProfitAction = { title: string; action: 'approve' | 'cancel' | 'deliver' | 'confirm'; line: ProfitLine };
@@ -42,6 +52,11 @@ function shareStatus(line: ProfitLine) {
   if (line.status === 'cancelled') return 'Anulada';
   return line.profitShare.returnsFunds ? 'Por devolver' : 'Por entregar';
 }
+
+const deliveryFields: Field[] = [
+  { name: 'evidenceId', label: 'Comprobante (opcional)', type: 'photo', requireUpload: true },
+  { name: 'note', label: 'Nota (opcional)', type: 'textarea', maxLength: 1000 },
+];
 
 function useProfitContext() {
   const app = useApp();
@@ -278,20 +293,22 @@ function ProfitRequestForm({ close, correction }: { close: () => void; correctio
 
 export function ProfitMovements({
   transferId,
-  account,
-  hasOtherMovements,
-  month,
-  current,
-  creating,
-  closeCreation,
+  account = '',
+  hasOtherMovements = false,
+  month = '',
+  current = '',
+  creating = false,
+  closeCreation = () => {},
+  reviewFilter,
 }: {
   transferId?: string;
-  account: string;
-  hasOtherMovements: boolean;
-  month: string;
-  current: string;
-  creating: boolean;
-  closeCreation: () => void;
+  account?: string;
+  hasOtherMovements?: boolean;
+  month?: string;
+  current?: string;
+  creating?: boolean;
+  closeCreation?: () => void;
+  reviewFilter?: 'pending' | 'all';
 }) {
   const { app, name, location, run } = useProfitContext();
   const { actor, state } = app.data!;
@@ -308,16 +325,18 @@ export function ProfitMovements({
     .filter((group) =>
       transferId
         ? group.some((line) => line.id === transferId)
-        : (!account ||
-            (account === 'cash'
-              ? profitLocation(group[0]).startsWith('cash:')
-              : profitLocation(group[0]) === account)) &&
-          group.some(
-            (line) =>
-              ((!!line.executedAt || !!line.cancellation || month !== current) &&
-                colombiaMonth(line.executedAt ?? line.cancellation?.at ?? line.at) === month) ||
-              (month === current && ['requested', 'in_transit'].includes(line.status)),
-          ),
+        : reviewFilter
+          ? reviewFilter === 'all' || group.some((line) => ['requested', 'in_transit'].includes(line.status))
+          : (!account ||
+              (account === 'cash'
+                ? profitLocation(group[0]).startsWith('cash:')
+                : profitLocation(group[0]) === account)) &&
+            group.some(
+              (line) =>
+                ((!!line.executedAt || !!line.cancellation || month !== current) &&
+                  colombiaMonth(line.executedAt ?? line.cancellation?.at ?? line.at) === month) ||
+                (month === current && ['requested', 'in_transit'].includes(line.status)),
+            ),
     )
     .sort((a, b) => b[0].at.localeCompare(a[0].at));
   const open = (action: keyof typeof titles, line: ProfitLine, title = titles[action]) =>
@@ -340,6 +359,7 @@ export function ProfitMovements({
           Anuló {name(line.cancellation.by!)} · {date(line.cancellation.at)} · {line.cancellation.notes}
         </small>
       )}
+      {line.profitShare.deliveryNote && <p>{line.profitShare.deliveryNote}</p>}
       {line.evidenceId && <EvidenceButton id={line.evidenceId} />}
     </div>
   );
@@ -372,6 +392,29 @@ export function ProfitMovements({
         const place = profitSource(state, profitLocation(first));
         const pending = group.some((line) => line.status === 'requested');
         const partial = group.some((line) => line.executedAt);
+        const nextStep = (line: ProfitLine) => {
+          if (line.status === 'confirmed') return 'Listo.';
+          if (line.status === 'cancelled') return 'Anulada.';
+          if (line.status === 'in_transit') {
+            const status = line.profitShare.returnsFunds ? 'Devuelto' : 'Entregado';
+            return status + '. Falta que ' + name(line.recipientId) + ' confirme.';
+          }
+          const remaining = 2 - approvals.length;
+          if (remaining === 2) return 'Faltan 2 aprobaciones.';
+          if (remaining === 1) return 'Falta 1 aprobación de otro admin.';
+          if (!place?.custodianId) return 'La cuenta o caja de origen ya no está disponible.';
+          const action = line.profitShare.returnsFunds
+            ? 'registre la devolución a '
+            : 'registre la entrega desde ';
+          return (
+            'Aprobado. Falta que ' +
+            name(place.custodianId) +
+            ' ' +
+            action +
+            location(profitLocation(line)) +
+            '.'
+          );
+        };
         return (
           <section key={requestId} className="request-card">
             <h3>{profitTitle(first)}</h3>
@@ -381,6 +424,9 @@ export function ProfitMovements({
             {first.notes && <p>{first.notes}</p>}
             {votes(first)}
             <p>{approvals.length} de 2 aprobaciones</p>
+            {[...new Set(group.map(nextStep))].map((step) => (
+              <p key={step}>{step}</p>
+            ))}
             <div className="button-row">
               {pending && approvals.length < 2 && !approvals.some(({ by }) => by === actor.id) && (
                 <button
@@ -423,6 +469,7 @@ export function ProfitMovements({
                         <Badge tone={line.status === 'confirmed' ? 'green' : 'orange'}>
                           {shareStatus(line)}
                         </Badge>
+                        <small>{nextStep(line)}</small>
                       </td>
                       <td>{trace(line)}</td>
                       <td>
@@ -562,15 +609,7 @@ export function ProfitMovements({
             key={operation.action}
             fields={
               operation.action === 'deliver'
-                ? [
-                    {
-                      name: 'evidenceId',
-                      label: 'Comprobante',
-                      type: 'photo',
-                      required: true,
-                      requireUpload: true,
-                    },
-                  ]
+                ? deliveryFields
                 : operation.action === 'cancel'
                   ? [{ name: 'note', label: 'Motivo', type: 'textarea', required: true }]
                   : []
@@ -754,15 +793,7 @@ export function CashProfitDeliveries({ blocked }: { blocked: boolean }) {
             {selected.recipientName} · {money(selected.amount)}
           </p>
           <FieldsForm
-            fields={[
-              {
-                name: 'evidenceId',
-                label: 'Comprobante',
-                type: 'photo',
-                required: true,
-                requireUpload: true,
-              },
-            ]}
+            fields={deliveryFields}
             onCancel={() => setSelectedId(undefined)}
             onSubmit={async (values) => {
               await run('deliver', { ...values, transferId: selected.id });

@@ -51,6 +51,17 @@ test('el administrador emite y canjea la cortesía de un vaso combinado completo
     },
   });
   expect((await counted.json()).results[0].status).toBe('accepted');
+  await page.addInitScript(() => {
+    const calls: { filename?: string; type?: string; size?: number; text?: string }[] = [];
+    Object.defineProperty(window, 'couponShareCalls', { value: calls });
+    Object.defineProperty(navigator, 'canShare', { configurable: true, value: () => calls.length === 0 });
+    Object.defineProperty(navigator, 'share', {
+      configurable: true,
+      value: async ({ files, text }: ShareData) => {
+        calls.push({ filename: files?.[0]?.name, type: files?.[0]?.type, size: files?.[0]?.size, text });
+      },
+    });
+  });
   await page.goto('/');
   await page.getByRole('button', { name: 'Administrador', exact: true }).click();
   await page.getByLabel('Correo electrónico').fill('admin@test.invalid');
@@ -67,6 +78,7 @@ test('el administrador emite y canjea la cortesía de un vaso combinado completo
     .getByRole('combobox', { name: 'Tamaño del vaso *', exact: true })
     .selectOption('00000000-0000-4000-8000-000000000016');
   await form.getByRole('combobox', { name: 'Tipo de cortesía *', exact: true }).selectOption('yes');
+  await form.getByLabel('Mensaje para el cliente (opcional)').fill('Disfruta tu cortesía de prueba');
   await form.getByRole('button', { name: 'Generar código de cortesía', exact: true }).click();
   const generated = page.getByRole('dialog');
   await expect(generated.getByRole('heading', { name: 'Cortesía Dexter’s', exact: true })).toBeVisible();
@@ -74,6 +86,28 @@ test('el administrador emite y canjea la cortesía de un vaso combinado completo
   await expect(generated).toContainText('Con licor');
   const code = (await generated.locator('.coupon-preview > strong').textContent())!.trim();
   expect(code).toMatch(/^[A-HJ-NP-Z2-9-]{16,60}$/);
+  await expect(generated.getByRole('img', { name: /QR del cupón/ })).toBeVisible();
+  await generated.getByRole('button', { name: 'Compartir', exact: true }).click();
+  const calls = () =>
+    page.evaluate(() => (window as unknown as { couponShareCalls: unknown[] }).couponShareCalls);
+  await expect
+    .poll(calls)
+    .toEqual([
+      {
+        filename: 'cupon-' + code + '.png',
+        type: 'image/png',
+        size: expect.any(Number),
+        text: expect.stringMatching(/^Disfruta tu cortesía de prueba/),
+      },
+    ]);
+  await generated.getByRole('button', { name: 'Compartir', exact: true }).click();
+  await expect(page.getByText('Este equipo no deja adjuntar el QR. Usa Descargar QR.')).toBeVisible();
+  await expect
+    .poll(async () => (await calls()).at(-1))
+    .toEqual({ text: expect.stringMatching(/^Disfruta tu cortesía de prueba/) });
+  const download = page.waitForEvent('download');
+  await generated.getByRole('button', { name: 'Descargar QR' }).click();
+  expect((await download).suggestedFilename()).toBe('cupon-' + code + '.png');
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.screenshot({
     path: 'test-results/cortesia-generada-' + test.info().project.name + '.png',

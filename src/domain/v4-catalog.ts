@@ -62,6 +62,12 @@ export const defaultCategories: ExpenseCategory[] = [
 export const candies = (state: State) => state.settings[0].v4?.candies ?? defaultCandies;
 export const expenseCategories = (state: State) =>
   state.settings[0].v4?.expenseCategories ?? defaultCategories;
+export function customerGreeting(promotion?: Promotion) {
+  if (promotion?.customerMessage) return promotion.customerMessage;
+  const benefit = promotion?.courtesyOnly ? 'una ' + promotion.name.toLowerCase() : promotion?.name;
+  return '¡Felicidades! Tienes ' + (benefit ?? 'un beneficio') + " en Dexter's Granizados.";
+}
+
 export function promotionMessage(p: Promotion, coupon: Coupon, state: State) {
   const flavors =
     !p.flavorIds.length || state.flavors.filter((f) => f.active).every((f) => p.flavorIds.includes(f.id))
@@ -71,26 +77,13 @@ export function promotionMessage(p: Promotion, coupon: Coupon, state: State) {
     !p.sizeIds.length || state.sizes.filter((s) => s.active).every((s) => p.sizeIds.includes(s.id))
       ? 'todos los tamaños'
       : p.sizeIds.map((id) => state.sizes.find((s) => s.id === id)?.name ?? 'Tamaño').join(', ');
-  const suggested =
-    p.courtesyOnly || p.effect === 'free'
-      ? '🎉 ¡Felicidades! Te regalamos un granizado en Dexter’s. Muéstranos este código y escoge tu sabor favorito 🍧'
-      : p.versus
-        ? '⚔ ' +
-          state.flavors.find((f) => f.id === p.versus!.a)?.name +
-          ' vs ' +
-          state.flavors.find((f) => f.id === p.versus!.b)?.name +
-          ': pide uno de los dos y disfruta el beneficio.'
-        : p.effect === 'nxm'
-          ? '👯 Trae a tus amigos: llevan ' + p.take + ' granizados y pagan ' + p.pay + '.'
-          : p.effect === 'upgrade'
-            ? '⬆ Pide tu granizado y te lo damos un tamaño más grande.'
-            : 'Disfruta nuestro precio especial en Dexter’s.';
   const schedule =
     (p.limitedSchedule ?? (p.days.length > 0 || p.startTime !== '00:00' || p.endTime !== '23:59'))
       ? ' · ' + p.startTime + '–' + p.endTime + ' Colombia'
       : '';
   return (
-    (p.shareText?.trim() || suggested) +
+    customerGreeting(p) +
+    (!p.customerMessage && p.shareText?.trim() ? '\n' + p.shareText.trim() : '') +
     '\nCódigo: ' +
     coupon.code +
     '\n' +

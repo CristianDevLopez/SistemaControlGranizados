@@ -1,0 +1,72 @@
+import QRCode from 'qrcode';
+
+export async function couponImage(code: string, greeting: string, benefit: string, expiry: string) {
+  const qr = document.createElement('canvas');
+  await QRCode.toCanvas(qr, code, { width: 432, margin: 4, errorCorrectionLevel: 'M' });
+
+  const canvas = document.createElement('canvas');
+  const context = canvas.getContext('2d');
+  if (!context) throw new Error('No se pudo dibujar el QR.');
+
+  const width = 720;
+  const wrap = (value: string, font: string) => {
+    context.font = font;
+    const lines: string[] = [];
+    let line = '';
+    for (const word of value.split(/\s+/u)) {
+      const candidate = line ? line + ' ' + word : word;
+      if (context.measureText(candidate).width <= width - 96) {
+        line = candidate;
+        continue;
+      }
+      if (line) lines.push(line);
+      line = '';
+      for (const character of word) {
+        if (context.measureText(line + character).width > width - 96) {
+          lines.push(line);
+          line = '';
+        }
+        line += character;
+      }
+    }
+    if (line) lines.push(line);
+    return lines;
+  };
+
+  const font = '30px system-ui, sans-serif';
+  const greetings = wrap(greeting, font);
+  const benefits = wrap(benefit, font);
+  canvas.width = width;
+  canvas.height = 734 + (greetings.length + benefits.length) * 42;
+  context.fillStyle = '#fff';
+  context.fillRect(0, 0, width, canvas.height);
+  context.fillStyle = '#142c29';
+  context.textAlign = 'center';
+  context.font = 'bold 40px system-ui, sans-serif';
+  context.fillText("Dexter's Granizados", width / 2, 68);
+
+  let y = 126;
+  context.font = font;
+  for (const line of greetings) {
+    context.fillText(line, width / 2, y);
+    y += 42;
+  }
+  context.drawImage(qr, (width - qr.width) / 2, y, qr.width, qr.height);
+  y += qr.height + 36;
+  context.font = 'bold 38px system-ui, sans-serif';
+  context.fillText(code, width / 2, y);
+  y += 55;
+  context.font = font;
+  for (const line of benefits) {
+    context.fillText(line, width / 2, y);
+    y += 42;
+  }
+  context.fillText('Vence ' + expiry, width / 2, y + 12);
+
+  return new Promise<File>((resolve, reject) => {
+    canvas.toBlob((blob) => {
+      if (blob) resolve(new File([blob], 'cupon-' + code + '.png', { type: 'image/png' }));
+      else reject(new Error('No se pudo guardar el QR.'));
+    }, 'image/png');
+  });
+}

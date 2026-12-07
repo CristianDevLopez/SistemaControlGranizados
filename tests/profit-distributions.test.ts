@@ -88,7 +88,15 @@ test('reparte noviembre desde Gallo banco con dos admins, comprobante y débito 
   expect(() => distribution(state, deliver, gallo, deliveredAt)).toThrow(/dos aprobaciones/);
   state = distribution(state, { action: 'approve', requestId }, gallo).state;
   expect(() => distribution(state, deliver, daniel, deliveredAt)).toThrow(/custodio/);
-  expect(() => distribution(state, { ...deliver, evidenceId: undefined }, gallo, deliveredAt)).toThrow();
+  const optional = distribution(
+    state,
+    { ...deliver, evidenceId: undefined, note: 'Entrega sin foto' },
+    gallo,
+    deliveredAt,
+  ).state;
+  expect(optional.transfers[0].evidenceId).toBeUndefined();
+  expect(optional.transfers[0].profitShare?.deliveryNote).toBe('Entrega sin foto');
+  expect(locationBalance(optional, ids.location)).toBe(1700000);
   expect(() =>
     distribution(
       { ...state, attachments: state.attachments.map((photo) => ({ ...photo, status: 'pending' })) },

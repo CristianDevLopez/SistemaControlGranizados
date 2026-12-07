@@ -244,6 +244,7 @@ export interface Field {
   required?: boolean;
   value?: unknown;
   hint?: string;
+  maxLength?: number;
   min?: number;
   max?: number;
   step?: string;
@@ -342,7 +343,7 @@ export function FieldsForm({
             {f.type === 'textarea' ? (
               <textarea
                 required={f.required}
-                maxLength={1500}
+                maxLength={f.maxLength ?? 1500}
                 value={values[f.name]}
                 onChange={(e) => change(f, e.target.value)}
               />

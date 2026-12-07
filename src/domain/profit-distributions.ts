@@ -244,14 +244,21 @@ export function applyProfitDistribution(
     );
     if (!line.profitShare.returnsFunds)
       assert(line.amount <= source.balance, 'El monto supera el saldo actual del origen.');
-    const proof = evidence(command.payload.evidenceId);
     assert(
-      state.attachments.some(
-        (photo) => photo.id === proof && photo.by === actor.id && photo.status === 'uploaded',
-      ),
-      'Sube el comprobante antes de registrar el movimiento.',
+      note === undefined || (typeof note === 'string' && note.length <= 1000),
+      'La nota admite hasta 1000 caracteres.',
     );
-    line.evidenceId = proof;
+    if (command.payload.evidenceId !== undefined && command.payload.evidenceId !== '') {
+      const proof = evidence(command.payload.evidenceId);
+      assert(
+        state.attachments.some(
+          (photo) => photo.id === proof && photo.by === actor.id && photo.status === 'uploaded',
+        ),
+        'Sube el comprobante antes de registrar el movimiento.',
+      );
+      line.evidenceId = proof;
+    }
+    if (typeof note === 'string' && note.trim()) line.profitShare.deliveryNote = note.trim();
     line.executedAt = at;
     line.executedBy = actor.id;
     if (source.shift && !line.profitShare.returnsFunds) line.executionShiftId = source.shift.id;
