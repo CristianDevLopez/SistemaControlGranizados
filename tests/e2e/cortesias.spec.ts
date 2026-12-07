@@ -90,16 +90,14 @@ test('el administrador emite y canjea la cortesía de un vaso combinado completo
   await generated.getByRole('button', { name: 'Compartir', exact: true }).click();
   const calls = () =>
     page.evaluate(() => (window as unknown as { couponShareCalls: unknown[] }).couponShareCalls);
-  await expect
-    .poll(calls)
-    .toEqual([
-      {
-        filename: 'cupon-' + code + '.png',
-        type: 'image/png',
-        size: expect.any(Number),
-        text: expect.stringMatching(/^Disfruta tu cortesía de prueba/),
-      },
-    ]);
+  await expect.poll(calls).toEqual([
+    {
+      filename: 'cupon-' + code + '.png',
+      type: 'image/png',
+      size: expect.any(Number),
+      text: expect.stringMatching(/^Disfruta tu cortesía de prueba/),
+    },
+  ]);
   await generated.getByRole('button', { name: 'Compartir', exact: true }).click();
   await expect(page.getByText('Este equipo no deja adjuntar el QR. Usa Descargar QR.')).toBeVisible();
   await expect

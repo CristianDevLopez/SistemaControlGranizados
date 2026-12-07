@@ -36,7 +36,9 @@ const dialog = (page: Page) => page.getByRole('dialog');
 const profitTable = (page: Page) =>
   page.getByRole('table', { name: 'Reparto de utilidades · Noviembre 2026' });
 const partner = (page: Page, person: string) =>
-  profitTable(page).getByRole('row').filter({ hasText: person });
+  profitTable(page)
+    .getByRole('row')
+    .filter({ has: page.getByRole('cell', { name: person, exact: true }) });
 
 async function approve(page: Page) {
   await page.getByRole('button', { name: 'Revisar y aprobar' }).click();
