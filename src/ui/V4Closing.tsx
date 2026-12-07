@@ -12,7 +12,7 @@ import { ShiftAuthorization } from './ShiftAuthorization.tsx';
 import { canApproveTurnCorrection } from '../domain/turn-correction.ts';
 import type { Command, Count } from '../domain/types.ts';
 import { useApp } from '../lib/store.tsx';
-import { FieldsForm, Modal, date, localDateTime, money, utc, type Field } from './components.tsx';
+import { FieldsForm, Modal, date, localDateTime, money, stateNames, utc, type Field } from './components.tsx';
 import { parseMoney } from '../lib/money.ts';
 
 export function V4Closing({
@@ -729,7 +729,7 @@ export function V4Closing({
       {shift.v4Reviews?.map((v) => (
         <details key={v.id}>
           <summary>
-            Versión {v.version} · {v.status} · {date(v.at)}
+            Versión {v.version} · {stateNames[v.status]} · {date(v.at)}
           </summary>
           <p>
             {v.notes} · {profiles.find((p) => p.id === v.by)?.name}
