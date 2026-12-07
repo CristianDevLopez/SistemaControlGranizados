@@ -128,7 +128,8 @@ test('V64-12/13 · Hoy de administrador, aviso de Pedido y edición y archivo co
   await expect(page.getByText('Ventas de hoy', { exact: true })).toBeVisible();
   await expect(page.getByText('Ticket promedio', { exact: true })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Acumulado mensual' })).toBeVisible();
-  await expect(page.getByRole('img', { name: 'Comparación de vasos vendidos por hora' })).toBeVisible();
+  await expect(page.getByText('Vasos por hora', { exact: true })).toHaveCount(0);
+  await expect(page.getByText('Ver cantidades por hora', { exact: true })).toHaveCount(0);
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.getByRole('button', { name: 'Ver Pedido', exact: true }).click();
   await expect(page.getByRole('tab', { name: 'Pedido', exact: true })).toHaveAttribute(
@@ -172,7 +173,8 @@ test('V64-12 · Hoy de caja muestra cantidades y omite importes, metas en pesos 
   await nav(page, 'Hoy');
   await expect(page.getByText('Vasos vendidos hoy', { exact: true })).toBeVisible();
   await expect(page.getByText('2 vasos vendidos esta semana.')).toBeVisible();
-  await expect(page.getByRole('img', { name: 'Comparación de vasos vendidos por hora' })).toBeVisible();
+  await expect(page.getByText('Vasos por hora', { exact: true })).toHaveCount(0);
+  await expect(page.getByText('Ver cantidades por hora', { exact: true })).toHaveCount(0);
   await expect(page.getByText('Ticket promedio', { exact: true })).toHaveCount(0);
   await expect(page.getByText('Ventas de hoy', { exact: true })).toHaveCount(0);
   await expect(page.getByText('Acumulado mensual', { exact: true })).toHaveCount(0);
@@ -180,4 +182,15 @@ test('V64-12 · Hoy de caja muestra cantidades y omite importes, metas en pesos 
   const data = (await snapshot(request, cashier)).state;
   expect(data.goals).toEqual([]);
   expect(Object.keys(data.todayCups!)).toEqual(['days', 'weeklyGoals']);
+});
+
+test('Revisiones muestra las dos tarjetas de coincidencia cuando el período no tiene conteos', async ({
+  page,
+}) => {
+  await login(page, true);
+  await nav(page, 'Revisiones');
+  const cards = page.locator('.first-count-cards');
+  await expect(cards.getByRole('heading', { name: 'Aperturas' })).toBeVisible();
+  await expect(cards.getByRole('heading', { name: 'Cierres' })).toBeVisible();
+  await expect(cards.getByText('Sin conteos en el período')).toHaveCount(2);
 });
