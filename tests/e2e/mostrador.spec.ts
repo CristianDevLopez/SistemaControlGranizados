@@ -54,12 +54,23 @@ test('el cajero registra un paquete con un toque desde el aviso de vasos', async
     .poll(async () => {
       const { state } = await cashierCommands(request);
       const size = state.sizes.find((item) => item.ounces === 12)!;
+      const adminResponse = await request.get('http://127.0.0.1:5180/dexter/snapshot', {
+        headers: {
+          authorization: 'Bearer ' + ids.admin,
+          'x-device-id': ids.remote,
+          'x-device-token': 'test-device-token',
+        },
+      });
+      const adminState: Snapshot = await adminResponse.json();
       return {
-        unidades: state.packages.filter((pack) => pack.sizeId === size.id).map((pack) => pack.units),
+        paquetes: state.packages.filter((pack) => pack.sizeId === size.id).length,
+        unidades: adminState.state.stock
+          .filter((item) => item.article === 'cup:' + size.id && item.reason === 'open_package')
+          .map((item) => item.quantity),
         sinVasos: state.cupsOutOfStock?.['cup:' + size.id],
       };
     })
-    .toEqual({ unidades: [20], sinVasos: false });
+    .toEqual({ paquetes: 1, unidades: [20], sinVasos: false });
 });
 async function nav(page: Page, name: string) {
   await expect(page.locator('.app-shell')).toBeVisible();
