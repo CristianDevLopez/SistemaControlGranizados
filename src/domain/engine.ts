@@ -1837,6 +1837,21 @@ function applyCommandCore(
       if (p.liquidTolerance !== undefined)
         settings.liquidTolerance =
           p.liquidTolerance === null ? null : quantity(p.liquidTolerance, 'Tolerancia', 1, true);
+      if (p.firstCountWarning !== undefined || p.firstCountGood !== undefined) {
+        const warning = quantity(
+          p.firstCountWarning ?? settings.firstCountWarning ?? 70,
+          'Umbral amarillo',
+          100,
+          true,
+        );
+        const good = quantity(p.firstCountGood ?? settings.firstCountGood ?? 90, 'Umbral verde', 100, true);
+        assert(
+          Number.isInteger(warning) && Number.isInteger(good) && warning < good,
+          'El umbral amarillo debe ser un entero menor que el verde.',
+        );
+        settings.firstCountWarning = warning;
+        settings.firstCountGood = good;
+      }
       if (p.liquidBagWindow !== undefined) {
         const value = quantity(p.liquidBagWindow, 'Bolsas por revisión de líquido', 100);
         assert(Number.isInteger(value), 'El número de bolsas debe ser entero.');

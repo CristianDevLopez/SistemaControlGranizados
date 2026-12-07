@@ -188,7 +188,13 @@ export function Settings() {
       return sub === 'supplies'
         ? name === 'cupPackageUnits'
         : sub === 'tolerances'
-          ? ['liquidTolerance', 'liquidBagWindow', 'baseline'].includes(name)
+          ? [
+              'liquidTolerance',
+              'liquidBagWindow',
+              'baseline',
+              'firstCountWarning',
+              'firstCountGood',
+            ].includes(name)
           : false;
     if (tab === 'purchases')
       return sub === 'limits' ? name === 'expenseLimit' : !settings.v4Enabled && name === 'expenseCategories';
@@ -504,6 +510,22 @@ export function Settings() {
                     hint: 'Se aplica a las bolsas terminadas para señalar sobrantes sin explicar.',
                   },
                   {
+                    name: 'firstCountWarning',
+                    label: 'Coincidencia de conteos: amarillo desde (%)',
+                    type: 'number',
+                    min: 0,
+                    max: 99,
+                    required: true,
+                  },
+                  {
+                    name: 'firstCountGood',
+                    label: 'Coincidencia de conteos: verde desde (%)',
+                    type: 'number',
+                    min: 1,
+                    max: 100,
+                    required: true,
+                  },
+                  {
                     name: 'liquidBagWindow',
                     label: 'Bolsas terminadas por sabor para calcular la diferencia',
                     type: 'number',
@@ -562,6 +584,8 @@ export function Settings() {
                 closingChecklist: (settings.closingChecklist ?? []).join('\n'),
                 liquidTolerance: settings.liquidTolerance === null ? '' : settings.liquidTolerance * 100,
                 liquidBagWindow: settings.liquidBagWindow ?? DEFAULT_LIQUID_BAG_WINDOW,
+                firstCountWarning: settings.firstCountWarning ?? 70,
+                firstCountGood: settings.firstCountGood ?? 90,
               }}
               submit="Publicar configuración"
               onSubmit={async (v) => {

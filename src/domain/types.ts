@@ -62,6 +62,8 @@ export interface Settings {
   bagOunces: number;
   liquidTolerance: number | null;
   liquidBagWindow?: number;
+  firstCountWarning?: number;
+  firstCountGood?: number;
   syncWarningMinutes: number;
   skipOpeningCount: boolean;
   baseline: boolean;
