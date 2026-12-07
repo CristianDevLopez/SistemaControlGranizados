@@ -140,6 +140,99 @@ for (const adjust of [true, false]) {
     expect(final.cashierId).toBe(cashier.id);
   });
 }
+test('V65-17 corrige dos hallazgos del turno con una sola aprobación desde Para mí', async ({
+  page,
+  request,
+  browser,
+}) => {
+  const state = (await snapshot(request)).state as State;
+  const shift = state.shifts.find((row) => row.id === ids.shift)!;
+  const size = state.sizes.find((row) => row.ounces === 12)!;
+  const preview = visibleClosingPreview(state, shift);
+  const items = Object.fromEntries(visibleClosingArticles(state, shift).map(({ id }) => [id, 0]));
+  let countId = '';
+  for (const attempt of [1, 2]) {
+    const counted = await execute(
+      request,
+      'submit_blind_count',
+      {
+        kind: 'closing',
+        shiftId: shift.id,
+        attempt,
+        blind: true,
+        closingCountMode: shift.closingCountMode,
+        preview,
+        cash: preview.expectedCash,
+        items: { ...items, [`cup:${size.id}`]: 19 },
+      },
+      cashier,
+    );
+    countId = counted.referenceId;
+  }
+  await execute(
+    request,
+    'submit_closing',
+    {
+      shiftId: shift.id,
+      countId,
+      retained: 20000,
+      sent: 0,
+      verified: true,
+      cashTotal: 0,
+      transferTotal: 0,
+    },
+    cashier,
+  );
+  await login(page);
+  await nav(page, 'Turnos');
+  await page.getByRole('button', { name: /^Ver turno/ }).click();
+  const closing = page.getByRole('dialog', { name: 'Revisión del cierre', exact: true });
+  await closing.getByRole('button', { name: 'Corregir este turno', exact: true }).click();
+  const wizard = page.getByRole('dialog', { name: 'Corregir este turno', exact: true });
+  await wizard.getByLabel('¿Qué pasó?').selectOption('opening_add');
+  await wizard.getByLabel('Paquete o bolsa').selectOption(`package:${size.id}`);
+  await wizard.getByLabel('Cuántos').fill('1');
+  await wizard.getByRole('button', { name: 'Agregar otra cosa' }).click();
+  await wizard.getByLabel('¿Qué pasó?').last().selectOption('shortage');
+  await wizard.getByLabel(/^Artículo/).selectOption(`cup:${size.id}`);
+  await wizard.getByLabel(/^Cantidad/).fill('1');
+  await wizard.getByLabel('¿Se puede recuperar?').selectOption('no');
+  await wizard.getByLabel('Nota de lo ocurrido').fill('Se abrió un paquete y faltó un vaso.');
+  await expect(wizard.getByRole('columnheader', { name: 'Inventario de hoy' })).toBeVisible();
+  await expect(wizard.getByText(/vasos servidos con licor/)).toBeVisible();
+  await wizard.getByRole('button', { name: 'Enviar para aprobación' }).click();
+  await expect(wizard).toHaveCount(0);
+  await expect(closing.getByText(/Pendiente de otro administrador/)).toBeVisible();
+  await expect(closing.getByRole('button', { name: 'Aprobar propuesta', exact: true })).toHaveCount(0);
+
+  const context = await browser.newContext({ viewport: page.viewportSize() ?? undefined });
+  try {
+    const reviewer = await context.newPage();
+    await login(reviewer, 'other@test.invalid');
+    await nav(reviewer, 'Revisiones');
+    await reviewer.getByRole('button', { name: /^Para mí · [1-9]/ }).click();
+    await reviewer.getByRole('button', { name: 'Aprobar propuesta', exact: true }).click();
+    const review = reviewer.getByRole('dialog', { name: 'Revisión del cierre', exact: true });
+    await review.getByLabel(/^Motivo/).fill('Verifiqué los dos hallazgos.');
+    await review.getByRole('button', { name: 'Aprobar propuesta', exact: true }).click();
+    await expect(review.getByText(/Versión 1 · Aprobado/)).toBeVisible();
+    const final = (await snapshot(request)).state as State;
+    expect(final.shifts.find((row) => row.id === shift.id)?.v4Reviews).toMatchObject([
+      { status: 'approved', by: admin.id, reviewedBy: other.id },
+    ]);
+    expect(final.packages.filter((row) => row.shiftId === shift.id && row.sizeId === size.id)).toHaveLength(
+      1,
+    );
+    expect(final.requests.find((row) => row.merma?.article === `cup:${size.id}`)?.merma).toMatchObject({
+      quantity: 1,
+      saleValue: size.alcoholPrice,
+      state: 'lost',
+    });
+  } finally {
+    await context.close();
+  }
+});
+
 test('el admin configura dulces, consulta presentaciones, busca insumos y exporta un rango colombiano', async ({
   page,
   request,
