@@ -94,6 +94,8 @@ createServer(async (req, res) => {
         await backend.db.query('update public.settings set data=data||$1', [
           { v4Enabled: true, v4: { lossDays: 30, candyTolerance: 0.1, lowStockDays: 3 } },
         ]);
+      for (const expense of options.historicalExpenses ?? [])
+        await backend.db.query('insert into public.expenses(id,data) values($1,$2)', [expense.id, expense]);
       if (options.v63 === true) {
         const loaded = await backend.load(),
           state = loaded.state,
