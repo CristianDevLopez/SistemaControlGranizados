@@ -4,7 +4,7 @@ import { stockBalances } from '../src/domain/engine.ts';
 import { tankReadingHistory } from '../src/domain/tank-reading-history.ts';
 import { captureMorningReadings } from '../src/domain/v5-inventory.ts';
 import type { Count, State } from '../src/domain/types.ts';
-import { admin, cashier, fixture, ids, NOW, other, run } from './support/fixture.ts';
+import { admin, approveChange, cashier, fixture, ids, NOW, other, run } from './support/fixture.ts';
 
 const measuredAt = '2026-10-23T15:00:00.000Z';
 const alertAt = '2026-10-23T14:30:00.000Z';
@@ -110,6 +110,55 @@ it('sugiere un paquete con +19 vasos o saldo negativo, y respeta el margen ante 
   expect(cupPackageHints(state, cupCount(state, 19, -1))).toMatchObject([{ packages: 1, residualCups: -1 }]);
   expect(cupPackageHints(state, cupCount(state, 16, -1))).toEqual([]);
   expect(cupPackageHints(state, cupCount(state, 2, 0, -2))).toMatchObject([{ packages: 1 }]);
+});
+
+it('la pista de apertura registra el paquete al turno anterior y aplica el saldo físico una sola vez', () => {
+  const state = fixture();
+  state.settings[0].v4Enabled = true;
+  state.settings[0].cupPackageUnits = 20;
+  const size = state.sizes.find((item) => item.ounces === 12)!;
+  const cup = 'cup:' + size.id;
+  const pack = 'package:' + size.id;
+  const prior = { ...state.shifts[0], id: crypto.randomUUID(), status: 'closed' as const, closedAt: alertAt };
+  state.shifts.unshift(prior);
+  state.shifts[1].requestedAt = measuredAt;
+  const count: Count = {
+    ...cupCount(state, 20, -1),
+    kind: 'opening',
+    items: { [cup]: 20, [pack]: 3 },
+    expectedItems: { [cup]: 0, [pack]: 4 },
+    cash: 20000,
+    expectedCash: 20000,
+  };
+  state.counts.push(count);
+  state.shifts[1].blindOpening = { status: 'review', countIds: [count.id], reviewReason: 'differences' };
+  state.shifts[1].openingCountId = count.id;
+  state.stock.push({
+    id: crypto.randomUUID(),
+    eventId: crypto.randomUUID(),
+    at: alertAt,
+    by: admin.id,
+    article: pack,
+    quantity: 4,
+    reason: 'initial',
+    referenceId: prior.id,
+  });
+  const proposal = run(
+    state,
+    'review_blind_opening',
+    {
+      shiftId: ids.shift,
+      action: 'approve_count',
+      resolution: 'count_error',
+      notes: 'Paquete abierto antes de terminar el turno anterior',
+      openPackageHints: [size.id],
+    },
+    admin,
+  );
+  expect(proposal.state.packages).toHaveLength(0);
+  const applied = approveChange(proposal).state;
+  expect(applied.packages).toMatchObject([{ shiftId: prior.id, openedAt: alertAt, sizeId: size.id }]);
+  expect(stockBalances(applied)).toMatchObject({ [cup]: 20, [pack]: 3 });
 });
 
 it.each([false, true])(
