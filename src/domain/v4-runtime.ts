@@ -238,26 +238,20 @@ export function applyV4OrderCandy(before: State, ctx: V4Context) {
   }
 }
 
-export function finishV4(
-  before: State,
-  state: State,
-  command: Command,
-  actor: Actor,
-  at: string,
-  candyAlreadyApplied = false,
-) {
+export function finishV4(before: State, state: State, command: Command, actor: Actor, at: string) {
+  const staged =
+    command.type === 'v4' && command.payload.action === 'closing_resolve' && command.payload.approve === true
+      ? before.shifts.find((shift) => shift.id === command.payload.shiftId)?.v4Reviews?.at(-1)
+      : undefined;
   if (
     !state.settings[0].v4Enabled ||
     before.audit.some((a) => a.eventId === command.id) ||
     (command.type === 'v4' && command.payload.action === 'sync_reregister') ||
-    (command.type === 'v4' &&
-      command.payload.action === 'closing_resolve' &&
-      command.payload.approve === true &&
-      !!before.shifts.find((shift) => shift.id === command.payload.shiftId)?.v4Reviews?.at(-1)?.stagedCommand)
+    (staged?.stagedCommand && !staged.turnCorrection)
   )
     return;
   const ctx = { state, command, actor, at };
-  if (!candyAlreadyApplied) applyV4OrderCandy(before, ctx);
+  if (!staged?.turnCorrection) applyV4OrderCandy(before, ctx);
   for (const request of state.requests.filter(
     (r) =>
       r.reportedLoss &&
@@ -558,7 +552,9 @@ export function finishV4(
     const audit = state.audit.find((a) => a.eventId === command.id);
     if (audit) {
       const proposal = state.shifts.find((s) => s.id === command.payload.shiftId)?.v4Reviews?.at(-1);
-      audit.detail = String(command.payload.action) + ' · ' + String(command.payload.notes ?? '');
+      audit.detail = proposal?.turnCorrection
+        ? `Corrección de turno · ${proposal.status === 'approved' ? 'Aprobada' : proposal.status === 'rejected' ? 'Rechazada' : 'Pendiente'}`
+        : String(command.payload.action) + ' · ' + String(command.payload.notes ?? '');
       audit.change = {
         kind: 'v4',
         label: proposal ? 'Cierre · versión ' + proposal.version : 'Conciliación de merma',
@@ -566,9 +562,18 @@ export function finishV4(
           ? { conteoEmpleado: state.counts.find((c) => c.id === proposal.employeeCountId) }
           : null,
         after: proposal
-          ? { conteo: proposal.count, correcciones: proposal.corrections, estado: proposal.status }
+          ? {
+              conteo: proposal.count,
+              correcciones: proposal.corrections,
+              estado: proposal.status,
+              ...(proposal.turnCorrection && { resumen: proposal.turnCorrection }),
+            }
           : null,
-        proposedBy: { by: proposal?.by ?? actor.id, name: actor.name, at: proposal?.at ?? at },
+        proposedBy: {
+          by: proposal?.by ?? actor.id,
+          name: proposal?.proposedName ?? actor.name,
+          at: proposal?.at ?? at,
+        },
         votes: proposal?.reviewedBy
           ? [{ by: proposal.reviewedBy, name: actor.name, at: proposal.reviewedAt! }]
           : [],

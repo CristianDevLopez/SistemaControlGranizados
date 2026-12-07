@@ -144,6 +144,7 @@ function TurnCorrection({
   const entry = (row: Row, current = values) => {
     const payment = String(read(row, 'payment', current) ?? '');
     const date = read(row, 'at', current);
+    const unitPrice = read(row, 'unitPrice', current);
     return {
       kind: read(row, 'kind', current),
       article: read(row, 'article', current),
@@ -153,7 +154,7 @@ function TurnCorrection({
       lineId: read(row, 'lineId', current),
       sizeId: read(row, 'sizeId', current),
       flavorIds: read(row, 'flavorIds', current),
-      unitPrice: read(row, 'unitPrice', current) || undefined,
+      unitPrice: unitPrice === '' ? undefined : (unitPrice ?? undefined),
       alcohol: read(row, 'alcohol', current) === 'alcohol',
       method: payment ? (payment === 'cash' ? 'cash' : 'transfer') : undefined,
       accountId: payment.startsWith('transfer:') ? payment.slice(9) : undefined,
