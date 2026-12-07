@@ -10,6 +10,7 @@ import {
   payrollRate,
   payrollReviewAllowed,
   scheduledPayrollLines,
+  validatePayroll,
   type PayrollDay,
   type PayrollLine,
   type PayrollLiquidation,
@@ -49,7 +50,16 @@ function usePayrollActions() {
     setBusy(true);
     setError('');
     try {
-      const result = await app.run('payroll', { action, ...payload }, { onlineOnly: true });
+      const { actor, state, profiles, serverAt } = app.data!;
+      const input = { action, ...payload };
+      validatePayroll(
+        state,
+        input,
+        { ...actor, online: app.online },
+        serverAt ?? new Date().toISOString(),
+        profiles,
+      );
+      const result = await app.run('payroll', input, { onlineOnly: true });
       app.toast(result.message);
       done?.();
     } catch (issue) {
@@ -58,7 +68,7 @@ function usePayrollActions() {
       setBusy(false);
     }
   };
-  return { act, busy, disabled: busy || !app.online, error };
+  return { act, disabled: busy || !app.online, error };
 }
 
 function ErrorMessage({ error }: { error: string }) {
@@ -563,7 +573,8 @@ export function PayrollApproval({ liquidation }: { liquidation: PayrollLiquidati
           </div>
         ))}
       </details>
-      {allowed ? (
+      {!allowed && <p>Espera la decisión de otro administrador que pueda autorizar el pago.</p>}
+      {actor.role === 'admin' && liquidation.status === 'pending' && liquidation.by !== actor.id && (
         <div className="fields-form">
           {rejecting && (
             <label className="field">
@@ -572,18 +583,20 @@ export function PayrollApproval({ liquidation }: { liquidation: PayrollLiquidati
             </label>
           )}
           <div className="button-row">
-            <button
-              className="button primary"
-              disabled={disabled}
-              onClick={() =>
-                void act('approve', {
-                  liquidationId: liquidation.id,
-                  version: liquidation.version,
-                })
-              }
-            >
-              Aprobar y registrar pago
-            </button>
+            {allowed && (
+              <button
+                className="button primary"
+                disabled={disabled}
+                onClick={() =>
+                  void act('approve', {
+                    liquidationId: liquidation.id,
+                    version: liquidation.version,
+                  })
+                }
+              >
+                Aprobar y registrar pago
+              </button>
+            )}
             <button
               className="button secondary"
               disabled={disabled || (rejecting && !reason.trim())}
@@ -597,8 +610,6 @@ export function PayrollApproval({ liquidation }: { liquidation: PayrollLiquidati
             </button>
           </div>
         </div>
-      ) : (
-        <p>Espera la decisión de otro administrador que pueda autorizar el pago.</p>
       )}
       <ErrorMessage error={error} />
     </article>

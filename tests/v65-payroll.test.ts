@@ -1,6 +1,7 @@
 import { expect, test } from 'vitest';
 import { dashboardData } from '../src/domain/dashboard.ts';
 import { applyCommand, cashExpected, locationBalance, redactState } from '../src/domain/engine.ts';
+import { outlaysByOrigin } from '../src/domain/financial-month.ts';
 import { payrollData, payrollProposal } from '../src/domain/payroll.ts';
 import type { Actor, Command, Result, State } from '../src/domain/types.ts';
 import { payrollExportRows } from '../src/lib/payroll-files.ts';
@@ -98,6 +99,8 @@ test('el pago sale al aprobar y los costos y exportes siguen los días trabajado
   ]);
   expect(dashboardData(state, { from, to: '2026-12-31', shiftId: '' }).expenses).toBe(35000);
   expect(dashboardData(state, { from: '2027-01-01', to, shiftId: '' }).expenses).toBe(100000);
+  expect(outlaysByOrigin(state, '2026-12')[0]?.expenses).toBe(35000);
+  expect(outlaysByOrigin(state, '2027-01')[0]?.expenses).toBe(100000);
   expect(
     v4ExportRows(state, { from, to: '2026-12-31' }).gastos_clasificados.map((row) => row.amount),
   ).toEqual([5000, 30000]);
