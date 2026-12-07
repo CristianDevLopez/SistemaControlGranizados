@@ -182,8 +182,12 @@ export function TurnReview({
           type: 'select',
           required: true,
           options: [
-            { value: 'previous_shortage', label: 'Faltó desde el turno anterior' },
-            { value: 'count_error', label: 'El conteo de apertura estaba mal' },
+            { value: 'previous_shortage', label: 'Faltó en el turno anterior: crear la pérdida a ese turno' },
+            {
+              value: 'count_error',
+              label:
+                'Dejar el inventario en lo contado, sin pérdidas (algo se abrió sin registrar o se contó mal antes)',
+            },
           ],
         },
         {
@@ -214,6 +218,7 @@ export function TurnReview({
               'Cruzar sobrante de ' +
               (openingCount.itemLabels?.[article] ?? article) +
               ' con pérdida abierta (opcional)',
+            hint: 'Úsalo solo si lo que sobra es algo que antes se dio por perdido.',
             type: 'select',
             options: state.requests
               .filter((r) => r.merma?.article === article && ['open', 'partial'].includes(r.merma.state))
