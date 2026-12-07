@@ -5,6 +5,7 @@ import { canCorrectTurn, previewTurnCorrection } from '../domain/turn-correction
 import { purchaseAdjustedCount } from '../domain/expense-correction.ts';
 import type { Command, Shift } from '../domain/types.ts';
 import type { ClosingProposal } from '../domain/v4-types.ts';
+import { parseMoney } from '../lib/money.ts';
 import { useApp } from '../lib/store.tsx';
 import { FieldsForm, Modal, localDateTime, money, utc, type Field } from './components.tsx';
 
@@ -144,17 +145,19 @@ function TurnCorrection({
   const entry = (row: Row, current = values) => {
     const payment = String(read(row, 'payment', current) ?? '');
     const date = read(row, 'at', current);
-    const unitPrice = read(row, 'unitPrice', current);
+    const article = read(row, 'article', current);
+    const enteredQuantity = read(row, 'quantity', current);
+    const amount = article === 'cash' ? parseMoney(enteredQuantity) : Number(enteredQuantity);
     return {
       kind: read(row, 'kind', current),
-      article: read(row, 'article', current),
-      quantity: read(row, 'quantity', current),
+      article,
+      quantity: amount,
       at: date ? utc(String(date)) : undefined,
       orderId: read(row, 'orderId', current),
       lineId: read(row, 'lineId', current),
       sizeId: read(row, 'sizeId', current),
       flavorIds: read(row, 'flavorIds', current),
-      unitPrice: unitPrice === '' ? undefined : (unitPrice ?? undefined),
+      unitPrice: parseMoney(read(row, 'unitPrice', current)) ?? undefined,
       alcohol: read(row, 'alcohol', current) === 'alcohol',
       method: payment ? (payment === 'cash' ? 'cash' : 'transfer') : undefined,
       accountId: payment.startsWith('transfer:') ? payment.slice(9) : undefined,
