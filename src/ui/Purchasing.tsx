@@ -11,6 +11,7 @@ import { ExpenseApproval } from './ExpenseApproval.tsx';
 import { ExpenseCorrectionActions, ExpenseSplitDetails } from './ExpenseCorrections.tsx';
 import { purchaseForExpense } from '../domain/expense-correction.ts';
 import { recordBusinessDate } from '../domain/operating-day.ts';
+import { isPayrollCategory, payrollAccruals } from '../domain/payroll.ts';
 import { financialMonth, paymentOrigin } from '../domain/financial-month.ts';
 import { canLinkLogistics, expenseParts } from '../domain/expense-parts.ts';
 import { LogisticsPanel } from './LogisticsPanel.tsx';
@@ -53,23 +54,29 @@ export function Purchasing({ initial }: { initial?: { month: string; origin: str
         (expense) => shipment.expenseId === expense.id || shipment.id === expense.shipmentId,
       ),
   );
-  const monthlyExpenses = state.expenses.filter(
-    (record) => !admin || recordBusinessDate(state, record).startsWith(month),
-  );
+  const monthlyExpenses = state.expenses.flatMap((record) => {
+    if (!admin) return [{ record, amount: record.amount }];
+    const accruals = payrollAccruals(record, recordBusinessDate(state, record)).filter(({ date }) =>
+      date.startsWith(month),
+    );
+    return accruals.length
+      ? [{ record, amount: accruals.reduce((sum, day) => sum + day.expense.amount, 0) }]
+      : [];
+  });
   const origins = new Map(
-    monthlyExpenses.map((record) => {
+    monthlyExpenses.map(({ record }) => {
       const payment = paymentOrigin(state, record);
       return [payment.id, payment.label];
     }),
   );
-  const classes = monthlyExpenses.flatMap((record) =>
+  const classes = monthlyExpenses.flatMap(({ record }) =>
     expenseParts(state, record).map((part) => part.classification),
   );
   const visibleExpenses = monthlyExpenses
-    .flatMap((record) => {
+    .flatMap(({ record, amount }) => {
       if ((origin && paymentOrigin(state, record).id !== origin) || (status && record.status !== status))
         return [];
-      const matching = expenseParts(state, record).filter(
+      const matching = expenseParts(state, { ...record, amount }).filter(
         ({ classification }) =>
           (!categoryFilter || classification.name === categoryFilter) &&
           (!group || classification.group === group),
@@ -145,11 +152,11 @@ export function Purchasing({ initial }: { initial?: { month: string; origin: str
       options: [
         ...new Set([
           ...state.settings[0].expenseCategories,
-          ...(expenseSource === 'treasury'
-            ? ['Arriendo', 'Servicios', 'Nómina', 'Seguridad', 'Publicidad']
-            : []),
+          ...(expenseSource === 'treasury' ? ['Arriendo', 'Servicios', 'Seguridad', 'Publicidad'] : []),
         ]),
-      ].map((x) => ({ value: x, label: x })),
+      ]
+        .filter((name) => !isPayrollCategory(name))
+        .map((x) => ({ value: x, label: x })),
     },
     { name: 'amount', label: 'Monto pagado', type: 'money', min: 1, required: true },
     { name: 'supplier', label: 'Proveedor', required: true },
@@ -167,7 +174,11 @@ export function Purchasing({ initial }: { initial?: { month: string; origin: str
   if (state.settings[0].v4Enabled) {
     const field = expenseFields.find((f) => f.name === 'category')!;
     const availableCategories = expenseCategories(state).filter(
-      (c) => c.active !== false && c.group !== 'Mercancía e insumos' && (admin || !c.adminOnly),
+      (c) =>
+        c.active !== false &&
+        c.group !== 'Mercancía e insumos' &&
+        !isPayrollCategory(c.name) &&
+        (admin || !c.adminOnly),
     );
     field.options = availableCategories.map((c) => ({ value: c.name, label: c.group + ' · ' + c.name }));
     if (
@@ -472,6 +483,12 @@ export function Purchasing({ initial }: { initial?: { month: string; origin: str
                             {e.splits?.length ? 'Gasto desglosado' : e.category} · {e.supplier}
                           </strong>
                           <small>{date(e.at)}</small>
+                          {e.payroll && (
+                            <small>
+                              Pago original · {money(e.amount)} · total de los días del mes en la columna de
+                              monto
+                            </small>
+                          )}
                           {purchase && (
                             <small>
                               {purchase.directPurchase

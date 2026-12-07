@@ -6,6 +6,7 @@ import {
   stampBusinessDates,
 } from './operating-day.ts';
 import { applyProfitDistribution } from './profit-distributions.ts';
+import { applyPayroll, isPayrollCategory } from './payroll.ts';
 import { prepareReportedLoss } from './reported-loss.ts';
 import { tankReading } from './tank-levels.ts';
 import { addDays, businessDay, periodStart } from './business-date.ts';
@@ -1015,7 +1016,9 @@ function applyCommandCore(
   command = {
     ...command,
     at:
-      command.type === 'profit_distribution' ? receivedAt : effectiveAt(original, command, actor, receivedAt),
+      command.type === 'profit_distribution' || command.type === 'payroll'
+        ? receivedAt
+        : effectiveAt(original, command, actor, receivedAt),
   };
   const prior = original.audit.find((x) => x.eventId === command.id);
   if (prior) {
@@ -4793,6 +4796,7 @@ function applyCommandCore(
         cashier(actor, state, shift.id);
       else admin(actor);
       const category = text(p.category, 'Categoría', 60);
+      assert(!isPayrollCategory(category), 'Los pagos de personal se registran en Nómina.');
       if (settings.v4Enabled)
         assert(
           expenseCategories(state).some(
@@ -4902,6 +4906,10 @@ function applyCommandCore(
         access?.profiles ?? [],
         evidence,
       ));
+      break;
+    }
+    case 'payroll': {
+      ({ ref, message } = applyPayroll(state, command, actor, receivedAt, access?.profiles ?? []));
       break;
     }
     case 'request_transfer':

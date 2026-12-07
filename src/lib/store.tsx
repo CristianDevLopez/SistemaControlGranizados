@@ -120,6 +120,7 @@ const ONLINE_TYPES = new Set<CommandType>([
   'resolve_request',
   'approve_payout',
   'profit_distribution',
+  'payroll',
   'request_transfer',
   'execute_transfer',
   'confirm_transfer',
