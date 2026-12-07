@@ -117,7 +117,10 @@ test('reparte noviembre, registra comprobantes, confirma por socio y exporta el 
       .getByRole('button', { name: /^Revisiones/ })
       .click();
     await expect(profitTable(page)).toHaveCount(0);
-    await page.getByRole('button', { name: /^Utilidades ·/ }).click();
+    await page
+      .getByLabel('Categorías de revisión')
+      .getByRole('button', { name: /^Utilidades ·/ })
+      .click();
     await expect(partner(page, 'Administrador de prueba')).toContainText(
       'Aprobado. Falta que Administrador de prueba registre la entrega desde Gallo banco.',
     );
@@ -160,6 +163,7 @@ test('reparte noviembre, registra comprobantes, confirma por socio y exporta el 
     expect(after.state.expenses).toEqual(before.state.expenses);
     expect(after.state.payments).toEqual(before.state.payments);
 
+    await openMoney(page);
     await page.getByRole('button', { name: 'Saldos', exact: true }).click();
     await expect(page.getByText('Saldo en Gallo banco').locator('..')).toContainText(/100[.\s]000/);
     await page.getByRole('button', { name: 'Utilidades por socio', exact: true }).click();
