@@ -1,5 +1,11 @@
 import { shiftBusinessDate, shiftExpiresAt } from './operating-day.ts';
-import { cashExpected, closingPaymentMethods, paymentsByMethod } from './engine.ts';
+import {
+  cashExpected,
+  closingPaymentMethods,
+  paymentsByMethod,
+  cupBalances,
+  usesCupPackages,
+} from './engine.ts';
 import { shiftSales } from './turn-review.ts';
 import { todayData } from './today.ts';
 
@@ -152,6 +158,16 @@ export function employeeView(full: State, actor: Actor, at = new Date().toISOStr
     isCashier &&
     hasPermission(actor, 'inventory') &&
     (record.shiftId ? record.shiftId === active.id : !!active.openedAt && record.openedAt >= active.openedAt);
+  if (active && !settings.auditId && !shiftBlocksSales(active)) {
+    if (full.cupsNeedingPackage) {
+      safe.cupsNeedingPackage = full.cupsNeedingPackage;
+    } else if (!full.sharedShift && !full.ownTurnSummary) {
+      const balances = cupBalances(full);
+      safe.cupsNeedingPackage = full.sizes
+        .filter((size) => size.active && usesCupPackages(size) && (balances['cup:' + size.id] ?? 0) <= 0)
+        .map((size) => size.id);
+    }
+  }
   const audit = settings.auditRequest;
   safe.settings = [
     {
