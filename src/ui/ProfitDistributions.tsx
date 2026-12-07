@@ -300,6 +300,7 @@ export function ProfitMovements({
   creating = false,
   closeCreation = () => {},
   reviewFilter,
+  reviewIds,
 }: {
   transferId?: string;
   account?: string;
@@ -309,6 +310,7 @@ export function ProfitMovements({
   creating?: boolean;
   closeCreation?: () => void;
   reviewFilter?: 'pending' | 'all';
+  reviewIds?: Set<string>;
 }) {
   const { app, name, location, run } = useProfitContext();
   const { actor, state } = app.data!;
@@ -326,7 +328,11 @@ export function ProfitMovements({
       transferId
         ? group.some((line) => line.id === transferId)
         : reviewFilter
-          ? reviewFilter === 'all' || group.some((line) => ['requested', 'in_transit'].includes(line.status))
+          ? group.some(
+              (line) =>
+                (!reviewIds || reviewIds.has(line.id)) &&
+                (reviewFilter === 'all' || ['requested', 'in_transit'].includes(line.status)),
+            )
           : (!account ||
               (account === 'cash'
                 ? profitLocation(group[0]).startsWith('cash:')
@@ -424,6 +430,7 @@ export function ProfitMovements({
             {first.notes && <p>{first.notes}</p>}
             {votes(first)}
             <p>{approvals.length} de 2 aprobaciones</p>
+            {reviewIds && <small>Pendiente desde {date(first.at)}</small>}
             {[...new Set(group.map(nextStep))].map((step) => (
               <p key={step}>{step}</p>
             ))}
@@ -437,7 +444,7 @@ export function ProfitMovements({
                   Revisar y aprobar
                 </button>
               )}
-              {pending && (
+              {pending && !reviewIds && (
                 <button
                   className="button small secondary"
                   disabled={!app.online}
@@ -461,64 +468,70 @@ export function ProfitMovements({
                   </tr>
                 </thead>
                 <tbody>
-                  {group.map((line) => (
-                    <tr key={line.id}>
-                      <td>{name(line.recipientId)}</td>
-                      <td>{money(line.amount)}</td>
-                      <td>
-                        <Badge tone={line.status === 'confirmed' ? 'green' : 'orange'}>
-                          {shareStatus(line)}
-                        </Badge>
-                        <small>{nextStep(line)}</small>
-                      </td>
-                      <td>{trace(line)}</td>
-                      <td>
-                        <div className="table-actions">
-                          {line.status === 'requested' &&
-                            approvals.length === 2 &&
-                            place?.custodianId === actor.id && (
+                  {group
+                    .filter((line) => !reviewIds || reviewIds.has(line.id))
+                    .map((line) => (
+                      <tr key={line.id}>
+                        <td>{name(line.recipientId)}</td>
+                        <td>{money(line.amount)}</td>
+                        <td>
+                          <Badge tone={line.status === 'confirmed' ? 'green' : 'orange'}>
+                            {shareStatus(line)}
+                          </Badge>
+                          <small>{nextStep(line)}</small>
+                        </td>
+                        <td>{trace(line)}</td>
+                        <td>
+                          <div className="table-actions">
+                            {line.status === 'requested' &&
+                              approvals.length === 2 &&
+                              place?.custodianId === actor.id && (
+                                <button
+                                  className="button small secondary"
+                                  disabled={!app.online}
+                                  onClick={() =>
+                                    open(
+                                      'deliver',
+                                      line,
+                                      line.profitShare.returnsFunds
+                                        ? 'Registrar devolución'
+                                        : 'Registrar entrega',
+                                    )
+                                  }
+                                >
+                                  {line.profitShare.returnsFunds
+                                    ? 'Registrar devolución'
+                                    : 'Registrar entrega'}
+                                </button>
+                              )}
+                            {line.status === 'in_transit' && line.recipientId === actor.id && (
                               <button
                                 className="button small secondary"
                                 disabled={!app.online}
                                 onClick={() =>
                                   open(
-                                    'deliver',
+                                    'confirm',
                                     line,
                                     line.profitShare.returnsFunds
-                                      ? 'Registrar devolución'
-                                      : 'Registrar entrega',
+                                      ? 'Confirmar devolución'
+                                      : 'Confirmar recepción',
                                   )
                                 }
                               >
-                                {line.profitShare.returnsFunds ? 'Registrar devolución' : 'Registrar entrega'}
+                                {line.profitShare.returnsFunds
+                                  ? 'Confirmar devolución'
+                                  : 'Confirmar recepción'}
                               </button>
                             )}
-                          {line.status === 'in_transit' && line.recipientId === actor.id && (
-                            <button
-                              className="button small secondary"
-                              disabled={!app.online}
-                              onClick={() =>
-                                open(
-                                  'confirm',
-                                  line,
-                                  line.profitShare.returnsFunds
-                                    ? 'Confirmar devolución'
-                                    : 'Confirmar recepción',
-                                )
-                              }
-                            >
-                              {line.profitShare.returnsFunds ? 'Confirmar devolución' : 'Confirmar recepción'}
-                            </button>
-                          )}
-                          {!transferId && (
-                            <button className="button small secondary" onClick={() => setDetail(line)}>
-                              Ver detalle
-                            </button>
-                          )}
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
+                            {!transferId && (
+                              <button className="button small secondary" onClick={() => setDetail(line)}>
+                                Ver detalle
+                              </button>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
                 </tbody>
               </table>
             </div>

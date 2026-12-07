@@ -6,9 +6,11 @@ import { V4Closing } from './V4Closing.tsx';
 import { cupPackageHints, previousShiftForOpening } from '../domain/closing-hints.ts';
 import { orderedFlavors } from '../domain/flavors.ts';
 import { useState } from 'react';
+import type { Shift } from '../domain/types.ts';
 import { businessDay, periodStart } from '../domain/business-date.ts';
 import { archivedRequest, archivedShiftReview, rehearsalShift } from '../domain/closing-archive.ts';
 import {
+  articles,
   compensatedInventory,
   approvedInventoryUpdatesSince,
   isLegacyCoolerArticle,
@@ -71,7 +73,7 @@ export function TurnReview({
   const [selected, setSelected] = useState<string | null>(
     shiftId ?? new URLSearchParams(window.location.hash.split('?')[1]).get('registro'),
   );
-  const [history, setHistory] = useState('pending');
+  const [history, setHistory] = useState('recent');
   const [error, setError] = useState('');
   const [period, setPeriod] = useState('all');
   const [day, setDay] = useState(operatingDay(state.settings[0]));
@@ -105,9 +107,15 @@ export function TurnReview({
         : kind === 'all'
           ? [row.closedAt ?? row.openedAt ?? row.requestedAt]
           : [];
+      const datesForSearch = [
+        shiftBusinessDate(state, row),
+        businessDay(row.openedAt ?? row.requestedAt),
+        ...(row.closedAt ? [businessDay(row.closedAt)] : []),
+      ];
       if (
         !dates.length ||
-        (period !== 'all' && periodStart(shiftBusinessDate(state, row), period) !== periodStart(day, period))
+        (period !== 'all' &&
+          !datesForSearch.some((date) => periodStart(date, period) === periodStart(day, period)))
       )
         return false;
       if (status === 'review') return reviewIsPending(state, row);
@@ -422,7 +430,8 @@ export function TurnReview({
                   <article key={row.id}>
                     <div>
                       <strong>{name(row.cashierId)}</strong>
-                      <small>{date(row.openedAt ?? row.requestedAt)}</small>
+                      <small>{turnDates(row)}</small>
+                      <small>{turnStatus(row)}</small>
                     </div>
                     <button className="button small secondary" onClick={() => setSelected(row.id)}>
                       Ver turno · No mueve inventario ni plata
@@ -448,6 +457,7 @@ export function TurnReview({
       {shift &&
         (state.settings[0].v4Enabled && shift.closingCountId ? (
           <Modal title="Revisión del cierre" onClose={onClose ?? (() => setSelected(null))}>
+            <TurnOverview shift={shift} />
             <V4Closing
               count={state.counts.find((c) => c.id === shift.closingCountId)!}
               initialPackageHints={
@@ -465,7 +475,7 @@ export function TurnReview({
                 </p>
               )}
               <p>
-                {date(shift.openedAt ?? shift.requestedAt)}
+                {turnDates(shift)} · {turnStatus(shift)}
                 {archived && ' · Archivado'}
               </p>
               {filteredCounts.map((count) => (
@@ -1181,6 +1191,133 @@ export function TurnReview({
           </FieldsForm>
         </Modal>
       )}
+    </div>
+  );
+}
+
+function turnDates(shift: Shift) {
+  return [
+    shift.openedAt ? 'Abrió ' + date(shift.openedAt) : 'Solicitado ' + date(shift.requestedAt),
+    shift.closedAt ? 'Cerró ' + date(shift.closedAt) : undefined,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+}
+
+function turnStatus(shift: Shift) {
+  if (shift.v4Reviews?.at(-1)?.posterior) return 'Con revisión posterior';
+  if (shift.closingReview?.status === 'pending' || shift.closingReview?.status === 'returned')
+    return 'Cierre por aprobar';
+  if (shift.status === 'open') return 'Abierto';
+  return stateNames[shift.status] ?? 'Por revisar';
+}
+
+function TurnOverview({ shift }: { shift: Shift }) {
+  const { state, profiles } = useApp().data!;
+  const name = (id: string) => profiles.find((person) => person.id === id)?.name ?? 'Usuario registrado';
+  const openingCount = state.counts.find((item) => item.id === shift.openingCountId);
+  const openingReview = shift.blindOpening?.review;
+  const orders = state.orders.filter((item) => item.shiftId === shift.id);
+  const payments = currentPayments(state.payments).filter((item) => item.shiftId === shift.id);
+  const expenses = state.expenses.filter((item) => item.shiftId === shift.id);
+  const transfers = state.transfers.filter(
+    (item) => item.shiftId === shift.id || item.executionShiftId === shift.id,
+  );
+  const openings = inventoryOpenings(state, shift);
+  const losses = state.requests.filter((item) => item.merma?.shiftId === shift.id && !item.merma.superseded);
+  const articleNames = new Map(articles(state).map((item) => [item.id, item.name]));
+  const lossStatus = {
+    open: 'Abierta',
+    partial: 'Recuperada en parte',
+    reconciled: 'Conciliada',
+    lost: 'Cerrada como pérdida',
+  };
+
+  return (
+    <div className="page-stack">
+      <p>
+        {name(shift.cashierId)} · {turnDates(shift)} · {turnStatus(shift)}
+      </p>
+      <details>
+        <summary>Apertura y autorizaciones</summary>
+        {openingReview ? (
+          <p>
+            Autorizó {name(openingReview.by)} · {date(openingReview.at)}
+            {openingReview.notes && ' · ' + openingReview.notes}
+          </p>
+        ) : shift.authorizedBy ? (
+          <p>Autorizó {name(shift.authorizedBy)}</p>
+        ) : null}
+        {shift.closingReview?.by && (
+          <p>
+            Aprobó el cierre {name(shift.closingReview.by)}
+            {shift.closingReview.at && ' · ' + date(shift.closingReview.at)}
+            {shift.closingReview.notes && ' · ' + shift.closingReview.notes}
+          </p>
+        )}
+        {openingCount && <CountDetails count={openingCount} original={openingCount} />}
+      </details>
+      <details>
+        <summary>Ventas y movimientos de plata</summary>
+        <ul>
+          {orders.map((item) => (
+            <li key={item.id}>
+              Pedido {item.number} · {money(item.total)} · {stateNames[item.status] ?? 'Registrado'}
+            </li>
+          ))}
+          {payments.map((item) => (
+            <li key={item.id}>
+              {item.amount < 0 ? 'Devolución' : 'Cobro'} · {money(item.amount)} ·{' '}
+              {paymentMethod(item) === 'cash' ? 'Efectivo' : 'Transferencia'}
+            </li>
+          ))}
+          {expenses.map((item) => (
+            <li key={item.id}>
+              {item.category} · {money(item.amount)} · {stateNames[item.status]}
+            </li>
+          ))}
+          {transfers.map((item) => (
+            <li key={item.id}>
+              Movimiento de dinero · {money(item.amount)} · {stateNames[item.status]}
+            </li>
+          ))}
+        </ul>
+        {!orders.length && !payments.length && !expenses.length && !transfers.length && (
+          <p>Sin movimientos registrados.</p>
+        )}
+      </details>
+      <details>
+        <summary>Aperturas de paquetes y bolsas</summary>
+        {openings.length ? (
+          <ul>
+            {openings.map((item) => (
+              <li key={item.id}>
+                {item.article} · {date(item.openedAt)} · {item.voidedAt ? 'Anulada' : 'Registrada'}
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p>Sin aperturas registradas.</p>
+        )}
+      </details>
+      <details>
+        <summary>Correcciones y pérdidas</summary>
+        {!shift.v4Reviews?.length && !losses.length && <p>Sin correcciones o pérdidas registradas.</p>}
+        <ul>
+          {shift.v4Reviews?.map((item) => (
+            <li key={item.id}>
+              {item.posterior ? 'Revisión posterior' : 'Corrección de cierre'} · {stateNames[item.status]} ·{' '}
+              {date(item.at)} · {item.notes}
+            </li>
+          ))}
+          {losses.map((item) => (
+            <li key={item.id}>
+              {articleNames.get(item.merma!.article) ?? item.merma!.type} · {item.merma!.quantity} ·{' '}
+              {lossStatus[item.merma!.state]}
+            </li>
+          ))}
+        </ul>
+      </details>
     </div>
   );
 }

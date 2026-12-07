@@ -42,7 +42,7 @@ const categories: Partial<Record<Request['type'], keyof typeof requestCategories
   sync: 'sync',
 };
 
-type InboxEntry = {
+export type InboxEntry = {
   at: string;
   pending: boolean;
   category: keyof typeof requestCategories;

@@ -10,7 +10,7 @@ import {
   type V4Context,
 } from './v4-runtime.ts';
 import type { ClosingProposal } from './v4-types.ts';
-import type { Order, State } from './types.ts';
+import type { Count, Order, Shift, State } from './types.ts';
 import { priceAdditions, additionsTotal } from './additions.ts';
 import { hasAlcohol, liquidPortions } from './flavors.ts';
 import { candyRecipe, additionRecipe, componentCost } from './v4-catalog.ts';
@@ -18,6 +18,7 @@ import { isGlobalCountApproved, presentations, packageArticle, reconcileSealedBa
 import { candies } from './v4-catalog.ts';
 import { purchaseAdjustedCount } from './expense-correction.ts';
 import { closingCupPackageHints, packageHintCorrections } from './closing-hints.ts';
+import { approveTurnCorrection, stageTurnCorrection } from './turn-correction.ts';
 
 function restoreState(target: State, snapshot: State) {
   Object.assign(target, structuredClone(snapshot));
@@ -26,6 +27,7 @@ function restoreState(target: State, snapshot: State) {
 export function closingProposal(ctx: V4Context) {
   const { state, command, actor, at } = ctx,
     p = command.payload as Record<string, any>;
+  if (p.turnCorrection === true) return stageTurnCorrection(ctx);
   const shift = state.shifts.find((s) => s.id === p.shiftId),
     staged = ctx.approvedClosing ? shift?.v4Reviews?.at(-1) : undefined;
   assert(shift, 'Turno no disponible.');
@@ -88,6 +90,119 @@ export function closingProposal(ctx: V4Context) {
     oldOrders = new Set(state.orders.map((o) => o.id)),
     oldPayments = new Set(state.payments.map((x) => x.id));
   const corrections = Array.isArray(p.corrections) ? p.corrections : [];
+  applyClosingCorrections(ctx, shift, employee, proposal, corrections);
+  for (const movement of state.stock.filter((m) => !oldStock.has(m.id)))
+    if (Object.hasOwn(employee.items, movement.article)) {
+      proposal.expected.items[movement.article] =
+        (proposal.expected.items[movement.article] ?? 0) + movement.quantity;
+      v4Move(ctx, movement.article, -movement.quantity, 'closing_explanation', id, movement.id);
+    }
+  proposal.count = {
+    ...structuredClone(employee),
+    id: eventId(command, 'admin-count'),
+    by: actor.id,
+    at,
+    revisesId: employee.id,
+    ...(adjustedEmployee !== employee
+      ? { cutoffAt: employee.cutoffAt ?? employee.at, stockEventIds: adjustedEmployee.stockEventIds }
+      : {}),
+    notes,
+    expectedCash: proposal.expected.cash,
+    expectedItems: proposal.expected.items,
+  };
+  if (p.cash !== undefined && p.cash !== null && p.cash !== '') {
+    const cash = money(p.cash, 'Conteo de efectivo', true);
+    if (cash !== employee.cash) proposal.status = 'pending';
+    proposal.count.cash = cash;
+  }
+  for (const [article, value] of Object.entries(p.items ?? {})) {
+    assert(Object.hasOwn(employee.items, article), 'Artículo no incluido en el conteo.');
+    const n = quantity(value, 'Conteo del administrador', 1000000, true);
+    if (n !== employee.items[article]) proposal.status = 'pending';
+    proposal.count.items[article] = n;
+    if (proposal.adjust) v4Move(ctx, article, n - employee.items[article], 'admin_count', id);
+  }
+  if (p.expectedPreview)
+    assert(
+      p.expectedPreview.cash === proposal.expected.cash &&
+        Object.entries(proposal.expected.items).every(([id, n]) => p.expectedPreview.items?.[id] === n),
+      'El cierre cambió. Revisa de nuevo la propuesta.',
+      'CLOSING_CHANGED',
+    );
+  proposal.count.differences = Object.fromEntries(
+    Object.entries(proposal.count.items).map(([article, n]) => [
+      article,
+      n - (proposal.expected.items[article] ?? 0),
+    ]),
+  );
+  proposal.count.difference = (proposal.count.cash ?? 0) - proposal.expected.cash;
+  if (proposal.adjust && state.settings[0].v5?.activatedAt && !shift.v4EmployeeAdjusted) {
+    const correctedBags = reconcileSealedBags(ctx, {
+      ...proposal.count,
+      cutoffAt: employee.cutoffAt ?? employee.at,
+      expectedItems: proposal.expected.items,
+    });
+    for (const [article, delta] of Object.entries(employee.differences ?? {}))
+      v4Move(ctx, article, delta - (correctedBags[article] ?? 0), 'approved_employee_count', proposal.id);
+    shift.v4EmployeeAdjusted = true;
+    proposal.appliedEmployeeCount = true;
+  }
+  if (ctx.approvedClosing) proposal.status = 'approved';
+  const mustStage = proposal.status === 'pending' && !ctx.approvedClosing;
+  if (mustStage) {
+    proposal.stagedCommand = structuredClone(command);
+    assert(originalState, 'No se pudo preparar la propuesta de cierre.');
+    restoreState(state, originalState);
+    const restoredShift = state.shifts.find((s) => s.id === p.shiftId);
+    assert(restoredShift, 'Turno no disponible.');
+    restoredShift.v4Reviews = [...(restoredShift.v4Reviews ?? []), proposal];
+    restoredShift.closingReview = { ...restoredShift.closingReview, status: 'pending' };
+    v4Notify(
+      ctx,
+      'cierre_resuelto',
+      'Cierre enviado a revisión · pendiente de otro administrador',
+      restoredShift.id,
+    );
+    return;
+  }
+  state.counts.push(proposal.count);
+  if (proposal.adjust) countMermas(ctx, proposal.count, id);
+  proposal.stockIds = state.stock.filter((m) => !oldStock.has(m.id)).map((m) => m.id);
+  proposal.orderIds = state.orders.filter((o) => !oldOrders.has(o.id)).map((o) => o.id);
+  proposal.paymentIds = state.payments.filter((x) => !oldPayments.has(x.id)).map((x) => x.id);
+  if (ctx.approvedClosing && staged) {
+    const index = (shift.v4Reviews ?? []).findIndex((item) => item.id === staged.id);
+    if (index >= 0) shift.v4Reviews![index] = proposal;
+    else (shift.v4Reviews ??= []).push(proposal);
+  } else (shift.v4Reviews ??= []).push(proposal);
+  shift.closingReview = {
+    handoffDifferences: { ...shift.handoffDifferences, ...shift.closingReview?.handoffDifferences },
+    status: 'approved',
+    countId: proposal.count.id,
+    by: actor.id,
+    at,
+    ...(!proposal.adjust ? { inventoryVerification: { status: 'pending' as const } } : {}),
+  };
+  if (!proposal.adjust)
+    state.settings[0].nextOpeningAudit = {
+      mode: 'full',
+      cash: true,
+      items: articles(state).map((a) => a.id),
+      payments: [],
+      by: actor.id,
+      at,
+    };
+  v4Notify(ctx, 'cierre_resuelto', 'Cierre confirmado', shift.id);
+}
+export function applyClosingCorrections(
+  ctx: V4Context,
+  shift: Shift,
+  employee: Count,
+  proposal: ClosingProposal,
+  corrections: Record<string, any>[],
+) {
+  const { state, command, actor, at } = ctx;
+  const { id } = proposal;
   assert(corrections.length <= 100, 'Demasiadas correcciones.');
   const references = corrections.flatMap((c: Record<string, any>) =>
     c.lineId
@@ -438,109 +553,8 @@ export function closingProposal(ctx: V4Context) {
       order.version++;
     } else assert(c.kind === 'note', 'Corrección desconocida.');
   }
-  for (const movement of state.stock.filter((m) => !oldStock.has(m.id)))
-    if (Object.hasOwn(employee.items, movement.article)) {
-      proposal.expected.items[movement.article] =
-        (proposal.expected.items[movement.article] ?? 0) + movement.quantity;
-      v4Move(ctx, movement.article, -movement.quantity, 'closing_explanation', id, movement.id);
-    }
-  proposal.count = {
-    ...structuredClone(employee),
-    id: eventId(command, 'admin-count'),
-    by: actor.id,
-    at,
-    revisesId: employee.id,
-    ...(adjustedEmployee !== employee
-      ? { cutoffAt: employee.cutoffAt ?? employee.at, stockEventIds: adjustedEmployee.stockEventIds }
-      : {}),
-    notes,
-    expectedCash: proposal.expected.cash,
-    expectedItems: proposal.expected.items,
-  };
-  if (p.cash !== undefined && p.cash !== null && p.cash !== '') {
-    const cash = money(p.cash, 'Conteo de efectivo', true);
-    if (cash !== employee.cash) proposal.status = 'pending';
-    proposal.count.cash = cash;
-  }
-  for (const [article, value] of Object.entries(p.items ?? {})) {
-    assert(Object.hasOwn(employee.items, article), 'Artículo no incluido en el conteo.');
-    const n = quantity(value, 'Conteo del administrador', 1000000, true);
-    if (n !== employee.items[article]) proposal.status = 'pending';
-    proposal.count.items[article] = n;
-    if (proposal.adjust) v4Move(ctx, article, n - employee.items[article], 'admin_count', id);
-  }
-  if (p.expectedPreview)
-    assert(
-      p.expectedPreview.cash === proposal.expected.cash &&
-        Object.entries(proposal.expected.items).every(([id, n]) => p.expectedPreview.items?.[id] === n),
-      'El cierre cambió. Revisa de nuevo la propuesta.',
-      'CLOSING_CHANGED',
-    );
-  proposal.count.differences = Object.fromEntries(
-    Object.entries(proposal.count.items).map(([article, n]) => [
-      article,
-      n - (proposal.expected.items[article] ?? 0),
-    ]),
-  );
-  proposal.count.difference = (proposal.count.cash ?? 0) - proposal.expected.cash;
-  if (proposal.adjust && state.settings[0].v5?.activatedAt && !shift.v4EmployeeAdjusted) {
-    const correctedBags = reconcileSealedBags(ctx, {
-      ...proposal.count,
-      cutoffAt: employee.cutoffAt ?? employee.at,
-      expectedItems: proposal.expected.items,
-    });
-    for (const [article, delta] of Object.entries(employee.differences ?? {}))
-      v4Move(ctx, article, delta - (correctedBags[article] ?? 0), 'approved_employee_count', proposal.id);
-    shift.v4EmployeeAdjusted = true;
-    proposal.appliedEmployeeCount = true;
-  }
-  if (ctx.approvedClosing) proposal.status = 'approved';
-  const mustStage = proposal.status === 'pending' && !ctx.approvedClosing;
-  if (mustStage) {
-    proposal.stagedCommand = structuredClone(command);
-    assert(originalState, 'No se pudo preparar la propuesta de cierre.');
-    restoreState(state, originalState);
-    const restoredShift = state.shifts.find((s) => s.id === p.shiftId);
-    assert(restoredShift, 'Turno no disponible.');
-    restoredShift.v4Reviews = [...(restoredShift.v4Reviews ?? []), proposal];
-    restoredShift.closingReview = { ...restoredShift.closingReview, status: 'pending' };
-    v4Notify(
-      ctx,
-      'cierre_resuelto',
-      'Cierre enviado a revisión · pendiente de otro administrador',
-      restoredShift.id,
-    );
-    return;
-  }
-  state.counts.push(proposal.count);
-  if (proposal.adjust) countMermas(ctx, proposal.count, id);
-  proposal.stockIds = state.stock.filter((m) => !oldStock.has(m.id)).map((m) => m.id);
-  proposal.orderIds = state.orders.filter((o) => !oldOrders.has(o.id)).map((o) => o.id);
-  proposal.paymentIds = state.payments.filter((x) => !oldPayments.has(x.id)).map((x) => x.id);
-  if (ctx.approvedClosing && staged) {
-    const index = (shift.v4Reviews ?? []).findIndex((item) => item.id === staged.id);
-    if (index >= 0) shift.v4Reviews![index] = proposal;
-    else (shift.v4Reviews ??= []).push(proposal);
-  } else (shift.v4Reviews ??= []).push(proposal);
-  shift.closingReview = {
-    handoffDifferences: { ...shift.handoffDifferences, ...shift.closingReview?.handoffDifferences },
-    status: 'approved',
-    countId: proposal.count.id,
-    by: actor.id,
-    at,
-    ...(!proposal.adjust ? { inventoryVerification: { status: 'pending' as const } } : {}),
-  };
-  if (!proposal.adjust)
-    state.settings[0].nextOpeningAudit = {
-      mode: 'full',
-      cash: true,
-      items: articles(state).map((a) => a.id),
-      payments: [],
-      by: actor.id,
-      at,
-    };
-  v4Notify(ctx, 'cierre_resuelto', 'Cierre confirmado', shift.id);
 }
+
 export function resolveClosing(ctx: V4Context) {
   const { state, command, actor, at } = ctx,
     p = command.payload as Record<string, any>;
@@ -552,6 +566,15 @@ export function resolveClosing(ctx: V4Context) {
   proposal.reviewedBy = actor.id;
   proposal.reviewedAt = at;
   proposal.reviewNotes = v4Note(p.notes);
+  if (proposal.turnCorrection) {
+    assert(typeof p.approve === 'boolean', 'Selecciona aprobar o rechazar.');
+    if (p.approve) approveTurnCorrection(ctx, shift, proposal);
+    else {
+      proposal.status = 'rejected';
+      v4Notify(ctx, 'cierre_resuelto', 'Corrección de turno rechazada', shift.id);
+    }
+    return;
+  }
   if (proposal.stagedCommand) {
     assert(typeof p.approve === 'boolean', 'Selecciona aprobar o rechazar.');
     if (!p.approve) {
@@ -740,6 +763,7 @@ export function resolveClosing(ctx: V4Context) {
 export function postClosingReview(ctx: V4Context) {
   const { state, actor, command, at } = ctx,
     p = command.payload as Record<string, any>;
+  if (p.turnCorrection === true) return stageTurnCorrection(ctx);
   const shift = state.shifts.find(
     (s) => s.id === p.shiftId && s.status === 'closed' && s.closingReview?.status === 'approved',
   );
