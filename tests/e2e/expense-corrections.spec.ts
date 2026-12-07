@@ -443,9 +443,11 @@ test('desglosa un solo pago, vincula flete y consulta el mismo mes en Dinero', a
   await page.getByLabel('Mes', { exact: true }).fill('2025-01');
   await expect(origin).toHaveCount(0);
   await page.getByRole('button', { name: 'Utilidades por socio', exact: true }).click();
-  await expect(page.getByLabel('Mes', { exact: true })).toHaveValue('2025-01');
-  await page.getByLabel('Mes', { exact: true }).fill(month);
+  await expect(page.getByRole('heading', { name: 'Utilidades por socio', exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Origen de compras y gastos', exact: true }).click();
+  await expect(page.getByLabel('Mes', { exact: true })).toHaveValue('2025-01');
+  await expect(origin).toHaveCount(0);
+  await page.getByLabel('Mes', { exact: true }).fill(month);
   await origin.getByRole('button', { name: 'Ver compras y gastos', exact: true }).click();
   await expect(page.getByLabel('Mes', { exact: true })).toHaveValue(month);
   await expect(page.getByLabel('Caja, cuenta o bolsillo')).toHaveValue(ids.location);
