@@ -59,21 +59,23 @@ for (const account of [
     await expect(page.getByText('Venta registrada ·', { exact: false })).toBeVisible();
     await nav(page, 'Turno y caja');
     await page.getByRole('button', { name: 'Acciones', exact: true }).click();
-    const chooseSupplies = page.getByRole('button', { name: 'Elegir insumos para el cierre' });
-    const supplies = page.getByRole('dialog', { name: 'Insumos para contar al cierre' });
-    const pitillos = supplies.getByRole('checkbox', { name: 'Pitillo cuchara (bolsa)' });
+    const chooseSupplies = page.getByRole('button', { name: 'Elegir artículos adicionales para el cierre' });
+    const supplies = page.getByRole('dialog', { name: 'Artículos adicionales para contar al cierre' });
+    const bags = supplies.getByRole('checkbox', { name: 'Bolsas · Sabor de prueba con licor (bolsas)' });
     const coronitas = supplies.getByRole('checkbox', { name: 'Coronitas (unidades)' });
     await chooseSupplies.click();
-    await expect(supplies.getByRole('checkbox', { name: /Bolsas ·/ }).first()).toBeVisible();
-    await expect(supplies.getByRole('checkbox', { name: /Líquido|Vasos|Paquetes/ })).toHaveCount(0);
-    await pitillos.check();
+    await expect(bags).toBeVisible();
+    await expect(
+      supplies.getByRole('checkbox', { name: /Líquido|Vasos|Paquetes|Pitillo cuchara/ }),
+    ).toHaveCount(0);
+    await bags.check();
     await coronitas.check();
     await supplies.getByRole('button', { name: 'Guardar', exact: true }).click();
     await expect(supplies).toHaveCount(0);
     await chooseSupplies.click();
-    await expect(pitillos).toBeChecked();
+    await expect(bags).toBeChecked();
     await expect(coronitas).toBeChecked();
-    await coronitas.uncheck();
+    await bags.uncheck();
     await supplies.getByRole('button', { name: 'Guardar', exact: true }).click();
     await expect(supplies).toHaveCount(0);
 
@@ -94,9 +96,9 @@ for (const account of [
     await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
     expect((await refreshed).ok()).toBe(true);
     expect(previewRequests).toBe(2);
-    await expect(closing).not.toContainText(/Bolsas selladas|Coronitas/);
-    await expect(closing.getByRole('spinbutton', { name: 'Pitillo cuchara' })).toBeVisible();
-    await enterVisibleClosing(page, '26.000', { 'Cuenta de prueba': '0' }, { 'Pitillo cuchara': '3' });
+    await expect(closing).not.toContainText(/Bolsas selladas|Pitillo cuchara/);
+    await expect(closing.getByRole('spinbutton', { name: 'Coronitas' })).toBeVisible();
+    await enterVisibleClosing(page, '26.000', { 'Cuenta de prueba': '0' }, { Coronitas: '3' });
     await submitCashDistribution(page, '26.000');
     await nav(page, 'Revisiones');
     await page.getByRole('button', { name: 'Revisar turno', exact: true }).click();

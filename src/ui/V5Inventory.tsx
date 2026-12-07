@@ -142,6 +142,16 @@ type CountWithV6Inventory = {
   openBagLevels?: Record<string, number>;
   machineCapacities?: Record<string, number>;
 };
+function supplyObservation(count: import('../domain/types.ts').Count, id: string) {
+  const observation = count.supplyObservations?.[id];
+  if (!observation) return undefined;
+  return observation.kind === 'surplus'
+    ? 'Más de lo esperado · +' + observation.quantity
+    : 'Consumo de insumos · ' +
+        observation.quantity +
+        (observation.from ? ' · ' + date(observation.from) + ' al ' + date(observation.to) : '');
+}
+
 export function GlobalCountComparison({ countId }: { countId: string }) {
   const { state } = useApp().data!,
     count = state.counts.find((c) => c.id === countId)!;
@@ -191,7 +201,7 @@ export function GlobalCountComparison({ countId }: { countId: string }) {
                   {second && n !== first.items[id] && <small>Cambio {n - first.items[id]}</small>}
                 </td>
                 <td>{count.expectedItems?.[id] ?? 0}</td>
-                <td>{count.differences?.[id] ?? 0}</td>
+                <td>{supplyObservation(count, id) ?? count.differences?.[id] ?? 0}</td>
               </tr>
             ))}
             {state.flavors
@@ -287,7 +297,10 @@ export function GlobalCountExpected({ countId }: { countId: string }) {
                   ? money(r.expected)
                   : r.expected.toLocaleString('es-CO', { maximumFractionDigits: 2 })}
               </td>
-              <td>{(r.value - r.expected).toLocaleString('es-CO', { maximumFractionDigits: 2 })}</td>
+              <td>
+                {supplyObservation(count, r.id) ??
+                  (r.value - r.expected).toLocaleString('es-CO', { maximumFractionDigits: 2 })}
+              </td>
             </tr>
           ))}
         </tbody>

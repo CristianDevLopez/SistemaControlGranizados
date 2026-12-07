@@ -167,7 +167,7 @@ test('convierte, rechaza, revierte y anula desde compras o desde un turno cerrad
   browser,
   request,
 }) => {
-  test.setTimeout(70000);
+  test.setTimeout(90000);
   const expenseId = await execute(
     request,
     'expense',
@@ -225,7 +225,8 @@ test('convierte, rechaza, revierte y anula desde compras o desde un turno cerrad
   await shift.getByRole('button', { name: 'Corregir', exact: true }).click();
   const form = page.getByRole('dialog', { name: 'Corregir gasto' });
   await form.getByRole('combobox', { name: 'Corrección', exact: true }).selectOption('to_purchase');
-  await expect(form.getByRole('option', { name: 'Convertir en costo (compra)' })).toBeAttached();
+  await expect(form.getByRole('option', { name: 'Convertir en compra' })).toBeAttached();
+  await expect(form.getByText('Gasto registrado', { exact: true })).toBeVisible();
   await form.getByLabel('Categoría de compra').selectOption('Vasos y desechables');
   const articles = form.getByRole('combobox', { name: 'Artículo', exact: true });
   const quantities = form.getByRole('spinbutton', { name: 'Cantidad', exact: true });
@@ -233,6 +234,7 @@ test('convierte, rechaza, revierte y anula desde compras o desde un turno cerrad
   const add = form.getByRole('button', { name: 'Agregar artículo' });
   await articles.first().selectOption(article);
   await quantities.first().fill('2');
+  await expect(form.getByText(/2 paquetes de vasos de/)).toBeVisible();
   await costs.first().fill('3.000');
   await add.click();
   await articles.nth(1).selectOption('nevera');
@@ -266,7 +268,7 @@ test('convierte, rechaza, revierte y anula desde compras o desde un turno cerrad
     await expect(reviewer.getByText(/Cierre · .* Paquetes · .* · 0 → -2/)).toBeVisible();
     await reviewer.getByLabel('¿Cuándo entra al inventario?').selectOption('approval');
     await expect(
-      reviewer.getByText('El ingreso al aprobar conserva las diferencias de los conteos ya registrados.'),
+      reviewer.getByText('No cambian las diferencias de los conteos ya registrados.'),
     ).toBeVisible();
     await reviewer.getByRole('button', { name: 'Aprobar', exact: true }).click();
     const inventory = stockBalances(state)[article] ?? 0;
@@ -298,7 +300,7 @@ test('convierte, rechaza, revierte y anula desde compras o desde un turno cerrad
     await row.getByRole('button', { name: 'Corregir', exact: true }).click();
     const purchase = page.getByRole('dialog', { name: 'Corregir compra' });
     await purchase.getByRole('combobox', { name: 'Corrección', exact: true }).selectOption('void');
-    await expect(purchase.getByText(/Si la plata sí salió, no lo anules/)).toBeVisible();
+    await expect(purchase.getByText(/Si la plata sí salió, conserva el pago del turno/)).toBeVisible();
     await purchase.getByLabel('Motivo de la corrección').fill('Propuesta de anulación de ejemplo');
     await purchase.getByRole('button', { name: 'Ver vista previa' }).click();
     await purchase.getByRole('button', { name: 'Enviar corrección' }).click();
@@ -316,6 +318,30 @@ test('convierte, rechaza, revierte y anula desde compras o desde un turno cerrad
     expect(stockBalances((await snapshot(request)).state)[article]).toBe(inventory + 2);
 
     await page.reload();
+    const replacement = 'package:' + state.sizes[1].id;
+    await row.getByRole('button', { name: 'Corregir', exact: true }).click();
+    const editArticle = purchase.getByRole('combobox', { name: 'Artículo', exact: true }).first();
+    await expect(editArticle).toHaveValue(article);
+    await editArticle.selectOption(replacement);
+    await expect(purchase.getByRole('textbox', { name: 'Costo unitario', exact: true }).first()).toHaveValue(
+      /3\.?000/,
+    );
+    await purchase.getByLabel('Motivo de la corrección').fill('El paquete es de otro tamaño');
+    await purchase.getByRole('button', { name: 'Ver vista previa' }).click();
+    await expect(purchase.getByText(/Entran al inventario/)).toBeVisible();
+    await purchase.getByRole('button', { name: 'Enviar corrección' }).click();
+    await reviewer.reload();
+    await reviewer.getByRole('button', { name: /^Otros admins ·/ }).click();
+    await reviewer.getByLabel('¿Cuándo entra al inventario?').selectOption('approval');
+    await reviewer.getByRole('button', { name: 'Aprobar', exact: true }).click();
+    await expect
+      .poll(async () => stockBalances((await snapshot(request)).state)[replacement] ?? 0)
+      .toBe((stockBalances(state)[replacement] ?? 0) + 2);
+    const edited = (await snapshot(request)).state;
+    expect(stockBalances(edited)[article]).toBe(inventory);
+    expect(cashExpected(edited, ids.shift)).toBe(expected);
+
+    await page.reload();
     await expect(row.getByRole('button', { name: 'Corregir', exact: true })).toBeVisible();
     await row.getByRole('button', { name: 'Corregir', exact: true }).click();
     await purchase.getByRole('combobox', { name: 'Corrección', exact: true }).selectOption('to_expense');
@@ -325,8 +351,11 @@ test('convierte, rechaza, revierte y anula desde compras o desde un turno cerrad
     await purchase.getByRole('button', { name: 'Enviar corrección' }).click();
     await reviewer.reload();
     await reviewer.getByRole('button', { name: /^Otros admins ·/ }).click();
+    await expect(reviewer.getByLabel('¿Cuándo sale del inventario?')).toHaveValue('original');
     await reviewer.getByRole('button', { name: 'Aprobar', exact: true }).click();
-    await expect.poll(async () => stockBalances((await snapshot(request)).state)[article]).toBe(inventory);
+    await expect
+      .poll(async () => stockBalances((await snapshot(request)).state)[replacement] ?? 0)
+      .toBe(stockBalances(state)[replacement] ?? 0);
     const reversed = (await snapshot(request)).state;
     expect(stockBalances(reversed)[secondArticle] ?? 0).toBe(stockBalances(state)[secondArticle] ?? 0);
     expect(cashExpected(reversed, ids.shift)).toBe(expected);

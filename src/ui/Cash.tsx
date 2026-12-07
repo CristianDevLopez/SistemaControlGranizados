@@ -4,6 +4,7 @@ import { operatingDay, shiftBusinessDate } from '../domain/operating-day.ts';
 import { MorningReadings, morningReadingsFromForm } from './TankReadings.tsx';
 import { GlobalCountDialog } from './V5Inventory.tsx';
 import { turnMoneyCards } from '../domain/employee-view.ts';
+import { ShiftAuthorization } from './ShiftAuthorization.tsx';
 import { businessDay } from '../domain/business-date.ts';
 import { useEffect, useRef, useState } from 'react';
 import { Plus, ClipboardCheck, ShieldCheck, Wallet } from 'lucide-react';
@@ -551,15 +552,16 @@ function OpeningCountDialog({
 }
 
 function employeeShiftStatus(shift: Shift) {
+  if (shift.closingReview?.automatic) return 'Cierre automático';
+  if (shift.closingReview?.status === 'pending') return 'Cierre por aprobar';
+  if (shift.blindOpening?.status === 'review') return 'Apertura por autorizar';
   if (shift.blindOpening?.status === 'recount' || shift.blindClosing?.status === 'recount')
     return 'En recuento';
   const opening = shift.blindOpening?.status;
   if (
-    opening === 'review' ||
     opening === 'audit' ||
     opening === 'authorized' ||
-    (shift.closingReview?.status !== 'approved' &&
-      (shift.blindClosing?.status === 'review' || shift.closingReview?.status === 'pending'))
+    (shift.closingReview?.status !== 'approved' && shift.blindClosing?.status === 'review')
   )
     return 'En revisión';
   if (opening === 'reviewed' || shift.closingReview?.status === 'approved') return 'Revisado';
@@ -669,12 +671,12 @@ function EmployeeCash() {
       )}
       {opening === 'matched' && (
         <p className="notice success" role="status">
-          Tu conteo coincidió. Ya puedes vender.
+          Apertura automática · coincidió al primer conteo. Ya puedes vender.
         </p>
       )}
       {opening === 'review' && (
         <p className="notice warning" role="status">
-          Apertura enviada a revisión.
+          Apertura por autorizar.
         </p>
       )}
       <div className="tabs" aria-label="Secciones de mi turno">
@@ -746,7 +748,7 @@ function EmployeeCash() {
                     <button
                       className="button primary"
                       disabled={!app.online}
-                      onClick={() => setCount('opening_audit')}
+                      onClick={() => setCount(operationalAudit ? 'audit' : 'opening_audit')}
                     >
                       Presentar arqueo de apertura
                     </button>
@@ -932,7 +934,10 @@ function EmployeeCash() {
                               ? money(summary.payments.reduce((sum, p) => sum + p.amount, 0))
                               : 'Sin resumen cerrado'}
                           </td>
-                          <td>{shift.rejectionNotes ?? shift.closingReview?.notes ?? 'Sin notas'}</td>
+                          <td>
+                            {shift.rejectionNotes}
+                            <ShiftAuthorization shift={shift} />
+                          </td>
                         </tr>
                       );
                     })}

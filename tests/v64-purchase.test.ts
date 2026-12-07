@@ -4,7 +4,7 @@ import { applyCommand, redactState } from '../src/domain/engine.ts';
 import { operationalHistory } from '../src/domain/operational-history.ts';
 import { addDays } from '../src/domain/business-date.ts';
 import { defaultLogistics, orderLogistics, orderAmounts, purchasePlan } from '../src/domain/purchase-plan.ts';
-import { supplierDocuments } from '../src/lib/supplier-order.ts';
+import { supplierDocuments, supplierOrderAmounts } from '../src/lib/supplier-order.ts';
 import type { State } from '../src/domain/types.ts';
 
 const day = '2026-12-02',
@@ -217,4 +217,19 @@ it('V64-05 · configuración y descargas quedan auditadas, privadas y con un sol
   expect(() =>
     run(active, 'v4', { ...payload, items: [{ id: articleId, supplierId: 'frolix', quantity: 6 }] }, admin),
   ).toThrow();
+});
+
+it('Frolix recibe cantidades por sabor en cajas y bolsas sobrantes', () => {
+  const items = [
+    { id: 'sealed_bag:fresa', name: 'Fresa Boom', quantity: 36, unit: 'bolsas', supplierId: 'frolix' },
+    { id: 'sealed_bag:perla', name: 'Perla Negra', quantity: 4, unit: 'bolsas', supplierId: 'frolix' },
+  ];
+  const [doc] = supplierDocuments(items, [{ id: 'frolix', name: 'Frolix' }], '', '2026-12-07', '', 4);
+  expect(supplierOrderAmounts(doc)).toEqual({ amounts: ['9 cajas', '1 caja'], total: '10 cajas' });
+  doc.items[0].quantity = 9;
+  expect(supplierOrderAmounts(doc)).toEqual({
+    amounts: ['2 cajas y 1 bolsa', '1 caja'],
+    total: '3 cajas · 1 bolsa',
+  });
+  expect(items[0].quantity).toBe(36);
 });

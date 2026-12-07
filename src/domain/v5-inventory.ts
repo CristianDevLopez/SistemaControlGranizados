@@ -11,7 +11,8 @@ import { tankReading, legacyTankReading } from './tank-levels.ts';
 import { assert, articles, eventId, quantity, stockBalances, cashExpected } from './engine.ts';
 import { candies, componentCost } from './v4-catalog.ts';
 import { hasPermission } from './access.ts';
-import { v4Move, v4Note, addMerma, type V4Context } from './v4-runtime.ts';
+import { recordSupplyObservations } from './supply-consumption.ts';
+import { v4Move, v4Note, v4Notify, addMerma, type V4Context } from './v4-runtime.ts';
 import type { State, Count, Shift } from './types.ts';
 
 export interface CandyPresentation {
@@ -176,9 +177,10 @@ export function applyInventoryV5(ctx: V4Context) {
       Object.entries(items).map(([id, n]) => [id, n - (balances[id] ?? 0)]),
     );
     const id = eventId(command, 'global-count');
-    state.counts.push({
+    const count: Count = {
       id,
       kind: shift.openingCountId ? 'audit' : 'opening',
+      ...(!shift.openingCountId && shift.blindOpening?.depth && { auditMoment: 'next_opening' }),
       global: true,
       openingVoidEventIds: [...new Set(state.stock.filter((m) => m.openingId).map((m) => m.eventId))],
       globalBatchId: previous[0] ?? id,
@@ -201,7 +203,9 @@ export function applyInventoryV5(ctx: V4Context) {
       ],
       itemLabels: Object.fromEntries(globalArticles(state).map((a) => [a.id, a.name])),
       notes: String(p.notes ?? ''),
-    });
+    };
+    recordSupplyObservations(state, count);
+    state.counts.push(count);
     previous.push(id);
     if (
       previous.length === 1 &&
@@ -292,7 +296,18 @@ export function applyInventoryV5(ctx: V4Context) {
     const prior = state.shifts.find((s) => s.id === shift.reconcileClosingId);
     if (prior?.closingReview?.inventoryVerification?.status === 'pending')
       prior.closingReview.inventoryVerification = { status: 'verified', countId: count.id };
-    shift.blindOpening = { ...shift.blindOpening, status: 'reviewed' };
+    if (count.auditMoment === 'next_opening') {
+      shift.blindOpening = {
+        ...shift.blindOpening,
+        status: 'review',
+        reviewReason: 'audit',
+        auditCountIds: [count.id],
+      };
+      ((shift.operationsReview ??= {}).countResolutions ??= {})[count.id] = { at, by: actor.id, notes };
+      v4Notify(ctx, 'apertura_diferencias', 'Apertura por autorizar · arqueo de apertura.', shift.id);
+    } else {
+      shift.blindOpening = { ...shift.blindOpening, status: 'reviewed' };
+    }
     if (p.reference === true) setInventoryReference(ctx, count);
     return { message: 'Arqueo aprobado' + (p.reference === true ? ' y elegido como referencia.' : '.') };
   }

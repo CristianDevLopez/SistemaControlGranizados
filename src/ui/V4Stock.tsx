@@ -1,6 +1,8 @@
 import { useState } from 'react';
 import { articles, stockBalances } from '../domain/engine.ts';
 import { candies } from '../domain/v4-catalog.ts';
+import { approvedSupplyCounts, supplyCoverage } from '../domain/supply-consumption.ts';
+import { isConsumableSupply } from '../domain/supplies.ts';
 import { useApp } from '../lib/store.tsx';
 import { FieldsForm, Modal, Panel, date } from './components.tsx';
 export function V4Stock({ onCorrect, group }: { onCorrect: () => void; group?: string }) {
@@ -37,6 +39,9 @@ export function V4Stock({ onCorrect, group }: { onCorrect: () => void; group?: s
         .includes(normalized),
   );
   const candy = candies(state).find((c) => c.id === count);
+  const showSupplyCoverage = category === 'all' || category === 'supplies';
+  const globalCounts = showSupplyCoverage ? approvedSupplyCounts(state) : [];
+  const today = new Date().toISOString();
   return (
     <Panel
       title="Saldos de inventario"
@@ -78,12 +83,19 @@ export function V4Stock({ onCorrect, group }: { onCorrect: () => void; group?: s
               <th>Saldo teórico</th>
               <th>Último conteo</th>
               <th>Variación desde el conteo</th>
+              {showSupplyCoverage && <th>Consumo por semana</th>}
+              {showSupplyCoverage && <th>Alcanza aproximadamente hasta</th>}
               <th>Unidad</th>
               <th />
             </tr>
           </thead>
           <tbody>
             {rows.map((a) => {
+              const supply = isConsumableSupply(state, a.id);
+              const coverage =
+                supply && showSupplyCoverage
+                  ? supplyCoverage(globalCounts, a.id, balances[a.id] ?? 0, today)
+                  : undefined;
               const lastCount = state.counts
                 .filter((c) => Object.hasOwn(c.items, a.id))
                 .sort((left, right) =>
@@ -116,6 +128,22 @@ export function V4Stock({ onCorrect, group }: { onCorrect: () => void; group?: s
                   <td>
                     {lastCount ? Number(((balances[a.id] ?? 0) - lastCount.items[a.id]).toFixed(3)) : '—'}
                   </td>
+                  {showSupplyCoverage && (
+                    <>
+                      <td>
+                        {coverage?.weekly === undefined
+                          ? '—'
+                          : coverage.weekly.toLocaleString('es-CO', { maximumFractionDigits: 2 })}
+                      </td>
+                      <td>
+                        {coverage?.until
+                          ? new Date(coverage.until).toLocaleDateString('es-CO', {
+                              timeZone: 'America/Bogota',
+                            })
+                          : '—'}
+                      </td>
+                    </>
+                  )}
                   <td>{a.unit}</td>
                   <td>
                     {!state.settings[0].v5?.activatedAt && candyIds.has(a.id) && (

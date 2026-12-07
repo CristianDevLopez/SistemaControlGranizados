@@ -1,4 +1,5 @@
 import { reconciledCount } from '../domain/turn-review.ts';
+import { purchaseAdjustedCount } from '../domain/expense-correction.ts';
 import { useState } from 'react';
 import {
   adjustableCountArticles,
@@ -36,7 +37,9 @@ export function CountReviewDialog({ count, onClose }: { count: Count; onClose: (
   const updated = approvedInventoryUpdatesSince(state, count);
   const shift = state.shifts.find((item) => item.id === count.shiftId);
   const preview =
-    shift && count.kind === 'opening' && !count.auditScope ? reconciledCount(state, shift, count) : count;
+    shift && count.kind === 'opening' && !count.auditScope
+      ? reconciledCount(state, shift, count)
+      : purchaseAdjustedCount(state, count);
   const rows = [
     ...(count.cash === undefined
       ? []

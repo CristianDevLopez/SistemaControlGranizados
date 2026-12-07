@@ -497,7 +497,7 @@ test('V64-09 la próxima apertura muestra solo lo solicitado y conserva el recue
   expect(authorized.status).toBe('accepted');
   await enterCashier(page);
   await nav(page, 'Mi turno');
-  const access = page.getByRole('button', { name: 'Presentar arqueo', exact: true });
+  const access = page.getByRole('button', { name: 'Presentar arqueo de apertura', exact: true });
   await access.click();
   const audit = await fillAudit(page);
   await expect(audit).toContainText('Próxima apertura');

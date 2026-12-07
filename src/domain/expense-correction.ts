@@ -1,7 +1,7 @@
 import { expenseCustodianId, expenseCustodianMessage } from './access.ts';
 import { articles, assert, cashExpected, eventId, locationBalance, money, quantity } from './engine.ts';
 import { recordBusinessDate } from './operating-day.ts';
-import type { Expense, Request, Shipment, ShipmentLine, State } from './types.ts';
+import type { Count, Expense, Request, Shipment, ShipmentLine, State, StockMovement } from './types.ts';
 import { candies, expenseCategories } from './v4-catalog.ts';
 import { canLinkLogistics, expenseParts } from './expense-parts.ts';
 import { correctPayrollDays, isPayrollCategory, payrollLineTotal } from './payroll.ts';
@@ -18,6 +18,51 @@ export const expenseCorrectionLabels = {
 };
 export type ExpenseCorrectionAction = keyof typeof expenseCorrectionLabels;
 export type ExpenseInventoryTiming = 'original' | 'approval';
+
+type PurchaseStock = Pick<StockMovement, 'article' | 'at' | 'quantity'>;
+
+export function isPurchaseStock(reason: string) {
+  return reason === 'expense_purchase' || reason === 'purchase_reversal';
+}
+
+function purchaseContributions(state: State, purchase: Shipment) {
+  const receipts = new Set(
+    state.receipts.filter((receipt) => receipt.shipmentId === purchase.id).map((receipt) => receipt.id),
+  );
+  const byDate = new Map<string, PurchaseStock>();
+  for (const row of state.stock) {
+    if (!(
+      (isPurchaseStock(row.reason) && row.referenceId === purchase.id) ||
+      (['receipt', 'receipt_correction'].includes(row.reason) && receipts.has(row.referenceId))
+    ))
+      continue;
+    const at = new Date(row.at).toISOString();
+    const key = row.article + ':' + at;
+    const entry = byDate.get(key);
+    if (entry) entry.quantity += row.quantity;
+    else byDate.set(key, { article: row.article, at, quantity: row.quantity });
+  }
+  return [...byDate.values()]
+    .filter((row) => Math.abs(row.quantity) >= 1e-7)
+    .sort((a, b) => a.at.localeCompare(b.at) || a.article.localeCompare(b.article));
+}
+
+export function canEditPurchaseItems(state: State, purchase: Shipment) {
+  if (purchase.directPurchase || purchase.inventoryReplaced) return true;
+  const receipts = state.receipts.filter((receipt) => receipt.shipmentId === purchase.id);
+  if (purchase.status === 'in_transit') return !receipts.length;
+  return (
+    purchase.status === 'received' &&
+    receipts.length > 0 &&
+    receipts.every(
+      (receipt) =>
+        !Object.values(receipt.missing ?? {}).includes('lost') &&
+        Object.entries(receipt.damaged).every(
+          ([article, damaged]) => damaged === (receipt.reviewed?.[article]?.good ?? 0),
+        ),
+    )
+  );
+}
 
 export function isExpenseCorrection(request: Request) {
   return (
@@ -56,7 +101,7 @@ function shortText(value: unknown, label: string, max: number, allowEmpty = fals
   return value.trim();
 }
 
-function linesForPurchase(state: State, value: unknown, total: number) {
+function linesForPurchase(state: State, value: unknown, total: number, previous: ShipmentLine[] = []) {
   assert(Array.isArray(value) && value.length > 0 && value.length <= 100, 'Agrega entre 1 y 100 artículos.');
   const available = new Set(articles(state).map((article) => article.id));
   const looseCandies = new Set(candies(state).map((candy) => candy.id));
@@ -64,8 +109,13 @@ function linesForPurchase(state: State, value: unknown, total: number) {
     assert(
       line &&
         typeof line.article === 'string' &&
-        available.has(line.article) &&
-        !looseCandies.has(line.article),
+        ((available.has(line.article) && !looseCandies.has(line.article)) ||
+          previous.some(
+            (old) =>
+              old.article === line.article &&
+              old.quantity === line.quantity &&
+              old.unitCost === line.unitCost,
+          )),
       'Selecciona un artículo disponible para compra.',
     );
     const count = quantity(line.quantity);
@@ -138,17 +188,9 @@ export function planExpenseCorrection(state: State, target: Record<string, unkno
   }
   let nextPurchase = purchase ? { ...purchase } : undefined;
   const shouldVoidPurchase = (action === 'void' || action === 'to_expense') && purchase;
-  const receiptIds = new Set(state.receipts.filter((r) => r.shipmentId === purchase?.id).map((r) => r.id));
-  const contributions = shouldVoidPurchase
-    ? state.stock.filter(
-        (row) =>
-          (['receipt', 'receipt_correction'].includes(row.reason) && receiptIds.has(row.referenceId)) ||
-          (row.reason === 'expense_purchase' && row.referenceId === purchase.id),
-      )
-    : [];
-  const inventory: Record<string, number> = {};
-  for (const movement of contributions)
-    inventory[movement.article] = (inventory[movement.article] ?? 0) - movement.quantity;
+  let contributions = shouldVoidPurchase ? purchaseContributions(state, shouldVoidPurchase) : [];
+  let incoming: ShipmentLine[] = [];
+  let inventoryOriginalAt = contributions[0]?.at ?? originalAt;
 
   if (action === 'split') {
     assert(expense && nextExpense && !purchase, 'Selecciona un gasto sin compra asociada.');
@@ -310,10 +352,62 @@ export function planExpenseCorrection(state: State, target: Record<string, unkno
           );
         Object.assign(nextExpense, { source, shiftId, locationId });
       }
+      if (
+        purchase &&
+        nextPurchase &&
+        (target.items !== undefined || nextExpense?.amount !== expense?.amount)
+      ) {
+        const originalAmount =
+          expense?.amount ?? purchase.items.reduce((sum, line) => sum + line.quantity * line.unitCost, 0);
+        const items = linesForPurchase(
+          state,
+          target.items ?? purchase.items,
+          nextExpense?.amount ?? originalAmount,
+          purchase.items,
+        );
+        const changed =
+          items.length !== purchase.items.length ||
+          items.some(
+            (line) =>
+              !purchase.items.some(
+                (old) =>
+                  line.article === old.article &&
+                  line.quantity === old.quantity &&
+                  line.unitCost === old.unitCost,
+              ),
+          );
+        if (changed) {
+          assert(
+            canEditPurchaseItems(state, purchase),
+            'Termina de conciliar la recepción antes de cambiar sus artículos.',
+          );
+          nextPurchase.items = items;
+          const changesQuantity = (line: ShipmentLine, other: ShipmentLine[]) =>
+            !other.some((entry) => entry.article === line.article && entry.quantity === line.quantity);
+          const removed = new Set(
+            purchase.items.filter((line) => changesQuantity(line, items)).map((line) => line.article),
+          );
+          const added = items.filter((line) => changesQuantity(line, purchase.items));
+          if (purchase.status === 'received' && (removed.size || added.length)) {
+            const entryStock = purchaseContributions(state, purchase);
+            assert(entryStock.length, 'No se pudo identificar la entrada original al inventario.');
+            contributions = entryStock.filter((row) => removed.has(row.article));
+            if (purchase.inventoryReplaced || purchase.directPurchase) {
+              assert(
+                contributions.length || !removed.size,
+                'No se encontraron los artículos anteriores en el inventario.',
+              );
+            }
+            incoming = added;
+            inventoryOriginalAt = contributions[0]?.at ?? entryStock[0].at;
+            if (!purchase.directPurchase) nextPurchase.inventoryReplaced = true;
+          }
+        }
+      }
     }
     if (action === 'to_purchase' && nextExpense) {
       const items = linesForPurchase(state, target.items, nextExpense.amount);
-      for (const line of items) inventory[line.article] = line.quantity;
+      incoming = items;
       // A given payment can be converted again after a later reversal. Each purchase has its own ID.
       const purchaseId = eventId(
         { id: referenceId },
@@ -353,6 +447,10 @@ export function planExpenseCorrection(state: State, target: Record<string, unkno
       'El reembolso ya salió. Primero concilia su devolución.',
     );
 
+  const inventory: Record<string, number> = {};
+  for (const { article, quantity } of contributions)
+    inventory[article] = (inventory[article] ?? 0) - quantity;
+  for (const { article, quantity } of incoming) inventory[article] = (inventory[article] ?? 0) + quantity;
   const before = {
     expense: expense ?? null,
     purchase: purchase ?? null,
@@ -383,6 +481,8 @@ export function planExpenseCorrection(state: State, target: Record<string, unkno
     nextPurchase,
     inventory,
     contributions,
+    incoming,
+    inventoryOriginalAt,
     reimbursements,
     reimbursementChanged,
     before,
@@ -398,17 +498,51 @@ export function expenseCorrectionCanApprove(state: State, actorId: string, plan:
   );
 }
 
-export function expenseCountEffects(state: State, plan: Plan) {
-  if (plan.action !== 'to_purchase') return [];
+export function hasExpenseInventoryChange(plan: Plan) {
+  return !!(plan.incoming.length || plan.contributions.length);
+}
+
+function expenseStockChanges(plan: Plan, timing: ExpenseInventoryTiming, at?: string) {
+  const replace = plan.action === 'edit';
+  const remove =
+    replace || timing === 'original' || at
+      ? plan.contributions.map((row) => ({
+          ...row,
+          at: replace || timing === 'original' ? row.at : at!,
+          quantity: -row.quantity,
+          reason: 'purchase_reversal',
+        }))
+      : [];
+  const add =
+    timing === 'original' || at
+      ? plan.incoming.map(({ article, quantity }) => ({
+          article,
+          quantity,
+          at: timing === 'original' ? plan.inventoryOriginalAt : at!,
+          reason: 'expense_purchase',
+        }))
+      : [];
+  return [...remove, ...add];
+}
+
+export function expenseCountEffects(state: State, plan: Plan, timing: ExpenseInventoryTiming = 'original') {
+  const movements = expenseStockChanges(plan, timing);
+  if (!movements.length) return [];
   return state.counts
     .flatMap((count) => {
       const at = count.cutoffAt ?? count.at;
-      if (at < plan.originalAt) return [];
-      return Object.entries(plan.inventory).flatMap(([article, delta]) => {
-        if (!delta || !Object.hasOwn(count.items, article)) return [];
+      const cutoff = Date.parse(at);
+      const deltas = new Map<string, number>();
+      for (const row of movements) {
+        if (Date.parse(row.at) > cutoff || !Object.hasOwn(count.items, row.article)) continue;
+        deltas.set(row.article, (deltas.get(row.article) ?? 0) + row.quantity);
+      }
+      if (!deltas.size) return [];
+      const previous = purchaseAdjustedCount(state, count);
+      return [...deltas].flatMap(([article, delta]) => {
+        if (Math.abs(delta) < 1e-7) return [];
         const before =
-          (count.differences?.[article] ?? count.items[article] - (count.expectedItems?.[article] ?? 0)) -
-          laterPurchaseStock(state, count, article);
+          previous.differences?.[article] ?? count.items[article] - (previous.expectedItems?.[article] ?? 0);
         return [{ countId: count.id, kind: count.kind, at, article, before, after: before - delta }];
       });
     })
@@ -418,25 +552,21 @@ export function expenseCountEffects(state: State, plan: Plan) {
     );
 }
 
-function purchaseEventsAfterCount(state: State, count: import('./types.ts').Count) {
+function purchaseEventsAfterCount(state: State, count: Count) {
+  const cutoff = Date.parse(count.cutoffAt ?? count.at);
+  const seenAt = Date.parse(count.receivedAt ?? count.at);
+  const included = new Set(count.stockEventIds);
   return state.stock.filter(
     (row) =>
       Object.hasOwn(count.items, row.article) &&
-      row.reason === 'expense_purchase' &&
-      row.at <= (count.cutoffAt ?? count.at) &&
-      (row.recordedAt ?? row.at) >= (count.receivedAt ?? count.at) &&
-      !count.stockEventIds?.includes(row.eventId),
+      isPurchaseStock(row.reason) &&
+      Date.parse(row.at) <= cutoff &&
+      Date.parse(row.recordedAt ?? row.at) >= seenAt &&
+      !included.has(row.eventId),
   );
 }
 
-function laterPurchaseStock(state: State, count: import('./types.ts').Count, article: string) {
-  return purchaseEventsAfterCount(state, count).reduce(
-    (sum, row) => sum + (row.article === article ? row.quantity : 0),
-    0,
-  );
-}
-
-export function purchaseAdjustedCount(state: State, count: import('./types.ts').Count) {
+export function purchaseAdjustedCount(state: State, count: Count) {
   const events = purchaseEventsAfterCount(state, count);
   if (!events.length) return count;
   const expectedItems = { ...count.expectedItems };
@@ -506,9 +636,14 @@ export function applyExpenseCorrection(ctx: V4Context) {
   const { expense, nextExpense, purchase, nextPurchase } = plan;
   if (ctx.expenseInventoryTiming) {
     assert(expenseCorrectionCanApprove(state, actor.id, plan), expenseCustodianMessage, 'FORBIDDEN');
-    if (timing === 'original')
+    const effects = expenseCountEffects(state, plan, timing);
+    if (
+      effects.length ||
+      (ctx.expenseCountEffects !== undefined && timing === 'original') ||
+      (plan.action === 'edit' && plan.contributions.length)
+    )
       assert(
-        JSON.stringify(ctx.expenseCountEffects) === JSON.stringify(expenseCountEffects(state, plan)),
+        JSON.stringify(ctx.expenseCountEffects) === JSON.stringify(effects),
         'Los arqueos cambiaron. Actualiza la vista previa antes de aprobar.',
       );
   }
@@ -550,19 +685,17 @@ export function applyExpenseCorrection(ctx: V4Context) {
       });
     }
   }
-  if (plan.action === 'to_purchase' || plan.contributions.length) {
-    const original = plan.action === 'to_purchase' && timing === 'original';
-    for (const [article, change] of Object.entries(plan.inventory)) {
-      const previous = state.stock.length;
-      v4Move(
-        { ...ctx, at: original ? plan.originalAt : at },
-        article,
-        change,
-        plan.action === 'to_purchase' ? 'expense_purchase' : 'purchase_reversal',
-        nextPurchase!.id,
-      );
-      if (state.stock.length > previous) state.stock.at(-1)!.recordedAt = at;
-    }
+  for (const [index, movement] of expenseStockChanges(plan, timing, at).entries()) {
+    const previous = state.stock.length;
+    v4Move(
+      { ...ctx, at: movement.at },
+      movement.article,
+      movement.quantity,
+      movement.reason,
+      nextPurchase!.id,
+      String(index),
+    );
+    if (state.stock.length > previous) state.stock.at(-1)!.recordedAt = at;
   }
   for (const shift of state.shifts) {
     if (

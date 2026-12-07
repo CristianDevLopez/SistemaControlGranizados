@@ -27,24 +27,63 @@ type PurchaseRow = {
 };
 
 const newRow = (id: number): PurchaseRow => ({ id, article: '', quantity: 1, unitCost: null });
+const purchaseGroups = ['Líquidos', 'Paquetes de vasos', 'Vasos sueltos', 'Dulces', 'Insumos'];
+
+function purchaseGroup(id: string) {
+  if (id.startsWith('sealed_bag:') || id.startsWith('liquid:')) return 'Líquidos';
+  if (id.startsWith('package:')) return 'Paquetes de vasos';
+  if (id.startsWith('cup:')) return 'Vasos sueltos';
+  if (id.startsWith('candy_pack:')) return 'Dulces';
+  return 'Insumos';
+}
+
+function purchaseArticleName(state: State, id: string, fallback: string) {
+  const size = state.sizes.find((item) => item.id === id.split(':')[1]);
+  if (size && id.startsWith('package:')) return 'Paquetes de vasos de ' + size.name;
+  if (size && id.startsWith('cup:')) return 'Vasos sueltos de ' + size.name;
+  return fallback;
+}
+
+export function purchaseInventoryText(state: State, lines: Pick<ShipmentLine, 'article' | 'quantity'>[]) {
+  const names = new Map(articles(state).map((item) => [item.id, item.name]));
+  return lines
+    .map(({ article, quantity }) => {
+      const size = state.sizes.find((item) => item.id === article.split(':')[1]);
+      if (size && article.startsWith('package:'))
+        return quantity + (quantity === 1 ? ' paquete' : ' paquetes') + ' de vasos de ' + size.name;
+      if (size && article.startsWith('cup:'))
+        return quantity + (quantity === 1 ? ' vaso suelto' : ' vasos sueltos') + ' de ' + size.name;
+      return quantity + ' × ' + (names.get(article) ?? 'Artículo archivado');
+    })
+    .join(', ');
+}
 
 export function PurchaseForm({
   paidAmount,
+  initialItems,
+  inventorySummary = false,
   onSubmit,
   ...form
 }: Omit<ComponentProps<typeof FieldsForm>, 'onSubmit' | 'children'> & {
   paidAmount?: number;
+  initialItems?: ShipmentLine[];
+  inventorySummary?: boolean;
   onSubmit: (values: Record<string, unknown>, items: ShipmentLine[]) => Promise<unknown>;
 }) {
   const { state } = useApp().data!;
-  const [rows, setRows] = useState(() => [newRow(0)]);
-  const nextId = useRef(1);
+  const [rows, setRows] = useState<PurchaseRow[]>(() =>
+    initialItems?.length ? initialItems.map((line, id) => ({ id, ...line })) : [newRow(0)],
+  );
+  const nextId = useRef(rows.length);
   const isConversion = paidAmount !== undefined;
   const looseCandies = new Set(candies(state).map((candy) => candy.id));
   const available = articles(state).filter(
     ({ id }) =>
-      !looseCandies.has(id) && (isConversion || (!id.startsWith('liquid:') && !id.startsWith('cup:'))),
+      initialItems?.some((item) => item.article === id) ||
+      (!looseCandies.has(id) && (isConversion || (!id.startsWith('liquid:') && !id.startsWith('cup:')))),
   );
+  const groups = new Map(purchaseGroups.map((label) => [label, [] as typeof available]));
+  for (const article of available) groups.get(purchaseGroup(article.id))!.push(article);
   const total = rows.reduce((sum, row) => sum + Number(row.quantity) * (row.unitCost ?? 0), 0);
   const update = (id: number, change: Partial<Omit<PurchaseRow, 'id'>>) =>
     setRows((current) => current.map((row) => (row.id === id ? { ...row, ...change } : row)));
@@ -75,11 +114,20 @@ export function PurchaseForm({
                     onChange={(event) => update(row.id, { article: event.target.value })}
                   >
                     <option value="">Seleccionar…</option>
-                    {available.map(({ id, name }) => (
-                      <option key={id} value={id}>
-                        {name}
-                      </option>
-                    ))}
+                    {row.article && !available.some(({ id }) => id === row.article) && (
+                      <option value={row.article}>Artículo archivado</option>
+                    )}
+                    {[...groups]
+                      .filter(([, items]) => items.length)
+                      .map(([label, items]) => (
+                        <optgroup key={label} label={label}>
+                          {items.map(({ id, name }) => (
+                            <option key={id} value={id}>
+                              {purchaseArticleName(state, id, name)}
+                            </option>
+                          ))}
+                        </optgroup>
+                      ))}
                   </select>
                 </label>
                 <label>
@@ -101,6 +149,7 @@ export function PurchaseForm({
                   <MoneyInput
                     required
                     preview={false}
+                    amount={row.unitCost}
                     onChange={(_, unitCost) => update(row.id, { unitCost })}
                   />
                 </label>
@@ -132,6 +181,16 @@ export function PurchaseForm({
         {paidAmount !== undefined && (
           <p>
             Total de artículos {money(total)} · Monto pagado {money(paidAmount)}
+          </p>
+        )}
+        {inventorySummary && rows.some((row) => row.article && Number(row.quantity) > 0) && (
+          <p className="notice">
+            <strong>Entran al inventario</strong>
+            {' · '}
+            {purchaseInventoryText(
+              state,
+              rows.flatMap(({ article, quantity }) => (article && quantity ? [{ article, quantity }] : [])),
+            )}
           </p>
         )}
       </FieldsForm>

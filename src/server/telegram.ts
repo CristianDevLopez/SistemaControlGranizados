@@ -7,6 +7,8 @@ import { businessDay } from '../domain/business-date.ts';
 import { initialState } from '../domain/initial.ts';
 import type { Notification, State } from '../domain/types.ts';
 
+const anonymousNotices = new Set(['liquid_alert', 'apertura_diferencias', 'cierre', 'cierre_resuelto']);
+
 function clean(error: unknown, token?: string) {
   let message = error instanceof Error ? error.message : 'No se pudo entregar el aviso.';
   if (token) message = message.replaceAll(token, '[TOKEN]');
@@ -102,7 +104,10 @@ export async function dispatchNotifications(
         await store.security('notification_defer', { id: n.id });
         continue;
       }
-      const recipient = n.recipientId ? state.settings[0].v4?.telegram?.mentions?.[n.recipientId] : undefined;
+      const recipient =
+        n.recipientId && !anonymousNotices.has(n.type ?? '')
+          ? state.settings[0].v4?.telegram?.mentions?.[n.recipientId]
+          : undefined;
       const result = await call(token, 'sendMessage', {
         chat_id: chat,
         text:
@@ -143,7 +148,11 @@ export async function dispatchNotifications(
         hour: '2-digit',
         minute: '2-digit',
       }).format(new Date(n.resolved.at));
-      const text = (n.resolved.outcome ?? '✅ Resuelto') + ' · ' + n.resolved.by + ' · ' + stamp;
+      const text =
+        (n.resolved.outcome ?? '✅ Resuelto') +
+        (anonymousNotices.has(n.type ?? '') ? '' : ' · ' + n.resolved.by) +
+        ' · ' +
+        stamp;
       try {
         await call(token, 'editMessageText', {
           chat_id: n.chatId,

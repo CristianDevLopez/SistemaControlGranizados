@@ -79,7 +79,6 @@ it.each([admin, owner])(
       cashierId: actor.id,
       deviceId: actor.deviceId,
       status: 'open',
-      authorizedBy: actor.id,
       base: 12000,
       openedAt: NOW,
     });
