@@ -293,13 +293,17 @@ La respuesta a la solicitud es genérica, exista o no la cuenta. Se manejan lím
 
 ## Telegram
 
+En v6.5 el envío de Telegram está apagado. Las aperturas y liquidaciones de nómina pendientes aparecen en **Revisiones**. Los mensajes preparados para Telegram omiten los nombres.
+
 El bot y Dexter’s · Admins ya están configurados. En **Configuración → Avisos → Telegram** se editan grupos, destinos por tipo y hora colombiana del resumen, y se prueba el envío. **Configuración → Registros → Auditoría** muestra estados y reintentos; Hoy destaca los fallidos. Cada ciclo se detiene tras cinco fallos y requiere reintento manual. El servidor reserva intervalos por grupo, guarda los identificadores y edita el aviso al resolver el caso, con respuesta sin sonido. Los enviados se retiran a los 90 días; los fallidos conservan el error sin el token. Las aprobaciones se realizan dentro de Dexter.
 
 Para renovar la credencial privada del programador y reinstalar el cron, ejecutar `python scripts/setup-v4-scheduler.py` con la CLI autenticada en el proyecto. No hace falta acceder al token del bot.
 
 ## Jornada de ensayo
 
-El empleado no ve el efectivo esperado ni el total de ventas en efectivo antes de presentar el primer conteo. Si hay diferencias, el segundo muestra los esperados; se conservan ambos originales. Los cobros por transferencia siguen visibles por cuenta. El cierre básico incluye efectivo, vasos sueltos y paquetes cerrados; los insumos adicionales se eligen para el turno. Otro administrador confirma el cierre; el siguiente turno puede abrir mientras una propuesta de corrección espera su segunda aprobación. Si confirma sin ajustar inventario, la merma queda por verificar hasta el arqueo de la siguiente apertura, sin duplicarla.
+El empleado hace el primer conteo a ciegas. Si hay diferencias, el segundo muestra los valores esperados y Dexter conserva ambos conteos. Las transferencias siguen visibles por cuenta. El cierre básico incluye efectivo, vasos sueltos y paquetes cerrados. Los insumos se cuentan en el arqueo global o al seleccionarlos en un arqueo configurado.
+
+La apertura o el cierre se aprueba automáticamente cuando coincide el primer conteo a ciegas. El cierre automático requiere confirmar la entrega de efectivo como siempre. El recuento, las diferencias y el arqueo de apertura requieren la autorización o aprobación manual con nota. **Turnos** muestra quién intervino, cuándo y qué inventario se ajustó. Si un administrador confirma el cierre sin ajustar inventario, la diferencia queda por verificar hasta el siguiente arqueo de apertura.
 
 1. Registrar y autorizar turno, contar apertura sin consultar esperados y abrir una bolsa/paquete reales de ensayo.
 2. Crear pedidos desde apoyo y caja; realizar entrega parcial, cobro y entrega pendiente; registrar degustación sin venta.
