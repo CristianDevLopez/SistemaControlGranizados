@@ -43,10 +43,12 @@ export function supplyCoverage(counts: Count[], article: string, balance: number
   if (!last) return undefined;
   const days = previous && (Date.parse(cutoff(last)) - Date.parse(cutoff(previous))) / day;
   const consumption = last.supplyObservations?.[article];
-  const weekly =
-    days && days > 0
-      ? ((consumption?.kind === 'consumption' ? consumption.quantity : 0) * 7) / days
-      : undefined;
+  const estimatedUse = consumption
+    ? consumption.kind === 'consumption'
+      ? consumption.quantity
+      : 0
+    : Math.max(0, (last.expectedItems?.[article] ?? last.items[article]) - last.items[article]);
+  const weekly = days && days > 0 ? (estimatedUse * 7) / days : undefined;
   const until =
     weekly && weekly > 0
       ? new Date(Date.parse(today) + ((Math.max(0, balance) * 7) / weekly) * day).toISOString()
