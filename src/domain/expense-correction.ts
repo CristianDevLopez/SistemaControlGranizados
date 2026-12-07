@@ -4,6 +4,7 @@ import { recordBusinessDate } from './operating-day.ts';
 import type { Expense, Request, Shipment, ShipmentLine, State } from './types.ts';
 import { candies, expenseCategories } from './v4-catalog.ts';
 import { canLinkLogistics, expenseParts } from './expense-parts.ts';
+import { correctPayrollDays, isPayrollCategory, payrollLineTotal } from './payroll.ts';
 import { v4Move, v4Note, type V4Context } from './v4-runtime.ts';
 
 export const expenseCorrectionLabels = {
@@ -127,6 +128,14 @@ export function planExpenseCorrection(state: State, target: Record<string, unkno
   const originalAt = expense?.at ?? purchase!.at;
   const businessDate = recordBusinessDate(state, expense ?? purchase!);
   const nextExpense = expense ? { ...expense } : undefined;
+  if (expense?.payroll && nextExpense) {
+    assert(action === 'edit' || action === 'void', 'Corrige los días del pago desde Nómina.');
+    if (action === 'edit') {
+      const days = correctPayrollDays(state, expense, target.payrollDays);
+      nextExpense.payroll = { ...expense.payroll, days };
+      nextExpense.amount = payrollLineTotal(days);
+    }
+  }
   let nextPurchase = purchase ? { ...purchase } : undefined;
   const shouldVoidPurchase = (action === 'void' || action === 'to_expense') && purchase;
   const receiptIds = new Set(state.receipts.filter((r) => r.shipmentId === purchase?.id).map((r) => r.id));
@@ -153,6 +162,7 @@ export function planExpenseCorrection(state: State, target: Record<string, unkno
         (category) =>
           category.name === row.category &&
           category.active !== false &&
+          !isPayrollCategory(category.name) &&
           category.group !== 'Mercancía e insumos',
       );
       assert(classification, 'Selecciona una categoría activa de gasto.');
@@ -210,7 +220,7 @@ export function planExpenseCorrection(state: State, target: Record<string, unkno
     nextExpense!.shipmentIds = nextExpense!.shipmentIds?.filter((id) => id !== purchase!.id);
   }
 
-  if (action === 'edit' || action === 'to_expense' || action === 'to_purchase') {
+  if (!expense?.payroll && (action === 'edit' || action === 'to_expense' || action === 'to_purchase')) {
     const isPurchase = action === 'to_purchase' || (action === 'edit' && !!purchase);
     if (nextExpense && (target.category !== undefined || action !== 'edit')) {
       assert(!nextExpense.splits?.length, 'Cambia las categorías desde el desglose.');
@@ -218,6 +228,7 @@ export function planExpenseCorrection(state: State, target: Record<string, unkno
         (item) =>
           item.name === target.category &&
           item.active !== false &&
+          (!isPayrollCategory(item.name) || (action === 'edit' && item.name === expense?.category)) &&
           (item.group === 'Mercancía e insumos') === isPurchase,
       );
       assert(category, 'Selecciona una categoría activa del grupo correspondiente.');

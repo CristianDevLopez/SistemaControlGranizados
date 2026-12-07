@@ -41,6 +41,7 @@ export interface Size {
   rank: number;
 }
 export interface Settings {
+  payroll?: import('./payroll.ts').Payroll;
   purchase?: import('./purchase-plan.ts').PurchaseSettings;
   operatingCutoffs?: import('./operating-day.ts').OperatingCutoff[];
   v5?: import('./v5-inventory.ts').V5InventorySettings;
@@ -476,6 +477,7 @@ export interface ExpenseSplit {
   shipmentIds?: ID[];
 }
 export interface Expense {
+  payroll?: import('./payroll.ts').PayrollPayment;
   splits?: ExpenseSplit[];
   decidedAt?: string;
   correctionVersion?: number;
@@ -814,6 +816,7 @@ export interface Outage {
   until?: string;
 }
 export interface State {
+  ownPayrollSchedule?: import('./payroll.ts').OwnPayrollSchedule;
   transferDestinations?: { id: ID; name: string; custodian?: string; needsEvidence: boolean }[];
   ownTurnSummary?: {
     shiftId: ID;
@@ -983,6 +986,7 @@ export type CommandType =
   | 'cancel_transfer'
   | 'approve_payout'
   | 'profit_distribution'
+  | 'payroll'
   | 'save_promotion'
   | 'issue_coupon'
   | 'save_goal'

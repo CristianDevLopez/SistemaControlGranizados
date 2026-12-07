@@ -1,4 +1,5 @@
 import { expenseParts } from './expense-parts.ts';
+import { payrollAccruals } from './payroll.ts';
 import { recordBusinessDate, shiftBusinessDate } from './operating-day.ts';
 import { goalOccurrences } from './goals.ts';
 import { saleCups, saleHour } from './today.ts';
@@ -80,8 +81,10 @@ export function dashboardData(state: State, filter: DashboardFilter) {
   );
   const refunds = payments.filter((p) => p.amount < 0).reduce((n, p) => n - p.amount, 0);
   const approvedOutlays = state.expenses
-    .filter((e) => e.status === 'approved' && matchesShift(e.shiftId) && inRange(dated(e)))
-    .flatMap((expense) =>
+    .filter((e) => e.status === 'approved' && matchesShift(e.payroll ? undefined : e.shiftId))
+    .flatMap((expense) => payrollAccruals(expense, recordBusinessDate(state, expense)))
+    .filter(({ date }) => inRange(date + 'T00:00:00-05:00'))
+    .flatMap(({ expense }) =>
       expenseParts(state, expense)
         .filter((part) => part.classification.nature !== 'Inversión')
         .map((part) => ({ ...part, purchaseId: expense.shipmentId })),

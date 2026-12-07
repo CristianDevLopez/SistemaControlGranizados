@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { expenseCategories as categories } from '../domain/v4-catalog.ts';
+import { isPayrollCategory } from '../domain/payroll.ts';
 import { hasPermission, isShiftCashier, shiftBlocksSales } from '../domain/access.ts';
 import type { Shift } from '../domain/types.ts';
 import { useApp } from '../lib/store.tsx';
@@ -12,7 +13,7 @@ export function RegisterCashExpense({ shift }: { shift?: Shift }) {
   const [category, setCategory] = useState('');
   const { auditId, expenseCategories, expenseLimit } = state.settings[0];
   const v4Categories = categories(state).filter(
-    (c) => c.active !== false && c.group !== 'Mercancía e insumos',
+    (c) => c.active !== false && c.group !== 'Mercancía e insumos' && !isPayrollCategory(c.name),
   );
   const selectedV4Category = v4Categories.find((c) => c.name === category);
   if (
@@ -49,7 +50,9 @@ export function RegisterCashExpense({ shift }: { shift?: Shift }) {
                   ? v4Categories
                       .filter((c) => !c.adminOnly)
                       .map((c) => ({ value: c.name, label: c.group + ' · ' + c.name }))
-                  : expenseCategories.map((value) => ({ value, label: value })),
+                  : expenseCategories
+                      .filter((name) => !isPayrollCategory(name))
+                      .map((value) => ({ value, label: value })),
               },
               {
                 name: 'amount',

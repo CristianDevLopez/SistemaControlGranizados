@@ -22,6 +22,7 @@ import { closingProposal, resolveClosing, postClosingReview } from './v4-closing
 import { processLiquidAlerts, resolveLiquidAlert, resolveLiquidAlertWithReading } from './liquid-alerts.ts';
 import { applyOpeningVoid } from './opening-void.ts';
 import { applyExpenseCorrection, type ExpenseInventoryTiming } from './expense-correction.ts';
+import { isPayrollCategory } from './payroll.ts';
 
 export type V4Context = {
   state: State;
@@ -373,6 +374,7 @@ export function finishV4(before: State, state: State, command: Command, actor: A
       );
   }
   for (const expense of state.expenses.filter((e) => !before.expenses.some((old) => old.id === e.id))) {
+    if (expense.payroll) continue;
     const category = expenseCategories(state).find((c) => c.name === expense.category);
     if (category) {
       assert(
@@ -943,6 +945,11 @@ export function applyV4(ctx: V4Context): {
     case 'reclassify_expense': {
       const expense = state.expenses.find((e) => e.id === p.expenseId && e.status !== 'voided');
       assert(expense, 'Gasto desconocido.');
+      assert(!expense.payroll, 'Corrige este pago desde Nómina.');
+      assert(
+        typeof p.category !== 'string' || !isPayrollCategory(p.category) || expense.category === p.category,
+        'Los pagos de personal se registran en Nómina.',
+      );
       assert(!expense.splits?.length, 'Cambia las categorías desde el desglose.');
       if (p.expectedAmount !== undefined)
         assert(expense.amount === p.expectedAmount, 'El importe del gasto cambió. Revisa el registro.');

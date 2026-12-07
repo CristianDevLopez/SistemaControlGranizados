@@ -38,6 +38,7 @@ import { Settings } from './ui/Settings.tsx';
 import { Control } from './ui/Control.tsx';
 import { Dashboard } from './ui/Dashboard.tsx';
 import { TurnReview } from './ui/TurnReview.tsx';
+import { MySchedule, PayrollPage } from './ui/Payroll.tsx';
 import { EmployeeRequests, employeeRequestCount } from './ui/EmployeeRequests.tsx';
 import { ChangeLog } from './ui/ChangeLog.tsx';
 import { Today } from './ui/Today.tsx';
@@ -64,6 +65,8 @@ const pages = [
   { id: 'dashboard', label: 'Ventas', icon: LayoutDashboard, admin: true },
   { id: 'promotions', label: 'Promociones', icon: Ticket, admin: true },
   { id: 'review', label: 'Turnos', icon: ClipboardList, admin: true },
+  { id: 'payroll', label: 'Nómina', icon: Wallet, admin: true },
+  { id: 'schedule', label: 'Mi horario', icon: ClipboardList },
   { id: 'changes', label: 'Registro de cambios', icon: ShieldCheck, admin: true },
   { id: 'settings', label: 'Configuración', icon: SettingsIcon, admin: true },
   { id: 'locals', label: 'Locales y mensualidades', icon: Building2, admin: true },
@@ -138,9 +141,11 @@ export function App() {
       .filter(
         (p) =>
           (!p.admin || actor.role === 'admin') &&
+          (p.id !== 'schedule' || actor.role !== 'admin') &&
           (!orderAssistant ||
             p.id === 'pos' ||
             p.id === 'today' ||
+            p.id === 'schedule' ||
             (p.id === 'purchases' && state.settings[0].v4Enabled && hasPermission(actor, 'inventory'))) &&
           (p.id !== 'purchases' ||
             actor.role === 'admin' ||
@@ -592,6 +597,10 @@ export function App() {
               )
             ) : active.id === 'review' ? (
               <TurnReview />
+            ) : active.id === 'payroll' ? (
+              <PayrollPage />
+            ) : active.id === 'schedule' ? (
+              <MySchedule />
             ) : active.id === 'changes' ? (
               <ChangeLog />
             ) : active.id === 'locals' ? (

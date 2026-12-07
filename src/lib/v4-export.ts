@@ -5,6 +5,8 @@ import { isSale, salePayments } from '../domain/payment-methods.ts';
 import { componentCost } from '../domain/v4-catalog.ts';
 import { logistics } from '../domain/logistics-report.ts';
 import { expenseParts } from '../domain/expense-parts.ts';
+import { payrollAccruals } from '../domain/payroll.ts';
+import { payrollExportRows } from './payroll-files.ts';
 import { lineTotal } from '../domain/pricing.ts';
 import type { State } from '../domain/types.ts';
 import { currentMerma } from '../domain/mermas.ts';
@@ -227,6 +229,7 @@ export function v4ExportRows(state: State, range?: ExportRange) {
   const selected = exportRange(state, range),
     allocation = logistics(state);
   return {
+    ...payrollExportRows(state, range),
     ventas_detalle: salesDetail(state, range),
     mermas: selected.requests
       .filter((r) => r.merma && !r.merma.superseded)
@@ -264,17 +267,23 @@ export function v4ExportRows(state: State, range?: ExportRange) {
         antes: request.change!.before,
         despues: request.change!.after,
       })),
-    gastos_clasificados: selected.expenses
+    gastos_clasificados: state.expenses
       .filter(
         (e) => !e.shipmentId && e.classification?.group !== 'Mercancía e insumos' && e.status !== 'voided',
       )
-      .flatMap((expense) =>
+      .flatMap((expense) => payrollAccruals(expense, recordBusinessDate(state, expense)))
+      .filter(({ date }) => !range || (date >= range.from && date <= range.to))
+      .flatMap(({ expense, date, note }) =>
         expenseParts(state, expense).map((part) => ({
-          ...localDates(expense as unknown as Record<string, unknown>),
-          id: expense.splits?.length ? expense.id + ':' + part.classification.name : expense.id,
+          ...localDates({ ...expense, notes: note, payroll: undefined }),
+          id: expense.payroll
+            ? expense.id + ':' + date
+            : expense.splits?.length
+              ? expense.id + ':' + part.classification.name
+              : expense.id,
           pago_id: expense.id,
           amount: part.amount,
-          businessDate: recordBusinessDate(state, expense),
+          businessDate: date,
           grupo: part.classification.group,
           categoria: part.classification.name,
           detalle_parte: part.notes,

@@ -103,25 +103,32 @@ test.beforeEach(async ({ request }) => {
   expect((await request.post(server + '/reset', { data: { v4: true } })).ok()).toBe(true);
 });
 
-test('edita la nómina desde Compras y gastos y el segundo admin decide en Revisiones', async ({
+test('edita un gasto histórico de nómina y el segundo admin decide en Revisiones', async ({
   page,
   browser,
   request,
 }) => {
-  const expenseId = await execute(
-    request,
-    'expense',
-    {
-      source: 'treasury',
-      locationId: ids.location,
-      category: 'Personal fijo (salario)',
-      amount: 590000,
-      supplier: 'Nómina de prueba',
-      notes: 'Pago ficticio',
+  const reset = await request.post(server + '/reset', {
+    data: {
+      v4: true,
+      historicalExpenses: [
+        {
+          id: crypto.randomUUID(),
+          by: admin.id,
+          approvedBy: other.id,
+          status: 'approved',
+          at: new Date().toISOString(),
+          source: 'treasury',
+          locationId: ids.location,
+          category: 'Personal fijo (salario)',
+          amount: 590000,
+          supplier: 'Nómina de prueba',
+          notes: 'Pago ficticio',
+        },
+      ],
     },
-    admin,
-  );
-  await execute(request, 'approve_expense', { expenseId, approve: true }, other);
+  });
+  expect(reset.ok()).toBe(true);
   const original = locationBalance((await snapshot(request)).state, ids.location);
   await login(page);
   await navigate(page, 'Compras y gastos');

@@ -1370,7 +1370,7 @@ test('V64-01 recupera gasto, remanente y propuesta anteriores en los avisos y pe
     request,
     'expense',
     {
-      category: 'Personal por días (apoyo)',
+      category: 'Aseo',
       source: 'treasury',
       locationId: ids.location,
       amount: 3400,

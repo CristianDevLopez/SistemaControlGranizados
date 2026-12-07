@@ -5,6 +5,7 @@ import {
   expenseCorrectionCanApprove,
 } from './expense-correction.ts';
 import { auditCanReview } from './operational-audit.ts';
+import { payrollReviewAllowed } from './payroll.ts';
 import { isProfitLine, profitLocation, profitSource } from './profit-distributions.ts';
 import { requestLabels, shiftRequestLabel, type InboxEntry } from './requests.ts';
 import type { Actor, Profile, State } from './types.ts';
@@ -98,6 +99,13 @@ export function reviewInbox(state: State, actor: Actor, profiles: Profile[], ent
         waitsForCashier ? [shift.cashierId] : admins.filter((id) => id !== shift.cashierId),
       );
     }
+    if (entry.source === 'payroll')
+      return task(
+        entry,
+        'Liquidación de nómina',
+        'Aprobar la liquidación y registrar su pago',
+        admins.filter((id) => payrollReviewAllowed(state, entry.item, id)),
+      );
     if (entry.source === 'expense')
       return task(
         entry,

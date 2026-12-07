@@ -1,4 +1,5 @@
 import { shiftBusinessDate, shiftExpiresAt } from './operating-day.ts';
+import { ownPayrollSchedule } from './payroll.ts';
 import {
   cashExpected,
   closingPaymentMethods,
@@ -149,6 +150,7 @@ export function turnMoneyCards(state: State, shift: Shift) {
 /** Allowlist the operational data sent to a cashier or assistant, including the offline copy. */
 export function employeeView(full: State, actor: Actor, at = new Date().toISOString()): State {
   const safe = initialState();
+  safe.ownPayrollSchedule = ownPayrollSchedule(full, actor.id);
   const settings = full.settings[0];
   const active = full.shifts.find((shift) => shift.status === 'open') ?? operatingShift(full);
   const orderAssistant = isOrderAssistant(actor, full);
@@ -419,10 +421,34 @@ export function employeeView(full: State, actor: Actor, at = new Date().toISOStr
               notes,
             }));
       }
-      if (hasPermission(actor, 'expenses'))
-        safe.expenses = full.expenses
-          .filter((item) => item.source === 'cash' && item.shiftId === active.id)
+      if (hasPermission(actor, 'expenses')) {
+        const cashExpenses = full.expenses.filter(
+          (item) => item.source === 'cash' && item.shiftId === active.id,
+        );
+        safe.expenses = cashExpenses
+          .filter((item) => !item.payroll)
           .map(({ splits: _splits, shipmentIds: _shipmentIds, ...item }) => item);
+        const payments = new Map<string, State['expenses'][number]>();
+        for (const expense of cashExpenses) {
+          if (!expense.payroll || expense.status !== 'approved') continue;
+          const payment = payments.get(expense.at);
+          if (payment) payment.amount += expense.amount;
+          else
+            payments.set(expense.at, {
+              id: expense.id,
+              by: '',
+              at: expense.at,
+              shiftId: active.id,
+              amount: expense.amount,
+              status: 'approved',
+              source: 'cash',
+              category: 'Nómina',
+              supplier: '',
+              notes: '',
+            });
+        }
+        safe.expenses.push(...payments.values());
+      }
       safe.transferDestinations = full.transferDestinations;
       safe.cashHandoffs =
         full.cashHandoffs ??
