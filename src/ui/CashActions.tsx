@@ -22,9 +22,9 @@ export function CashActions() {
           disabled={!app.online || !shift || !!shift.blindClosing || !!shift.closingCountId}
           onClick={() => setClosing(true)}
         >
-          Elegir insumos para el cierre
+          Elegir artículos adicionales para el cierre
         </button>
-        <p>Además de vasos y paquetes, marca qué insumos debe contar el cajero al cerrar este turno.</p>
+        <p>Marca qué artículos debe contar el cajero además de los vasos y paquetes.</p>
         {!!shift?.closingSupplies?.length && (
           <p>
             Este turno contará: {auditSelectionText(state, { cash: false, items: shift.closingSupplies })}
@@ -33,12 +33,12 @@ export function CashActions() {
       </Panel>
       {shift && <RegisterCashExpense key={shift.id} shift={shift} />}
       {closing && shift && (
-        <Modal title="Insumos para contar al cierre" onClose={() => setClosing(false)}>
+        <Modal title="Artículos adicionales para contar al cierre" onClose={() => setClosing(false)}>
           <FieldsForm
             fields={[
               {
                 name: 'items',
-                label: 'Insumos',
+                label: 'Artículos',
                 type: 'multiselect',
                 value: shift.closingSupplies ?? [],
                 options: closingSupplyOptions(state).map((a) => ({
