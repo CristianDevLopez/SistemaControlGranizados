@@ -1161,11 +1161,16 @@ test('admin aprueba permisos y revisa diferencias ciegas y transferencias', asyn
   const review = page.getByRole('dialog');
   await expect(review).toContainText('Verificada por');
   await expect(review.getByRole('columnheader', { name: 'Conteo final del administrador' })).toBeVisible();
+  const note = 'Verifiqué la transferencia y dejo el inventario para el siguiente arqueo.';
+  await review.getByLabel(/^Nota de revisión/).fill(note);
   await page.screenshot({ path: testInfo.outputPath('revision-cierre.png'), fullPage: true });
   await review.getByRole('button', { name: 'Confirmar sin ajustar inventario', exact: true }).click();
   await expect(review).toContainText('Inventario por verificar');
   const final = (await snapshot(request)).state;
-  expect(final.shifts[0].closingReview.inventoryVerification.status).toBe('pending');
+  expect(final.shifts[0].closingReview).toMatchObject({
+    notes: note,
+    inventoryVerification: { status: 'pending' },
+  });
 });
 
 test('ofrece dos promociones excluyentes y guarda el descuento en Pedidos', async ({ page, request }) => {
