@@ -125,18 +125,43 @@ export function Control(props: { onHistory: () => void; initialCategory?: keyof 
           </label>
         </div>
         <p>Incluye todos los turnos con primer conteo del período seleccionado.</p>
-        {(['opening', 'closing'] as const).map((kind) => {
-          const counts = firstCounts.filter((count) => count.kind === kind);
-          const matched = counts.filter((count) => !countHasDifferences(count)).length;
-          return (
-            <p key={kind}>
-              {kind === 'opening' ? 'Aperturas' : 'Cierres'} ·{' '}
-              {counts.length
-                ? Math.round((matched * 100) / counts.length) + '% · ' + matched + ' de ' + counts.length
-                : 'Sin primeros conteos registrados en el período'}
-            </p>
-          );
-        })}
+        <div className="first-count-cards">
+          {(['opening', 'closing'] as const).map((kind) => {
+            const counts = firstCounts.filter((count) => count.kind === kind);
+            const matched = counts.filter((count) => !countHasDifferences(count)).length;
+            const percentage = counts.length ? Math.round((matched * 100) / counts.length) : undefined;
+            const settings = app.data!.state.settings[0];
+            const tone =
+              percentage === undefined
+                ? 'neutral'
+                : percentage >= (settings.firstCountGood ?? 90)
+                  ? 'good'
+                  : percentage >= (settings.firstCountWarning ?? 70)
+                    ? 'warning'
+                    : 'low';
+            const label = kind === 'opening' ? 'Aperturas' : 'Cierres';
+            return (
+              <article key={kind} className="first-count-card" data-tone={tone}>
+                <h3>{label}</h3>
+                {percentage === undefined ? (
+                  <p>Sin conteos en el período</p>
+                ) : (
+                  <>
+                    <strong>{percentage} %</strong>
+                    <progress
+                      max={100}
+                      value={percentage}
+                      aria-label={'Coincidencia en ' + label.toLowerCase()}
+                    />
+                    <small>
+                      {matched} de {counts.length} {counts.length === 1 ? 'turno' : 'turnos'}
+                    </small>
+                  </>
+                )}
+              </article>
+            );
+          })}
+        </div>
       </Panel>
     </div>
   );

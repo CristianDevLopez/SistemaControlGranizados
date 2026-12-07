@@ -1,4 +1,40 @@
 @import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;450;500;550;600;650;700&family=Manrope:wght@400;500;600;650;700;750;800&display=swap');
+.first-count-cards {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.first-count-card {
+  display: grid;
+  align-content: start;
+  gap: 9px;
+  min-width: 0;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.first-count-card h3,
+.first-count-card p {
+  margin: 0;
+}
+.first-count-card[data-tone='neutral'] {
+  background: #f1f3f4;
+}
+.first-count-card strong {
+  font-size: clamp(1.4rem, 4vw, 2rem);
+}
+.first-count-card progress {
+  width: 100%;
+}
+.first-count-card[data-tone='good'] progress {
+  accent-color: #167049;
+}
+.first-count-card[data-tone='warning'] progress {
+  accent-color: #a76600;
+}
+.first-count-card[data-tone='low'] progress {
+  accent-color: #ac2630;
+}
 .today-progress {
   display: grid;
   gap: 8px;
