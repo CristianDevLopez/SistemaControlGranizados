@@ -131,7 +131,7 @@ it('la pista de apertura registra el paquete al turno anterior y aplica el saldo
     expectedCash: 20000,
   };
   state.counts.push(count);
-  state.shifts[1].blindOpening = { status: 'review', countIds: [count.id], reviewReason: 'differences' };
+  state.shifts[1].blindOpening = { status: 'review', countIds: [count.id] };
   state.shifts[1].openingCountId = count.id;
   state.stock.push({
     id: crypto.randomUUID(),
