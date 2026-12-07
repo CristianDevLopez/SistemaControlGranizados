@@ -785,7 +785,9 @@ export function Pos() {
         !state.settings[0].auditId &&
         size &&
         usesCupPackages(size) &&
-        (cupBalances(state)[`cup:${size.id}`] ?? 0) <= 0 && (
+        (actor.role === 'admin'
+          ? (cupBalances(state)['cup:' + size.id] ?? 0) <= 0
+          : state.cupsNeedingPackage?.includes(size.id)) && (
           <div className="notice warning" aria-live="polite">
             <span>Según la app se acabaron los vasos sueltos de {size.name}.</span>
             {canWork(actor, state, 'inventory') ? (
