@@ -45,6 +45,7 @@ import { Money } from './ui/Money.tsx';
 import { Platform } from './ui/Platform.tsx';
 import { branchStatusLabels } from './domain/platform.ts';
 import { adminRequests, requestCategories } from './domain/requests.ts';
+import { reviewInbox } from './domain/review-inbox.ts';
 import { Badge, Modal, FieldsForm, date, money } from './ui/components.tsx';
 import { downloadFile } from './lib/export.ts';
 import { outboxBlockers, type OutboxEntry } from './lib/db.ts';
@@ -159,7 +160,10 @@ export function App() {
     conflicts = app.pending.filter((p) => p.status === 'conflict').length,
     blockers = outboxBlockers(app.pending);
   const adminPending = actor.role === 'admin' ? adminRequests(state).filter((entry) => entry.pending) : [];
-  const requestCount = actor.role === 'admin' ? adminPending.length : employeeRequestCount(state);
+  const requestCount =
+    actor.role === 'admin'
+      ? reviewInbox(state, actor, app.data.profiles, adminPending).actionable.length
+      : employeeRequestCount(state);
   const pendingByCategory = adminPending.reduce<Partial<Record<keyof typeof requestCategories, number>>>(
     (counts, entry) => {
       counts[entry.category] = (counts[entry.category] ?? 0) + 1;

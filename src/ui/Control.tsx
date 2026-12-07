@@ -2,6 +2,7 @@ import { closingCupPackageHints, cupPackageHints, previousShiftForOpening } from
 import { legacyOpeningNeedsReview } from '../domain/turn-review.ts';
 import { isProfitLine } from '../domain/profit-distributions.ts';
 import { ProfitMovements } from './ProfitDistributions.tsx';
+import { reviewInbox } from '../domain/review-inbox.ts';
 import { archivedShiftReview } from '../domain/closing-archive.ts';
 import { OpeningVoidReview } from './OpeningVoids.tsx';
 import { ReportedLossTime } from './ReportLoss.tsx';
@@ -141,7 +142,7 @@ export function Control(props: { onHistory: () => void; initialCategory?: keyof 
 
 function LegacyControl({
   onHistory,
-  initialCategory = 'shifts',
+  initialCategory,
 }: {
   onHistory: () => void;
   initialCategory?: keyof typeof requestCategories;
@@ -151,7 +152,9 @@ function LegacyControl({
     [filter, setFilter] = useState('pending'),
     [error, setError] = useState(''),
     [reconcile, setReconcile] = useState<{ requestId: string; approve: boolean } | null>(null);
-  const [category, setCategory] = useState(initialCategory);
+  const [category, setCategory] = useState<keyof typeof requestCategories | 'mine'>(
+    initialCategory ?? 'mine',
+  );
   const [shiftId, setShiftId] = useState<string>();
   const [transferId, setTransferId] = useState<string>();
   const [packageHint, setPackageHint] = useState<{ kind: 'opening' | 'closing'; sizeId: string }>();
@@ -169,12 +172,20 @@ function LegacyControl({
       fields: [{ name: 'notes', label: 'Nota de resolución', type: 'textarea', required: true }],
     });
   const entries = adminRequests(state);
-  const visible = entries.filter(
-    (item) =>
-      (filter === 'all' || item.pending) &&
-      item.category === category &&
-      (item.source !== 'transfer' || !isProfitLine(item.item)),
-  );
+  const inbox = reviewInbox(state, actor, profiles, entries);
+  const isMine = category === 'mine';
+  const mineProfitIds = isMine
+    ? new Set(
+        inbox.actionable
+          .filter(({ entry }) => entry.source === 'transfer' && isProfitLine(entry.item))
+          .map(({ entry }) => entry.item.id),
+      )
+    : undefined;
+  const visible = (
+    isMine
+      ? inbox.actionable.map(({ entry }) => entry)
+      : entries.filter((item) => (filter === 'all' || item.pending) && item.category === category)
+  ).filter((item) => item.source !== 'transfer' || !isProfitLine(item.item));
   const entryOrderId = (entry: (typeof entries)[number]) =>
     entry.source === 'request' && entry.item.originalCommand
       ? syncOrderId(entry.item.originalCommand)
@@ -265,6 +276,9 @@ function LegacyControl({
         </div>
       )}
       <div className="tabs" aria-label="Categorías de revisión">
+        <button className={isMine ? 'active' : ''} aria-pressed={isMine} onClick={() => setCategory('mine')}>
+          Para mí · {inbox.actionable.length}
+        </button>
         {(Object.entries(requestCategories) as [keyof typeof requestCategories, string][]).map(
           ([key, label]) => (
             <button
@@ -279,7 +293,7 @@ function LegacyControl({
         )}
       </div>
       <Panel
-        title={requestCategories[category]}
+        title={isMine ? 'Para mí' : requestCategories[category]}
         action={
           <div className="button-row">
             {category === 'shifts' && (
@@ -287,14 +301,16 @@ function LegacyControl({
                 Historial y período de ensayo
               </button>
             )}
-            <select
-              aria-label="Estado de la solicitud"
-              value={filter}
-              onChange={(e) => setFilter(e.target.value)}
-            >
-              <option value="pending">Pendientes</option>
-              <option value="all">Todas</option>
-            </select>
+            {!isMine && (
+              <select
+                aria-label="Estado de la solicitud"
+                value={filter}
+                onChange={(e) => setFilter(e.target.value)}
+              >
+                <option value="pending">Pendientes</option>
+                <option value="all">Todas</option>
+              </select>
+            )}
           </div>
         }
       >
@@ -304,6 +320,7 @@ function LegacyControl({
             hasOtherMovements={visible.length > 0}
           />
         )}
+        {!!mineProfitIds?.size && <ProfitMovements reviewFilter="pending" reviewIds={mineProfitIds} />}
         {visible.length ? (
           <div className="requests-list">
             {groups.map((group, groupIndex) => (
@@ -815,13 +832,34 @@ function LegacyControl({
               </section>
             ))}
           </div>
-        ) : category !== 'profits' ? (
+        ) : category !== 'profits' && !mineProfitIds?.size ? (
           <Empty
             title={filter === 'pending' ? 'Sin solicitudes pendientes' : 'Sin solicitudes en esta vista'}
           />
         ) : null}
       </Panel>
 
+      {isMine && inbox.waiting.length > 0 && (
+        <Panel title="Esperando a otros">
+          <div className="requests-list">
+            {inbox.waiting.map(({ key, entry, title, effect, assignees }) => {
+              const names = assignees
+                .map((id) => profiles.find((profile) => profile.id === id)?.name)
+                .filter(Boolean);
+              return (
+                <article key={key}>
+                  <h3>{title}</h3>
+                  <p>
+                    {names.length ? 'Le toca a ' + names.join(' o ') + ': ' : ''}
+                    {effect}.
+                  </p>
+                  <small>Pendiente desde {date(entry.at)}</small>
+                </article>
+              );
+            })}
+          </div>
+        </Panel>
+      )}
       {shiftId && (
         <TurnReview
           key={shiftId}
