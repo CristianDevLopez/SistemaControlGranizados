@@ -1,11 +1,15 @@
 import { expect, it } from 'vitest';
 import {
   applyCommand,
+  shiftCountArticles,
   stockBalances,
   visibleClosingArticles,
   visibleClosingPreview,
 } from '../src/domain/engine.ts';
 import { supplyDuration } from '../src/domain/inventory.ts';
+import { operationalAuditSelection } from '../src/domain/operational-audit.ts';
+import { approvedSupplyCounts, supplyCoverage } from '../src/domain/supply-consumption.ts';
+import { globalArticles, machines } from '../src/domain/v5-inventory.ts';
 import { admin, cashier, cmd, fixture, ids, order, run } from './support/fixture.ts';
 
 it('estima la duración en unidades cerradas y no descuenta los insumos al vender', () => {
@@ -43,17 +47,10 @@ it('estima la duración en unidades cerradas y no descuenta los insumos al vende
     cups: 300,
   });
   expect(visibleClosingArticles(state, state.shifts[0]).some((item) => item.id === article)).toBe(false);
-  state = run(
-    state,
-    'review_shift',
-    { shiftId: ids.shift, action: 'set_closing_supplies', items: [article] },
-    admin,
-  ).state;
-  expect(visibleClosingArticles(state, state.shifts[0]).some((item) => item.id === article)).toBe(true);
   expect(state.audit.find((item) => item.action === 'save_supply')?.detail).toContain('Saldo inicial: 5');
 });
 
-it('cuenta los insumos seleccionados del inventario aunque todavía no tengan saldo inicial', () => {
+it('reserva los insumos para un arqueo global o personalizado', () => {
   let state = fixture();
   const supply = 'supply:bolsa-cierre';
   const flavor = state.flavors[0].id;
@@ -63,22 +60,81 @@ it('cuenta los insumos seleccionados del inventario aunque todavía no tengan sa
 
   expect(() => select([`liquid:${flavor}`])).toThrow(/insumos del inventario/);
   expect(() => select(['supply:desconocido'])).toThrow(/insumos del inventario/);
-  state = select([supply, bag, supply]).state;
-  expect(state.shifts[0].closingSupplies).toEqual([supply, bag]);
+  expect(() => select([supply])).toThrow(/insumos del inventario/);
+  state = select([bag, bag]).state;
+  expect(state.shifts[0].closingSupplies).toEqual([bag]);
+  state.shifts[0].blindOpening = { depth: 'deep', status: 'pending' };
+  state.shifts[0].closingCountMode = 'full';
+  expect(shiftCountArticles(state, state.shifts[0], 'opening').map((item) => item.id)).not.toContain(supply);
+  expect(shiftCountArticles(state, state.shifts[0], 'closing').map((item) => item.id)).not.toContain(supply);
+  expect(operationalAuditSelection(state, 'default', true, []).items).not.toContain(supply);
+  expect(operationalAuditSelection(state, 'custom', false, [supply]).items).toContain(supply);
+  expect(operationalAuditSelection(state, 'global', true, []).items).toContain(supply);
 
   const preview = visibleClosingPreview(state, state.shifts[0]);
-  expect(preview.expectedItems[supply]).toBe(0);
+  expect(preview.expectedItems).not.toHaveProperty(supply);
   expect(preview.expectedItems[bag]).toBe(stockBalances(state)[bag] ?? 0);
   expect(preview.expectedItems).not.toHaveProperty('coronita');
-  const counted = run(state, 'submit_blind_count', {
-    shiftId: ids.shift,
-    kind: 'closing',
-    attempt: 1,
-    preview,
-    cash: preview.expectedCash,
-    payments: preview.expectedPayments,
-    items: { ...preview.expectedItems, [supply]: 3 },
-    notes: 'Primer conteo de bolsas de cierre.',
+});
+
+it('registra consumo entre arqueos y muestra un sobrante sin pedir reconteo', () => {
+  const supply = 'supply:bolsa-t25';
+  let state = fixture();
+  state.settings[0].v4Enabled = true;
+  state = run(state, 'save_supply', { article: supply, unit: 'paquete', initial: 4 }, admin).state;
+  const count = (at: string, amount: number) => {
+    state.shifts[0].v5GlobalStatus ??= 'counting';
+    const fields = globalArticles(state).filter((item) => !item.id.startsWith('liquid:'));
+    state = applyCommand(
+      state,
+      cmd(
+        'v4',
+        {
+          action: 'global_count',
+          shiftId: ids.shift,
+          cash: 20000,
+          items: Object.fromEntries(fields.map((item) => [item.id, item.id === supply ? amount : 0])),
+          machineLevels: Object.fromEntries(machines(state).map((machine) => [machine.id, 0])),
+        },
+        cashier,
+        { at },
+      ),
+      cashier,
+      at,
+    ).state;
+    const requestId = state.shifts[0].v5GlobalRequestId;
+    expect(requestId).toBeTruthy();
+    state = applyCommand(
+      state,
+      cmd(
+        'v4',
+        {
+          action: 'global_review',
+          requestId,
+          approve: true,
+          notes: 'Arqueo verificado',
+        },
+        admin,
+        { at },
+      ),
+      admin,
+      at,
+    ).state;
+  };
+  const start = '2026-12-01T16:00:00.000Z';
+  const end = '2026-12-08T16:00:00.000Z';
+  count(start, 4);
+  count(end, 1);
+  expect(state.counts.at(-1)?.supplyObservations?.[supply]).toEqual({
+    kind: 'consumption',
+    quantity: 3,
+    from: start,
+    to: end,
   });
-  expect(counted.state.counts.at(-1)?.items[supply]).toBe(3);
+  expect(state.counts.at(-1)?.differences?.[supply]).toBe(0);
+  expect(stockBalances(state)[supply]).toBe(1);
+  expect(supplyCoverage(approvedSupplyCounts(state), supply, 1, end)?.weekly).toBe(3);
+  expect(state.requests.some((request) => request.merma?.article === supply)).toBe(false);
+  count('2026-12-15T16:00:00.000Z', 3);
+  expect(state.counts.at(-1)?.supplyObservations?.[supply]).toMatchObject({ kind: 'surplus', quantity: 2 });
 });

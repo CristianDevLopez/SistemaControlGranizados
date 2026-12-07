@@ -26,7 +26,7 @@ import {
   captureMorningReadings,
   openCandyPackage,
 } from './v5-inventory.ts';
-import { supplies } from './supplies.ts';
+import { isConsumableSupply, supplies } from './supplies.ts';
 import { applyV4, finishV4, activateScheduledCatalog } from './v4-runtime.ts';
 import { candies, expenseCategories, verificationText } from './v4-catalog.ts';
 import { COOLER_SIZE_ID, initialState } from './initial.ts';
@@ -263,7 +263,9 @@ export function physicalArticles(state: State) {
 }
 
 export function blindCountArticles(state: State) {
-  return physicalArticles(state).filter((item) => item.id !== 'nevera');
+  return physicalArticles(state).filter(
+    (item) => item.id !== 'nevera' && !isConsumableSupply(state, item.id),
+  );
 }
 
 export function compensatedInventory(state: State, count: Count, article: string): number {
@@ -284,21 +286,22 @@ export function compensatedInventory(state: State, count: Count, article: string
 
 export function shiftCountArticles(state: State, shift: Shift, kind: 'opening' | 'closing') {
   const depth = shift.blindOpening?.depth;
+  const list = physicalArticles(state).filter((item) => !isConsumableSupply(state, item.id));
   if (kind === 'opening' && shift.blindOpening?.selection)
     return physicalArticles(state).filter((a) => shift.blindOpening!.selection!.items.includes(a.id));
   if (kind === 'closing') {
     if (shift.closingCountMode === 'cash') return [];
-    if (shift.closingCountMode === 'full') return physicalArticles(state);
+    if (shift.closingCountMode === 'full') return list;
     if (shift.closingCountMode === 'simple')
       return blindCountArticles(state).filter((item) => item.id.startsWith('cup:'));
   }
   if (!depth) return blindCountArticles(state);
   if (kind === 'closing' || depth === 'simple')
-    return physicalArticles(state).filter(
+    return list.filter(
       (item) =>
         item.id.startsWith('cup:') || (kind === 'opening' && shift.blindOpening?.items?.includes(item.id)),
     );
-  return physicalArticles(state);
+  return list;
 }
 
 const countOutcomes = {
@@ -313,7 +316,9 @@ export function countArticles(state: State, kind: Count['kind'], shift?: Shift) 
   const request = state.settings[0].auditRequest;
   if (kind === 'audit' && request) return list.filter((x) => request.items.includes(x.id));
   if (kind === 'closing' && shift?.closingCountMode) return shiftCountArticles(state, shift, kind);
-  return kind === 'closing' ? list.filter((x) => x.id.startsWith('cup:')) : list;
+  return kind === 'closing'
+    ? list.filter((x) => x.id.startsWith('cup:'))
+    : list.filter((x) => !isConsumableSupply(state, x.id));
 }
 
 function verifyClosingCountMode(shift: Shift, mode: unknown) {
@@ -498,6 +503,7 @@ export function closingSupplyOptions(state: State) {
   return articles(state).filter(
     ({ id }) =>
       !id.startsWith('liquid:') &&
+      !isConsumableSupply(state, id) &&
       !isAutomaticClosingArticle(id) &&
       (state.settings[0].v5?.activatedAt
         ? !candies(state).some((c) => c.id === id)
@@ -509,6 +515,7 @@ export function visibleClosingArticles(state: State, shift: Shift) {
   return articles(state).filter(
     ({ id }) =>
       !id.startsWith('liquid:') &&
+      !isConsumableSupply(state, id) &&
       (isAutomaticClosingArticle(id) ||
         (state.settings[0].v5?.activatedAt && id.startsWith('candy_pack:')) ||
         (id === 'coronita' &&
@@ -2160,7 +2167,9 @@ function applyCommandCore(
           !settings.scheduledSurpriseAudit || settings.scheduledSurpriseAudit.id === p.scheduleId,
           'Ya hay un arqueo sorpresa programado.',
         );
-        const items = physicalArticles(state).map((a) => a.id);
+        const items = physicalArticles(state)
+          .filter((a) => !isConsumableSupply(state, a.id))
+          .map((a) => a.id);
         settings.scheduledSurpriseAudit = {
           id: command.id,
           at: new Date(at).toISOString(),
@@ -2202,7 +2211,7 @@ function applyCommandCore(
         mode === 'full'
           ? scheduled && p.global !== true
             ? allowedItems.filter((id) => !id.startsWith('supply:') && !id.startsWith('candy_pack:'))
-            : allowedItems
+            : allowedItems.filter((id) => p.global === true || !isConsumableSupply(state, id))
           : mode === 'custom'
             ? selected(p.items ?? [], allowedItems, 'Artículos')
             : [];
@@ -2687,7 +2696,7 @@ function applyCommandCore(
         'El arqueo cambió. Actualiza el turno.',
       );
       const audit = opening.audit!;
-      const list = blindCountArticles(state).filter((x) => audit.items.includes(x.id));
+      const list = physicalArticles(state).filter((x) => x.id !== 'nevera' && audit.items.includes(x.id));
       const count = recordBlindCount(shift, 'audit', list, audit.cash ? shift.base : undefined);
       count.auditId = audit.id;
       count.requestedAt = audit.at;

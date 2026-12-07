@@ -37,6 +37,8 @@ import {
   setInventoryReference,
 } from './v5-inventory.ts';
 import { v4Move, v4Note, type V4Context } from './v4-runtime.ts';
+import { isConsumableSupply } from './supplies.ts';
+import { recordSupplyObservations } from './supply-consumption.ts';
 
 export const auditScopeLabels: Record<AuditScope, string> = {
   default: 'Predeterminado',
@@ -60,7 +62,9 @@ export function customAuditArticles(state: State) {
     ...new Map(
       [
         ...physicalArticles(state),
-        ...globalArticles(state).filter(({ id }) => id.startsWith('candy_pack:')),
+        ...globalArticles(state).filter(
+          ({ id }) => id.startsWith('candy_pack:') || isConsumableSupply(state, id),
+        ),
       ].map((article) => [article.id, article]),
     ).values(),
   ];
@@ -80,7 +84,7 @@ export function operationalAuditSelection(
       items: [
         ...defaults,
         ...globalArticles(state)
-          .filter(({ id }) => id.startsWith('candy_pack:'))
+          .filter(({ id }) => id.startsWith('candy_pack:') || isConsumableSupply(state, id))
           .map(({ id }) => id),
       ],
       payments: [],
@@ -355,6 +359,7 @@ export function submitOperationalAudit(ctx: V4Context) {
       tankReadings,
     }),
   };
+  recordSupplyObservations(state, count);
   state.counts.push(count);
   const differs = countHasDifferences(count);
   if (attempt === 1 && differs && audit.opening) {

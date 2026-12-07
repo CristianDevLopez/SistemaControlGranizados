@@ -350,6 +350,7 @@ export interface Count {
   openingVoidEventIds?: ID[];
   businessDate?: string;
   tankReadings?: import('./tank-levels.ts').TankReading[];
+  supplyObservations?: Record<string, import('./supply-consumption.ts').SupplyObservation>;
   morningReadings?: {
     tanks: import('./tank-levels.ts').TankReading[];
     openBagLevels: Record<string, number>;
