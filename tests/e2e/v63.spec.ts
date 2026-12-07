@@ -280,7 +280,7 @@ test('acciones agrupadas, programación editable y validación de hora de sorpre
   await login(page);
   await nav(page, 'Turno y caja');
   await page.getByRole('button', { name: 'Acciones', exact: true }).click();
-  for (const name of ['Arqueo', 'Elegir insumos para el cierre'])
+  for (const name of ['Arqueo', 'Elegir artículos adicionales para el cierre'])
     await expect(page.getByRole('button', { name, exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Arqueo', exact: true }).click();
   const dialog = page.getByRole('dialog');
