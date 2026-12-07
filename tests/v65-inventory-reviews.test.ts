@@ -58,6 +58,7 @@ it('aplica una lectura de la mañana posterior al aviso y conserva autor, margen
     shiftId: ids.shift,
     kind: 'opening',
     items: {},
+    notes: '',
     morningReadings: captureMorningReadings(state, morningLevels),
   });
   const payload = { action: 'liquid_alert_reading', requestId, morningCountId: id };
@@ -97,6 +98,7 @@ function cupCount(state: State, loose: number, packs: number, expectedCups = 0):
     at: NOW,
     shiftId: ids.shift,
     items: {},
+    notes: '',
     differences: { ['cup:' + size.id]: loose, ['package:' + size.id]: packs },
     expectedItems: { ['cup:' + size.id]: expectedCups },
   };
