@@ -9,6 +9,7 @@ import { V4Mermas } from './V4Mermas.tsx';
 import { OpeningHistory } from './OpeningVoids.tsx';
 import { Panel, date } from './components.tsx';
 import { presentations } from '../domain/v5-inventory.ts';
+import { tankReadingHistory } from '../domain/tank-reading-history.ts';
 import { FieldsForm, Modal } from './components.tsx';
 
 const tabs = [
@@ -145,19 +146,8 @@ export function CandyOpeningDialog({ onClose }: { onClose: () => void }) {
 
 function TankReadingHistory() {
   const { state } = useApp().data!;
-  const readings = [
-    ...state.counts.flatMap((c) =>
-      (c.tankReadings ?? c.morningReadings?.tanks ?? []).map((r) => ({
-        id: c.id + ':' + r.machineId,
-        at: c.cutoffAt ?? c.at,
-        reading: r,
-        source: c.global ? 'Arqueo global' : 'Lectura de apertura',
-      })),
-    ),
-    ...state.bags
-      .filter((b) => !b.voidedAt && b.tankReading)
-      .map((b) => ({ id: b.id, at: b.openedAt, reading: b.tankReading!, source: 'Antes de abrir bolsa' })),
-  ].sort((a, b) => b.at.localeCompare(a.at));
+  const readings = tankReadingHistory(state);
+  const ounces = (n: number) => n.toLocaleString('es-CO', { maximumFractionDigits: 2 }) + ' oz';
   return (
     <Panel title="Lecturas de tanques">
       {readings.length ? (
@@ -168,7 +158,9 @@ function TankReadingHistory() {
                 <th>Fecha</th>
                 <th>Sabor</th>
                 <th>Origen</th>
-                <th>Lectura</th>
+                <th>Lectura del tanque</th>
+                <th>Esperado por sabor</th>
+                <th>Diferencia por sabor</th>
               </tr>
             </thead>
             <tbody>
@@ -178,11 +170,12 @@ function TankReadingHistory() {
                   <td>{state.flavors.find((f) => f.id === r.reading.flavorId)?.name ?? 'Sabor archivado'}</td>
                   <td>{r.source}</td>
                   <td>
-                    {r.reading.liters.toLocaleString('es-CO', { maximumFractionDigits: 2 })} L ±{' '}
-                    {(r.reading.uncertaintyOunces / 33.8140227).toLocaleString('es-CO', {
-                      maximumFractionDigits: 2,
-                    })}{' '}
-                    L
+                    {ounces(r.reading.ounces)} ± {ounces(r.reading.uncertaintyOunces)}
+                  </td>
+                  <td>{ounces(r.expectedOunces)}</td>
+                  <td>
+                    {r.differenceOunces > 0 && '+'}
+                    {ounces(r.differenceOunces)}
                   </td>
                 </tr>
               ))}

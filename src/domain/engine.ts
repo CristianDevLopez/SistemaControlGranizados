@@ -48,6 +48,7 @@ import {
 import { lineTotal, quoteOrder } from './pricing.ts';
 import { orderedFlavors, hasAlcohol, liquidPortions, sameFlavors } from './flavors.ts';
 import { archivedShiftReview, archivedRequest, rehearsalShift } from './closing-archive.ts';
+import { cupPackageHints, previousShiftForOpening } from './closing-hints.ts';
 import { applyChangeApproval, type ApprovalAccess } from './change-approval.ts';
 import {
   DomainError,
@@ -2467,16 +2468,7 @@ function applyCommandCore(
           state.counts.find((item) => item.id === (opening.auditCountIds?.at(-1) ?? shift.openingCountId)),
           'Conteo de apertura',
         );
-        const previous = state.shifts
-          .filter(
-            (item) =>
-              item.id !== shift.id &&
-              item.closedAt &&
-              item.closedAt <= shift.requestedAt &&
-              !item.closingArchive &&
-              !rehearsalShift(state, item),
-          )
-          .sort((a, b) => b.closedAt!.localeCompare(a.closedAt!))[0];
+        const previous = previousShiftForOpening(state, shift);
         const prior = state.counts.find(
           (item) => item.id === (previous?.closingReview?.countId ?? previous?.closingCountId),
         );
@@ -2500,6 +2492,47 @@ function applyCommandCore(
           )
           .sort((a, b) => (b.cutoffAt ?? b.at).localeCompare(a.cutoffAt ?? a.at))[0];
         const inventoryUpdated = approvedInventoryUpdatesSince(state, count);
+        const packageDeltas: Record<string, number> = {};
+        if (p.openPackageHints !== undefined) {
+          assert(
+            Array.isArray(p.openPackageHints) &&
+              p.openPackageHints.length <= state.sizes.length &&
+              new Set(p.openPackageHints).size === p.openPackageHints.length &&
+              previous?.closedAt &&
+              notes,
+            'La apertura de paquete debe corresponder al turno anterior y llevar una nota.',
+          );
+          const first = state.counts.find((item) => item.id === opening.countIds?.[0]);
+          const hints = cupPackageHints(state, count, first);
+          for (const id of p.openPackageHints) {
+            const hint = hints.find((candidate) => candidate.sizeId === id);
+            assert(hint, 'La pista de paquetes ya no coincide con el conteo.');
+            const pack = 'package:' + hint.sizeId;
+            const cup = 'cup:' + hint.sizeId;
+            const units = settings.cupPackageUnits;
+            for (let index = 0; index < hint.packages; index++) {
+              const openingId = makeId(`opening-hint:${id}:${index}`);
+              state.packages.push({
+                id: openingId,
+                sizeId: hint.sizeId,
+                units,
+                by: actor.id,
+                openedAt: previous.closedAt,
+                shiftId: previous.id,
+              });
+              movement(pack, -1, 'closing_opening', openingId, 'package', receivedAt);
+              movement(cup, units, 'closing_opening', openingId, 'cup', receivedAt);
+            }
+            packageDeltas[pack] = -hint.packages;
+            packageDeltas[cup] = hint.packages * units;
+          }
+        }
+        for (const [key, delta] of Object.entries(packageDeltas))
+          if (
+            !Object.hasOwn(count.items, key) ||
+            (inventoryUpdated.has(key) && (p.items?.[key] ?? p[key]) == null)
+          )
+            movement(key, -delta, 'opening_explanation', count.id, 'package:' + key, receivedAt);
         for (const [key, actual] of Object.entries(count.items)) {
           if (isLegacyCoolerArticle(key)) continue;
           const value = p.items?.[key] ?? p[key];
@@ -2510,9 +2543,9 @@ function applyCommandCore(
             'Los conteos físicos deben ser enteros.',
           );
           const adjustment =
-            (inventoryUpdated.has(key) && value == null ? (balances[key] ?? 0) : corrected) -
-            (balances[key] ?? 0) -
-            (sealedDeltas[key] ?? 0);
+            inventoryUpdated.has(key) && value == null
+              ? -(sealedDeltas[key] ?? 0)
+              : corrected - (balances[key] ?? 0) - (sealedDeltas[key] ?? 0) - (packageDeltas[key] ?? 0);
           if (adjustment) movement(key, adjustment, 'audit_adjustment', count.id, key, receivedAt);
           if (!adjustment) continue;
           if (p.resolution === 'count_error') continue;
@@ -2525,7 +2558,10 @@ function applyCommandCore(
         }
         if (p.reconcileTo && p.resolution !== 'count_error')
           for (const [article, mermaId] of Object.entries(p.reconcileTo)) {
-            const delta = (correctionCount.items[article] ?? 0) - (count.expectedItems?.[article] ?? 0);
+            const delta =
+              (correctionCount.items[article] ?? 0) -
+              (count.expectedItems?.[article] ?? 0) -
+              (packageDeltas[article] ?? 0);
             const target = state.requests.find((r) => r.id === mermaId && r.merma?.article === article);
             assert(
               delta > 0 && target?.merma && ['open', 'partial'].includes(target.merma.state),

@@ -615,6 +615,7 @@ export interface Request {
     estimatedOunces: number;
     resolvedAt?: string;
     resolvedBy?: ID;
+    reading?: import('./liquid-alerts.ts').LiquidAlertReading;
   };
   id: ID;
   type:

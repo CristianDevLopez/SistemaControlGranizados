@@ -1,13 +1,23 @@
 import { assert, articles, cashExpected, eventId, money, quantity } from './engine.ts';
-import { v4Move, v4Note, v4Notify, countMermas, addMerma, finishV4, type V4Context } from './v4-runtime.ts';
+import {
+  v4Move,
+  v4Note,
+  v4Notify,
+  countMermas,
+  addMerma,
+  servedCupLoss,
+  finishV4,
+  type V4Context,
+} from './v4-runtime.ts';
 import type { ClosingProposal } from './v4-types.ts';
 import type { Order, State } from './types.ts';
 import { priceAdditions, additionsTotal } from './additions.ts';
 import { hasAlcohol, liquidPortions } from './flavors.ts';
 import { candyRecipe, additionRecipe, componentCost } from './v4-catalog.ts';
-import { presentations, packageArticle, reconcileSealedBags } from './v5-inventory.ts';
+import { isGlobalCountApproved, presentations, packageArticle, reconcileSealedBags } from './v5-inventory.ts';
 import { candies } from './v4-catalog.ts';
 import { purchaseAdjustedCount } from './expense-correction.ts';
+import { closingCupPackageHints, packageHintCorrections } from './closing-hints.ts';
 
 function restoreState(target: State, snapshot: State) {
   Object.assign(target, structuredClone(snapshot));
@@ -529,14 +539,7 @@ export function closingProposal(ctx: V4Context) {
       by: actor.id,
       at,
     };
-  v4Notify(
-    ctx,
-    'cierre_resuelto',
-    'Cierre confirmado por ' +
-      actor.name +
-      (proposal.status === 'pending' ? ' · pendiente de otro admin' : ''),
-    shift.id,
-  );
+  v4Notify(ctx, 'cierre_resuelto', 'Cierre confirmado', shift.id);
 }
 export function resolveClosing(ctx: V4Context) {
   const { state, command, actor, at } = ctx,
@@ -585,20 +588,75 @@ export function resolveClosing(ctx: V4Context) {
   if (proposal.posterior) {
     assert(typeof p.approve === 'boolean', 'Selecciona aprobar o rechazar.');
     proposal.status = p.approve ? 'approved' : 'rejected';
+    if (p.approve) {
+      for (const [index, correction] of proposal.corrections.entries()) {
+        const size = state.sizes.find((item) => correction.article === 'package:' + item.id);
+        assert(correction.kind === 'opening_add' && size && shift.closedAt, 'Apertura de paquete inválida.');
+        const id = eventId(command, 'posterior-package:' + index);
+        const units = state.settings[0].cupPackageUnits;
+        state.packages.push({
+          id,
+          sizeId: size.id,
+          units,
+          by: proposal.by,
+          openedAt: shift.closedAt,
+          shiftId: shift.id,
+        });
+        proposal.openingIds.push(id);
+        for (const [article, amount] of [
+          [`package:${size.id}`, -1],
+          [`cup:${size.id}`, units],
+        ] as const) {
+          const counted =
+            Object.hasOwn(proposal.count.items, article) ||
+            state.counts.some(
+              (item) => (item.cutoffAt ?? item.at) > shift.closedAt! && Object.hasOwn(item.items, article),
+            );
+          if (!counted) v4Move(ctx, article, amount, 'closing_opening', id);
+        }
+      }
+    }
     if (p.approve)
       for (const [article, delta] of Object.entries(proposal.findings ?? {})) {
-        if (delta < 0)
+        if (delta < 0) {
+          const cutoff = shift.closedAt ?? proposal.count.cutoffAt ?? proposal.count.at;
+          const loss = servedCupLoss(state, proposal.count, article, -delta, cutoff);
+          const deductedComponents = Object.fromEntries(
+            Object.entries(loss?.components ?? {}).filter(([id]) => {
+              if (!id.startsWith('liquid:')) return true;
+              const flavorId = id.slice(7);
+              return (
+                !state.counts.some(
+                  (count) =>
+                    (count.cutoffAt ?? count.at) > cutoff &&
+                    ((isGlobalCountApproved(state, count) && Object.hasOwn(count.items, id)) ||
+                      count.morningReadings?.tanks.some((reading) => reading.flavorId === flavorId)),
+                ) &&
+                !state.requests.some(
+                  (request) =>
+                    request.liquidAlert?.flavorId === flavorId &&
+                    !!request.liquidAlert.reading &&
+                    request.liquidAlert.reading.measuredAt > cutoff,
+                )
+              );
+            }),
+          );
+          for (const [id, amount] of Object.entries(deductedComponents))
+            v4Move(ctx, id, -amount, 'merma_served', proposal.id, article);
+          const cost = loss?.unitCost ?? (article === 'cash' ? 1 : componentCost(state, article, cutoff));
           addMerma(ctx, {
             type: article === 'cash' ? 'Efectivo' : 'Cierre',
             article,
             quantity: -delta,
-            unitCost: article === 'cash' ? 1 : (componentCost(state, article, shift.closedAt ?? at) ?? 0),
-            costMissing: article !== 'cash' && componentCost(state, article, shift.closedAt ?? at) === null,
-            saleValue: article === 'cash' ? 1 : 0,
+            unitCost: cost ?? 0,
+            costMissing: loss?.costMissing ?? cost === null,
+            saleValue: article === 'cash' ? 1 : (loss?.saleValue ?? 0),
             shiftId: shift.id,
             sourceId: proposal.id,
             posterior: true,
+            ...(loss && { components: loss.components, deductedComponents }),
           });
+        }
         const target = state.requests.find(
           (r) =>
             r.id === proposal.reconcileTo?.[article] && r.merma?.article === article && !r.merma.superseded,
@@ -705,7 +763,18 @@ export function postClosingReview(ctx: V4Context) {
       return [id, value as number];
     }),
   );
-  assert(Object.keys(findings).length > 0, 'Registra al menos un hallazgo.');
+  const hints = closingCupPackageHints(state, shift, purchaseAdjustedCount(state, original));
+  assert(
+    p.packageHintIds === undefined ||
+      (Array.isArray(p.packageHintIds) &&
+        new Set(p.packageHintIds).size === p.packageHintIds.length &&
+        p.packageHintIds.every((id: unknown) => hints.some((hint) => hint.sizeId === id))),
+    'La pista de paquetes ya no coincide con el conteo.',
+  );
+  const corrections = hints
+    .filter((hint) => p.packageHintIds?.includes(hint.sizeId))
+    .flatMap((hint) => packageHintCorrections(hint, shift.closedAt ?? original.at));
+  assert(Object.keys(findings).length > 0 || corrections.length > 0, 'Registra al menos un hallazgo.');
   const id = eventId(command, 'posterior-review');
   (shift.v4Reviews ??= []).push({
     id,
@@ -721,7 +790,7 @@ export function postClosingReview(ctx: V4Context) {
     evidenceId: p.evidenceId,
     evidenceNotes,
     reconcileTo: p.reconcileTo ?? {},
-    corrections: [],
+    corrections,
     openingIds: [],
     stockIds: [],
     orderIds: [],
