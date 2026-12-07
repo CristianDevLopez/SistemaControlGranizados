@@ -12,11 +12,22 @@ import {
   type ExpenseInventoryTiming,
 } from '../domain/expense-correction.ts';
 import { articles } from '../domain/engine.ts';
+import { isPayrollCategory, payrollRate } from '../domain/payroll.ts';
 import { expenseCategories } from '../domain/v4-catalog.ts';
 import type { Expense, Request, Shipment, ShipmentLine, State } from '../domain/types.ts';
 import { useApp } from '../lib/store.tsx';
 import { parseMoney } from '../lib/money.ts';
-import { date, FieldsForm, localDateTime, Modal, money, stateNames, utc, type Field } from './components.tsx';
+import {
+  date,
+  FieldsForm,
+  localDateTime,
+  Modal,
+  money,
+  MoneyInput,
+  stateNames,
+  utc,
+  type Field,
+} from './components.tsx';
 import { EvidenceButton } from './EvidenceButton.tsx';
 import { PurchaseForm, purchaseCategoryField } from './PurchaseForm.tsx';
 
@@ -79,6 +90,14 @@ function SnapshotDetails({ title, value }: { title: string; value: Snapshot }) {
         {item.supplier} · {date(item.at)} · {payer} · {stateNames[item.status]}
       </p>
       {item.notes && <p>{item.notes}</p>}
+      {expense?.payroll?.days
+        .filter((day) => day.worked)
+        .map((day) => (
+          <p key={day.date}>
+            {day.date} · {money(day.amount)}
+            {day.note && ' · ' + day.note}
+          </p>
+        ))}
       <ExpenseSplitDetails expense={expense} />
       {!expense?.splits?.length && !!expense?.shipmentIds?.length && (
         <small>Envíos · {shipmentNames(state, expense.shipmentIds)}</small>
@@ -277,7 +296,10 @@ export function ExpenseCorrectionReview({ request }: { request: Request }) {
 
 function categoryField(state: State, purchase: boolean, value?: string): Field {
   const categories = expenseCategories(state).filter(
-    (row) => row.active !== false && (row.group === 'Mercancía e insumos') === purchase,
+    (row) =>
+      row.active !== false &&
+      (row.group === 'Mercancía e insumos') === purchase &&
+      (!isPayrollCategory(row.name) || row.name === value),
   );
   return {
     name: 'category',
@@ -571,6 +593,149 @@ function CorrectionDialog({ target, onClose }: { target: Target; onClose: () => 
   );
 }
 
+function PayrollCorrectionDialog({ expense, close }: { expense: Expense; close: () => void }) {
+  const app = useApp();
+  const { state } = app.data!;
+  const payment = expense.payroll!;
+  const [days, setDays] = useState(payment.days);
+  const [addedDay, setAddedDay] = useState(payment.from);
+  const [reason, setReason] = useState('');
+  const [voided, setVoided] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const payload = {
+    action: 'correct_expense',
+    expenseId: expense.id,
+    version: expense.correctionVersion ?? 0,
+    operation: voided ? 'void' : 'edit',
+    reason,
+    payrollDays: voided ? undefined : days,
+  };
+  return (
+    <Modal title={'Corregir nómina · ' + expense.supplier} onClose={close}>
+      <form
+        className="fields-form"
+        onSubmit={async (event) => {
+          event.preventDefault();
+          setBusy(true);
+          setError('');
+          try {
+            planExpenseCorrection(state, payload, new Date().toISOString());
+            const result = await app.run('v4', payload, { onlineOnly: true });
+            app.toast(result.message);
+            close();
+          } catch (problem) {
+            setError((problem as Error).message);
+          } finally {
+            setBusy(false);
+          }
+        }}
+      >
+        <label className="field">
+          Acción
+          <select
+            value={voided ? 'void' : 'edit'}
+            onChange={(event) => setVoided(event.target.value === 'void')}
+          >
+            <option value="edit">Editar los días del pago</option>
+            <option value="void">Anular el pago</option>
+          </select>
+        </label>
+        {!voided && (
+          <>
+            {days
+              .toSorted((a, b) => a.date.localeCompare(b.date))
+              .map((day) => (
+                <div key={day.date} className="form-grid">
+                  <label>
+                    <input
+                      type="checkbox"
+                      checked={day.worked}
+                      onChange={(event) =>
+                        setDays(
+                          days.map((row) => (row === day ? { ...row, worked: event.target.checked } : row)),
+                        )
+                      }
+                    />{' '}
+                    Trabajó el {day.date}
+                  </label>
+                  <label className="field">
+                    Valor
+                    <MoneyInput
+                      amount={day.amount}
+                      onChange={(_text, amount) =>
+                        setDays(days.map((row) => (row === day ? { ...row, amount: amount ?? 0 } : row)))
+                      }
+                    />
+                  </label>
+                  <label className="field">
+                    Nota
+                    <input
+                      maxLength={300}
+                      value={day.note}
+                      onChange={(event) =>
+                        setDays(days.map((row) => (row === day ? { ...row, note: event.target.value } : row)))
+                      }
+                    />
+                  </label>
+                </div>
+              ))}
+            <div className="button-row">
+              <label className="field">
+                Agregar día
+                <input
+                  type="date"
+                  min={payment.from}
+                  max={payment.to}
+                  value={addedDay}
+                  onChange={(event) => setAddedDay(event.target.value)}
+                />
+              </label>
+              <button
+                type="button"
+                className="button secondary"
+                disabled={
+                  !addedDay ||
+                  addedDay < payment.from ||
+                  addedDay > payment.to ||
+                  days.some((day) => day.date === addedDay)
+                }
+                onClick={() => {
+                  const amount = payrollRate(state, addedDay);
+                  setDays([
+                    ...days,
+                    { date: addedDay, worked: true, amount, defaultAmount: amount, note: '' },
+                  ]);
+                }}
+              >
+                Agregar
+              </button>
+            </div>
+          </>
+        )}
+        <p>Otro administrador debe aprobar la corrección.</p>
+        <label className="field">
+          Motivo
+          <textarea
+            value={reason}
+            onChange={(event) => setReason(event.target.value)}
+            required
+            maxLength={1500}
+          />
+        </label>
+        {error && (
+          <p className="form-error" role="alert">
+            {error}
+          </p>
+        )}
+        <button className="button primary" disabled={busy || !app.online}>
+          Enviar corrección
+        </button>
+      </form>
+    </Modal>
+  );
+}
+
 export function ExpenseCorrectionActions({ expense, shipment: supplied }: Target) {
   const app = useApp();
   const { actor, state } = app.data!;
@@ -603,7 +768,11 @@ export function ExpenseCorrectionActions({ expense, shipment: supplied }: Target
       )}
       {open === 'correct' &&
         createPortal(
-          <CorrectionDialog target={{ expense, shipment }} onClose={() => setOpen(undefined)} />,
+          expense?.payroll ? (
+            <PayrollCorrectionDialog expense={expense} close={() => setOpen(undefined)} />
+          ) : (
+            <CorrectionDialog target={{ expense, shipment }} onClose={() => setOpen(undefined)} />
+          ),
           document.body,
         )}
       {open === 'history' &&

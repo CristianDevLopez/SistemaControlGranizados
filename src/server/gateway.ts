@@ -664,7 +664,11 @@ export function createGateway(options: GatewayOptions) {
           if (command.type === 'change_access' || command.type === 'resolve_change') {
             const [profiles, devices] = await Promise.all([store.profiles(), store.devices()]);
             approvalAccess = { profiles, devices, privateOwnerId: ownerId };
-          } else if (command.type === 'profit_distribution' && command.payload.action === 'request') {
+          } else if (
+            (command.type === 'profit_distribution' && command.payload.action === 'request') ||
+            (command.type === 'payroll' &&
+              ['person', 'schedule', 'copy_week', 'save', 'submit'].includes(String(command.payload.action)))
+          ) {
             const profiles = (await store.profiles()).filter((item) => item.id !== ownerId);
             approvalAccess = { profiles, devices: [], privateOwnerId: ownerId };
           }
