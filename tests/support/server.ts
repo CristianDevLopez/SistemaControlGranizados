@@ -263,7 +263,9 @@ createServer(async (req, res) => {
                 ? admin
                 : input.email === 'other@test.invalid'
                   ? other
-                  : cashier;
+                  : input.email === 'third@test.invalid'
+                    ? { ...other, id: ids.third }
+                    : cashier;
       res.writeHead(200, { ...cors, 'Content-Type': 'application/json' });
       res.end(
         JSON.stringify({

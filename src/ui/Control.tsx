@@ -1,4 +1,5 @@
 import { legacyOpeningNeedsReview } from '../domain/turn-review.ts';
+import { profitPeriodName } from '../domain/profit-distributions.ts';
 import { archivedShiftReview } from '../domain/closing-archive.ts';
 import { OpeningVoidReview } from './OpeningVoids.tsx';
 import { ReportedLossTime } from './ReportLoss.tsx';
@@ -747,11 +748,17 @@ function LegacyControl({
                       pending={entry.pending}
                       key={transfer.id}
                       title={
-                        transfer.type === 'profit'
-                          ? 'Retiro de utilidades'
-                          : transfer.type === 'reimbursement'
-                            ? 'Reembolso'
-                            : 'Traslado de efectivo'
+                        transfer.profitShare
+                          ? (transfer.profitShare.returnsFunds
+                              ? 'Devolución de utilidades'
+                              : 'Reparto de utilidades') +
+                            ' · ' +
+                            profitPeriodName(transfer.profitShare.period)
+                          : transfer.type === 'profit'
+                            ? 'Retiro de utilidades'
+                            : transfer.type === 'reimbursement'
+                              ? 'Reembolso'
+                              : 'Traslado de efectivo'
                       }
                       status={transfer.status}
                       at={transfer.at}

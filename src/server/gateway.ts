@@ -664,6 +664,9 @@ export function createGateway(options: GatewayOptions) {
           if (command.type === 'change_access' || command.type === 'resolve_change') {
             const [profiles, devices] = await Promise.all([store.profiles(), store.devices()]);
             approvalAccess = { profiles, devices, privateOwnerId: ownerId };
+          } else if (command.type === 'profit_distribution' && command.payload.action === 'request') {
+            const profiles = (await store.profiles()).filter((item) => item.id !== ownerId);
+            approvalAccess = { profiles, devices: [], privateOwnerId: ownerId };
           }
           const applied = applyCommand(loaded.state, command, context, now().toISOString(), approvalAccess);
           const replaySource =
@@ -825,6 +828,8 @@ export function createGateway(options: GatewayOptions) {
           now().toISOString(),
         );
         const profiles = await store.profiles();
+        for (const share of state.cashProfitShares ?? [])
+          share.recipientName = profiles.find((profile) => profile.id === share.recipientId)?.name;
         if (
           actor.role === 'encargado' &&
           actor.primary &&
@@ -1226,6 +1231,7 @@ export function createGateway(options: GatewayOptions) {
             if (actor.role !== 'admin') {
               assert(
                 staffCommands.has(command.type) ||
+                  (command.type === 'profit_distribution' && command.payload.action === 'deliver') ||
                   (command.type === 'start_audit' && command.payload.activateScheduled === true) ||
                   (command.type === 'v4' &&
                     [

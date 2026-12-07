@@ -72,6 +72,7 @@ export function turnMoneyCards(state: State, shift: Shift) {
   const handoffs = state.transfers.filter(
     (item) =>
       item.status !== 'cancelled' &&
+      (!item.profitShare || !!item.executedAt) &&
       (item.from === `cash:${shift.id}` ||
         item.to === `cash:${shift.id}` ||
         item.executionShiftId === shift.id),
@@ -412,6 +413,30 @@ export function employeeView(full: State, actor: Actor, at = new Date().toISOStr
         full.transfers
           .filter((item) => item.type === 'transfer' && item.from === `cash:${active.id}`)
           .map(({ id, to, amount, status, notes, at }) => ({ id, to, amount, status, notes, at }));
+      if (hasPermission(actor, 'transfers')) {
+        const drawer = `cash:${active.id}`;
+        safe.cashProfitShares =
+          full.cashProfitShares ??
+          full.transfers.flatMap((item) => {
+            const share = item.profitShare;
+            if (
+              !share ||
+              item.status !== 'requested' ||
+              share.approvals.length !== 2 ||
+              (share.returnsFunds ? item.to : item.from) !== drawer
+            )
+              return [];
+            return [
+              {
+                id: item.id,
+                recipientId: item.recipientId,
+                period: share.period,
+                amount: item.amount,
+                returnsFunds: share.returnsFunds,
+              },
+            ];
+          });
+      }
     }
     const totals = new Map((full.transferSummary ?? []).map(({ name, amount }) => [name, amount]));
     for (const payment of full.payments) {
@@ -537,12 +562,17 @@ export function employeeView(full: State, actor: Actor, at = new Date().toISOStr
             )
             .reduce((total, expense) => total + expense.amount, 0),
           handoffs: full.transfers
-            .filter((transfer) => transfer.from === `cash:${shift.id}`)
+            .filter(
+              (transfer) =>
+                transfer.from === `cash:${shift.id}` && (!transfer.profitShare || !!transfer.executedAt),
+            )
             .map((transfer) => ({
               id: transfer.id,
               locationId: transfer.to,
-              destination:
-                full.locations.find((location) => location.id === transfer.to)?.name ?? 'Destino archivado',
+              destination: transfer.profitShare
+                ? 'Reparto de utilidades'
+                : (full.locations.find((location) => location.id === transfer.to)?.name ??
+                  'Destino archivado'),
               amount: transfer.receiptCorrection
                 ? (transfer.receivedAmount ?? transfer.amount)
                 : transfer.amount,

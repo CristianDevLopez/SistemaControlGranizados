@@ -5,6 +5,7 @@ import {
   recordBusinessDate,
   stampBusinessDates,
 } from './operating-day.ts';
+import { applyProfitDistribution } from './profit-distributions.ts';
 import { prepareReportedLoss } from './reported-loss.ts';
 import { tankReading } from './tank-levels.ts';
 import { addDays, businessDay, periodStart } from './business-date.ts';
@@ -734,7 +735,11 @@ export function cashExpected(state: State, shiftId: string, at?: string): number
       )
       .reduce((n, x) => n + x.amount, 0) +
     state.transfers
-      .filter((x) => x.to === `cash:${shiftId}` && x.status === 'confirmed' && before(x.confirmedAt!))
+      .filter((x) => {
+        if (x.to !== `cash:${shiftId}`) return false;
+        if (x.profitShare?.returnsFunds) return !!x.executedAt && before(x.executedAt);
+        return x.status === 'confirmed' && before(x.confirmedAt!);
+      })
       .reduce((n, x) => n + x.amount, 0) -
     state.transfers
       .filter(
@@ -836,10 +841,12 @@ export function locationBalance(
     state.transfers
       .filter(
         (x) =>
-          ['confirmed', 'disputed'].includes(x.status) &&
-          x.type === 'transfer' &&
           x.to === locationId &&
-          before(x.confirmedAt ?? x.executedAt ?? x.at),
+          (x.profitShare?.returnsFunds
+            ? !!x.executedAt && before(x.executedAt)
+            : ['confirmed', 'disputed'].includes(x.status) &&
+              x.type === 'transfer' &&
+              before(x.confirmedAt ?? x.executedAt ?? x.at)),
       )
       .reduce(
         (sum, x) =>
@@ -965,7 +972,15 @@ export function applyCommand(
     receivedAt,
     access,
     (state, cmd, user, at, correction) =>
-      applyCommandCore(state, cmd, user, at, correction, options?.employeePreview && user.role !== 'admin'),
+      applyCommandCore(
+        state,
+        cmd,
+        user,
+        at,
+        correction,
+        options?.employeePreview && user.role !== 'admin',
+        access,
+      ),
   );
   finishV4(original, result.state, command, actor, receivedAt);
   stampBusinessDates(original, result.state);
@@ -980,6 +995,7 @@ function applyCommandCore(
   receivedAt: string,
   correction?: Pick<import('./v4-runtime.ts').V4Context, 'expenseInventoryTiming' | 'expenseCountEffects'>,
   employeePreview = false,
+  access?: ApprovalAccess,
 ): { state: State; result: Result } {
   id(command.id);
   id(command.actorId);
@@ -996,7 +1012,11 @@ function applyCommandCore(
     'La hora del dispositivo está adelantada.',
   );
   const reportedAt = command.at;
-  command = { ...command, at: effectiveAt(original, command, actor, receivedAt) };
+  command = {
+    ...command,
+    at:
+      command.type === 'profit_distribution' ? receivedAt : effectiveAt(original, command, actor, receivedAt),
+  };
   const prior = original.audit.find((x) => x.eventId === command.id);
   if (prior) {
     const outcome = (Object.keys(countOutcomes) as CountOutcome[]).find(
@@ -4873,6 +4893,17 @@ function applyCommandCore(
       ref = key;
       break;
     }
+    case 'profit_distribution': {
+      ({ ref, message } = applyProfitDistribution(
+        state,
+        command,
+        actor,
+        receivedAt,
+        access?.profiles ?? [],
+        evidence,
+      ));
+      break;
+    }
     case 'request_transfer':
     case 'execute_transfer': {
       assert(actor.role !== 'apoyo', 'El apoyo no mueve dinero.', 'FORBIDDEN');
@@ -4936,7 +4967,7 @@ function applyCommandCore(
         }
       } else {
         transfer = required(
-          state.transfers.find((x) => x.id === p.transferId && x.status === 'requested'),
+          state.transfers.find((x) => x.id === p.transferId && x.status === 'requested' && !x.profitShare),
           'Movimiento solicitado',
         );
       }
@@ -4992,7 +5023,7 @@ function applyCommandCore(
       admin(actor);
       const transfer = required(
         state.transfers.find(
-          (x) => x.id === p.transferId && x.status === 'requested' && x.type !== 'transfer',
+          (x) => x.id === p.transferId && x.status === 'requested' && x.type !== 'transfer' && !x.profitShare,
         ),
         'Salida pendiente',
       );
@@ -5006,7 +5037,9 @@ function applyCommandCore(
     case 'confirm_transfer': {
       admin(actor);
       const transfer = required(
-        state.transfers.find((x) => x.id === p.transferId && ['in_transit', 'disputed'].includes(x.status)),
+        state.transfers.find(
+          (x) => x.id === p.transferId && ['in_transit', 'disputed'].includes(x.status) && !x.profitShare,
+        ),
         'Movimiento pendiente de recepción o en disputa',
       );
       assert(
@@ -5514,7 +5547,8 @@ export function redactState(full: State, actor: Actor, at?: string): State {
   const state = structuredClone(full);
   state.orders = state.orders.filter((order) => order.cashHandoff !== 'draft' || order.sellerId === actor.id);
   for (const transfer of state.transfers) {
-    if (transfer.status !== 'in_transit' || transfer.recipientId !== actor.id) continue;
+    if (transfer.profitShare || transfer.status !== 'in_transit' || transfer.recipientId !== actor.id)
+      continue;
     transfer.blindReceipt = true;
     transfer.amount = 0;
     const shift = state.shifts.find((item) =>

@@ -249,6 +249,7 @@ export interface Field {
   step?: string;
   allowNegative?: boolean;
   options?: { value: string; label: string }[];
+  requireUpload?: boolean;
 }
 function FormField({ field, children }: { field: Field; children: ReactNode }) {
   const Container = field.type === 'multiselect' ? 'div' : 'label';
@@ -318,7 +319,10 @@ export function FieldsForm({
               ready[f.name] = amount;
             }
             if (f.type === 'photo')
-              ready[f.name] = values[f.name] instanceof File ? await app.photo(values[f.name]) : undefined;
+              ready[f.name] =
+                values[f.name] instanceof File
+                  ? await app.photo(values[f.name], { requireUpload: f.requireUpload })
+                  : undefined;
           }
           await onSubmit(ready);
         } catch (e) {

@@ -86,7 +86,7 @@ interface AppContext {
   ) => Promise<Result>;
   sync: () => Promise<void>;
   installUpdate: (activate: () => Promise<void>) => Promise<void>;
-  photo: (file: File) => Promise<string>;
+  photo: (file: File, options?: { requireUpload?: boolean }) => Promise<string>;
   unlockOffline: (pin: string) => Promise<boolean>;
   authorizeOffline: (shiftId: string, pin: string, permitId: string) => Promise<Result>;
   leave: () => Promise<void>;
@@ -119,6 +119,7 @@ const ONLINE_TYPES = new Set<CommandType>([
   'approve_expense',
   'resolve_request',
   'approve_payout',
+  'profit_distribution',
   'request_transfer',
   'execute_transfer',
   'confirm_transfer',
@@ -829,7 +830,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     [online, sync, toast, updatePending],
   );
   const photo = useCallback(
-    async (file: File) => {
+    async (file: File, { requireUpload = false }: { requireUpload?: boolean } = {}) => {
       if (installingUpdate.current)
         throw new Error('Espera a que termine la actualización de la aplicación.');
       if (switchingBranch.current) throw new Error('Espera a que termine el cambio de local.');
@@ -851,9 +852,16 @@ export function AppProvider({ children }: { children: ReactNode }) {
         status: 'pending',
       });
       await run('register_attachment', { id: key, name: file.name, mime: blob.type, size: blob.size });
+      if (requireUpload) {
+        for (let attempt = 0; attempt < 2 && (await db.photos.get(key)); attempt++) await sync(true);
+        if (await db.photos.get(key))
+          throw new Error(
+            'El comprobante sigue pendiente de subir. Revisa la conexión y vuelve a intentarlo.',
+          );
+      }
       return key;
     },
-    [run],
+    [run, sync],
   );
   const unlockOffline = useCallback(
     async (pin: string) => {
