@@ -40,6 +40,27 @@ async function enter(page: Page, admin = false) {
   await page.getByRole('button', { name: 'Continuar', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Hagamos un gran día.' })).toBeVisible();
 }
+
+test('el cajero registra un paquete con un toque desde el aviso de vasos', async ({ page, request }) => {
+  await enter(page);
+  await nav(page, 'Mostrador');
+  const notice = page.getByText(/Según la app se acabaron los vasos sueltos/);
+  await expect(notice).toBeVisible();
+  const open = page.getByRole('button', { name: /Abrí 1 paquete de/ });
+  await expect(open).toBeEnabled();
+  await open.click();
+  await expect(notice).toHaveCount(0);
+  await expect
+    .poll(async () => {
+      const { state } = await cashierCommands(request);
+      const size = state.sizes.find((item) => item.ounces === 12)!;
+      return {
+        unidades: state.packages.filter((pack) => pack.sizeId === size.id).map((pack) => pack.units),
+        sinVasos: state.cupsOutOfStock?.['cup:' + size.id],
+      };
+    })
+    .toEqual({ unidades: [20], sinVasos: false });
+});
 async function nav(page: Page, name: string) {
   await expect(page.locator('.app-shell')).toBeVisible();
   const menu = page.getByRole('button', { name: 'Abrir menú', exact: true });

@@ -1,5 +1,11 @@
 import { shiftBusinessDate, shiftExpiresAt } from './operating-day.ts';
-import { cashExpected, closingPaymentMethods, paymentsByMethod } from './engine.ts';
+import {
+  cashExpected,
+  closingPaymentMethods,
+  cupBalances,
+  paymentsByMethod,
+  usesCupPackages,
+} from './engine.ts';
 import { shiftSales } from './turn-review.ts';
 import { todayData } from './today.ts';
 
@@ -222,6 +228,17 @@ export function employeeView(full: State, actor: Actor, at = new Date().toISOStr
   ];
   safe.flavors = full.flavors;
   safe.sizes = full.sizes;
+  if (active) {
+    const balances = cupBalances(full);
+    safe.cupsOutOfStock =
+      full.cupsOutOfStock ??
+      Object.fromEntries(
+        full.sizes.filter(usesCupPackages).map((size) => {
+          const article = 'cup:' + size.id;
+          return [article, (balances[article] ?? 0) <= 0];
+        }),
+      );
+  }
   safe.todayCups = full.todayCups ?? todayData(full, at).cups;
   safe.orders = full.orders
     .filter(

@@ -183,10 +183,14 @@ export class SupabaseBackend implements Backend {
       ),
     ) as RawSnapshot;
   }
-  private async readRawDelta(since: number): Promise<RawDelta> {
+  private async readRawDelta(since: number, staffCups = false): Promise<RawDelta> {
     return checked(
       await this.client.rpc(
-        this.branchId ? 'dexter_branch_read_delta' : 'dexter_read_delta',
+        this.branchId
+          ? staffCups
+            ? 'dexter_branch_read_staff_delta'
+            : 'dexter_branch_read_delta'
+          : 'dexter_read_delta',
         this.branchId ? { p_branch: this.branchId, p_since: since } : { p_since: since },
       ),
     ) as RawDelta;
@@ -217,7 +221,7 @@ export class SupabaseBackend implements Backend {
     return this.rawCache.resolve(key, async (previous) => {
       if (usable && previous) {
         if (previous.revision === targetRevision) return previous;
-        const delta = await this.readRawDelta(previous.revision);
+        const delta = await this.readRawDelta(previous.revision, scoped && !!previous.state.cupBalances);
         if (delta.revision < previous.revision) return reload();
         return applyRawDelta(previous, delta);
       }
@@ -254,7 +258,7 @@ export class SupabaseBackend implements Backend {
     let raw = await this.rawSnapshot(staff);
     let delta: RawDelta = { revision: raw.revision };
     for (let attempt = 0; attempt < 2 && raw.revision > since; attempt++) {
-      delta = await this.readRawDelta(Math.min(raw.revision, since));
+      delta = await this.readRawDelta(Math.min(raw.revision, since), staff && !!raw.state.cupBalances);
       if (delta.revision < raw.revision) {
         raw = await this.rawSnapshot(staff);
         continue;

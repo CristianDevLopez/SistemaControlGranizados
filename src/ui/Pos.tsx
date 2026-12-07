@@ -544,6 +544,7 @@ export function Pos() {
     [error, setError] = useState(''),
     [checkout, setCheckout] = useState<'payment' | 'benefit' | 'later' | null>(null),
     [packageSize, setPackageSize] = useState<string | null>(null),
+    [queuedPackageSize, setQueuedPackageSize] = useState<string | null>(null),
     [showOrders, setShowOrders] = useState(false),
     [mixing, setMixing] = useState(false),
     [mixFlavors, setMixFlavors] = useState<string[]>([]),
@@ -561,6 +562,11 @@ export function Pos() {
     storedOrder && !storedOrder.carriedCouponFromId && storedOrder.lines.some((line) => line.discount > 0)
       ? quoteOrder(state, storedOrder.lines, promotionTime, app.online, [], storedOrder.additions)
       : undefined;
+  const cupsOutOfStock =
+    size &&
+    (actor.role === 'admin'
+      ? (cupBalances(state)[`cup:${size.id}`] ?? 0) <= 0
+      : state.cupsOutOfStock?.[`cup:${size.id}`]);
   const order =
     storedOrder && normalQuote
       ? { ...storedOrder, lines: normalQuote.lines, total: normalQuote.total }
@@ -781,39 +787,39 @@ export function Pos() {
               : 'Registra pedidos desde el equipo de caja mientras vuelve la conexión.'}
         </div>
       )}
-      {active &&
-        !state.settings[0].auditId &&
-        size &&
-        usesCupPackages(size) &&
-        (cupBalances(state)[`cup:${size.id}`] ?? 0) <= 0 && (
-          <div className="notice warning" aria-live="polite">
-            <span>Según la app se acabaron los vasos sueltos de {size.name}.</span>
-            {canWork(actor, state, 'inventory') ? (
-              <>
-                <span>Abre un paquete nuevo y regístralo aquí. Si ya lo abriste, regístralo ahora.</span>
-                <div className="button-row">
-                  <button
-                    className="button secondary"
-                    disabled={busy}
-                    onClick={() =>
-                      void action(async () => {
-                        await app.run('open_package', { quantities: { [size.id]: 1 } });
-                        app.toast('Paquete agregado.');
-                      })
-                    }
-                  >
-                    Abrí 1 paquete de {size.name}
-                  </button>
-                  <button className="text-button" disabled={busy} onClick={() => setPackageSize(size.id)}>
-                    Abrí más de uno
-                  </button>
-                </div>
-              </>
-            ) : (
-              <span>Pide al responsable de inventario que registre la apertura.</span>
-            )}
-          </div>
-        )}
+      {active && !state.settings[0].auditId && size && usesCupPackages(size) && cupsOutOfStock && (
+        <div className="notice warning" aria-live="polite">
+          <span>Según la app se acabaron los vasos sueltos de {size.name}.</span>
+          {canWork(actor, state, 'inventory') ? (
+            <>
+              <span>Abre un paquete nuevo y regístralo aquí. Si ya lo abriste, regístralo ahora.</span>
+              <div className="button-row">
+                <button
+                  className="button secondary"
+                  disabled={busy || (!app.online && queuedPackageSize === size.id)}
+                  onClick={() =>
+                    void action(async () => {
+                      await app.run('open_package', { quantities: { [size.id]: 1 } });
+                      if (!app.online) setQueuedPackageSize(size.id);
+                      app.toast('Paquete agregado.');
+                    })
+                  }
+                >
+                  Abrí 1 paquete de {size.name}
+                </button>
+                {!app.online && queuedPackageSize === size.id && (
+                  <span>Paquete pendiente de sincronizar.</span>
+                )}
+                <button className="text-button" disabled={busy} onClick={() => setPackageSize(size.id)}>
+                  Abrí más de uno
+                </button>
+              </div>
+            </>
+          ) : (
+            <span>Pide al responsable de inventario que registre la apertura.</span>
+          )}
+        </div>
+      )}
       <div className="pos-layout">
         <div className="catalog-pane">
           <div className="section-heading">

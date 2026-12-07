@@ -873,6 +873,7 @@ export interface State {
   transferSummary?: { name: string; amount: number }[];
   /** Proyección operativa para mostrador, sin movimientos privados de inventario. */
   cupBalances?: Record<string, number>;
+  cupsOutOfStock?: Record<string, boolean>;
   todayCups?: import('./today.ts').TodayCups;
   settings: Settings[];
   flavors: Flavor[];

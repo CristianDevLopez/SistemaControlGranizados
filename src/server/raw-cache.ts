@@ -2,6 +2,7 @@ import { COLLECTIONS, type Collection, type State } from '../domain/types.ts';
 
 export type RawDelta = {
   revision: number;
+  cupBalances?: State['cupBalances'];
   changes?: Partial<Record<Collection, unknown[]>>;
   deleted?: { collection: string; id: string }[];
 };
@@ -16,6 +17,7 @@ const copy = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
 /** Applies only persisted collection rows. Media/status projections stay outside this cache. */
 export function applyRawDelta(snapshot: RawSnapshot, delta: RawDelta): RawSnapshot {
   const state = copy(snapshot.state);
+  if (delta.cupBalances) state.cupBalances = copy(delta.cupBalances);
   for (const collection of COLLECTIONS) {
     const incoming = delta.changes?.[collection] ?? [];
     const deleted = new Set(

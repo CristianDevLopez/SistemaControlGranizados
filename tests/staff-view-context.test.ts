@@ -1,10 +1,12 @@
 import { expect, it } from 'vitest';
 import { employeeView } from '../src/domain/employee-view.ts';
 import { operationalHistory } from '../src/domain/operational-history.ts';
-import { counterState } from '../src/server/counter-state.ts';
+import { counterChanges, counterState } from '../src/server/counter-state.ts';
+import { applyCommand } from '../src/domain/engine.ts';
+import { applyRawDelta, type RawDelta, type RawSnapshot } from '../src/server/raw-cache.ts';
 import { type State } from '../src/domain/types.ts';
 import { PgBackend } from './support/backend.ts';
-import { admin, cashier, ids, NOW, support } from './support/fixture.ts';
+import { admin, cashier, cmd, ids, NOW, support } from './support/fixture.ts';
 
 it('preserva la vista en dos equipos, incluidos los conteos antiguos y los eventos pendientes', async () => {
   const db = await PgBackend.create();
@@ -85,6 +87,31 @@ it('preserva la vista en dos equipos, incluidos los conteos antiguos y los event
     expect(await compare(true, [eventId])).toBeTruthy();
     await insert('stock', { eventId, article: 'cup:' + size, quantity: 2, at: NOW });
     expect(await compare(true, [])).toBeTruthy();
+    const before = await store.load();
+    const snapshot = await db.db.query<{ value: RawSnapshot }>(
+      'select public.dexter_branch_read_staff_view($1,true) value',
+      [branch],
+    );
+    expect(snapshot.rows[0].value.state.cupBalances).toEqual({ ['cup:' + size]: 2 });
+    const opening = cmd('open_package', { quantities: { [size]: 1 } }, cashier, { branchId: branch });
+    const applied = applyCommand(before.state, opening, cashier, NOW);
+    const result = await store.commit(
+      before.revision,
+      opening,
+      counterChanges(before.state, applied.state),
+      applied.result,
+    );
+    expect(result.status).toBe('accepted');
+    const delta = await db.db.query<{ value: RawDelta }>(
+      'select public.dexter_branch_read_staff_delta($1,$2) value',
+      [branch, snapshot.rows[0].value.revision],
+    );
+    const updated = applyRawDelta(snapshot.rows[0].value, delta.rows[0].value);
+    const staff = employeeView(counterState(updated.state), cashier);
+    expect(updated.state.cupBalances?.['cup:' + size]).toBe(2 + before.state.settings[0].cupPackageUnits);
+    expect(staff.cupsOutOfStock?.['cup:' + size]).toBe(false);
+    expect(staff.cupBalances).toBeUndefined();
+    expect(staff.stock).toEqual([]);
   } finally {
     await db.db.close();
   }
