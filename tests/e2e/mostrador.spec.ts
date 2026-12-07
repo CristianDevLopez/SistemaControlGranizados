@@ -198,6 +198,33 @@ test('la caja avisa cuando se acaban los vasos y registra un paquete en un toque
   expect(after.state.stock).toEqual([]);
 });
 
+test('Nómina programa dos personas y Mi horario solo muestra los días propios', async ({ page, browser }) => {
+  await enter(page, true);
+  await nav(page, 'Nómina');
+  await expect(page.getByRole('heading', { name: 'Programación semanal' })).toBeVisible();
+  const day = page.locator('.request-card').first();
+  await day.getByLabel('Agregar persona').selectOption(ids.cashier);
+  await expect(day).toContainText('Caja de prueba');
+  await day.getByLabel('Agregar persona').selectOption(ids.support);
+  await expect(day).toContainText('Apoyo de prueba');
+  await page.getByRole('button', { name: 'Siguiente semana' }).click();
+  await page.getByRole('button', { name: 'Copiar la semana anterior' }).click();
+  await expect(day).toContainText('Caja de prueba');
+  await expect(day).toContainText('Apoyo de prueba');
+
+  const staff = await browser.newPage({ viewport: page.viewportSize() ?? undefined });
+  try {
+    await enter(staff);
+    await nav(staff, 'Mi horario');
+    const current = staff.locator('main');
+    await expect(current.getByRole('listitem').filter({ hasText: 'Programado' })).toHaveCount(2);
+    await expect(current).not.toContainText('Apoyo de prueba');
+    await expect(current).not.toContainText(/60[.\s]000|80[.\s]000/);
+  } finally {
+    await staff.close();
+  }
+});
+
 test('el encargado registra aperturas y solo ve las del turno, sin saldos ni diferencias', async ({
   page,
 }) => {
