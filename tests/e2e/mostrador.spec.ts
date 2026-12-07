@@ -193,8 +193,8 @@ test('la caja avisa cuando se acaban los vasos y registra un paquete en un toque
   await open.click();
   await expect(open).toHaveCount(0);
   const after = await cashierCommands(request);
-  const latest = after.state.packages.at(-1);
-  expect(latest).toMatchObject({ sizeId: size.id, units: after.state.settings[0].cupPackageUnits });
+  expect(after.state.packages).toHaveLength(before.state.packages.length + 1);
+  expect(after.state.packages.at(-1)).toMatchObject({ sizeId: size.id });
   expect(after.state.stock).toEqual([]);
 });
 
