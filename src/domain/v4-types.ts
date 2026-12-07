@@ -69,6 +69,7 @@ export interface Merma {
 export interface ClosingProposal {
   /** Original command retained while a closing proposal is staged without applying business data. */
   stagedCommand?: Command;
+  proposedName?: string;
   turnCorrection?: {
     inventory: {
       article: string;
