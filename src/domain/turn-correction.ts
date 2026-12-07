@@ -8,7 +8,6 @@ import { isGlobalCountApproved } from './v5-inventory.ts';
 import {
   addMerma,
   applyV4OrderCandy,
-  finishV4,
   servedCupLoss,
   v4Move,
   v4Note,
@@ -109,7 +108,7 @@ function normalizeEntries(ctx: V4Context, shift: Shift) {
         allowedArticles.has(row.article) || row.article === 'cash',
         'Selecciona el artículo del hallazgo.',
       );
-      const amount = quantity(row.quantity, 'Cantidad', 1000000);
+      const amount = quantity(row.quantity, 'Cantidad', row.article === 'cash' ? 1_000_000_000 : 1_000_000);
       if (/^(cup|package|sealed_bag|candy_pack):/.test(row.article) || row.article === 'cash')
         assert(Number.isInteger(amount), 'Registra una cantidad entera.');
       assert(!findings.has(row.article), 'Incluye una sola diferencia por artículo.');
@@ -133,6 +132,11 @@ function normalizeEntries(ctx: V4Context, shift: Shift) {
       assert(['sale_add', 'sale_void', 'sale_change', 'payment'].includes(row.kind), 'Selecciona qué pasó.');
       if (row.kind === 'sale_add' || row.kind === 'payment')
         assert(['cash', 'transfer'].includes(row.method), 'Selecciona el medio de pago.');
+      if (row.kind === 'sale_change')
+        assert(
+          row.sizeId || row.flavorId || (Array.isArray(row.flavorIds) && row.flavorIds.length),
+          'Indica el tamaño o los sabores correctos.',
+        );
       corrections.push({
         kind: row.kind,
         notes,
@@ -355,6 +359,7 @@ export function previewTurnCorrection(ctx: V4Context) {
     commandId: command.id,
     version: (shift.v4Reviews?.length ?? 0) + 1,
     by: actor.id,
+    proposedName: actor.name,
     at,
     notes: v4Note(command.payload.notes),
     status: 'pending',
@@ -402,7 +407,7 @@ export function approveTurnCorrection(ctx: V4Context, shift: Shift, proposal: Cl
     'FORBIDDEN',
   );
   const command = { ...ctx.command, payload: structuredClone(proposal.stagedCommand.payload) };
-  const author = { ...reviewer, id: proposal.by };
+  const author = { ...reviewer, id: proposal.by, name: proposal.proposedName ?? 'Administrador' };
   const applied = structuredClone(proposal);
   applied.openingIds = [];
   applied.before = { orders: [], payments: [], stock: [], packages: [], bags: [] };
@@ -435,6 +440,5 @@ export function approveTurnCorrection(ctx: V4Context, shift: Shift, proposal: Cl
       ),
     };
   }
-  finishV4(before, ctx.state, command, author, ctx.at, true);
   v4Notify(ctx, 'cierre_resuelto', 'Corrección de turno aprobada', shift.id);
 }
