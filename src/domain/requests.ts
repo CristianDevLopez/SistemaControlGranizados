@@ -1,6 +1,7 @@
 import { addDays, businessDay } from './business-date.ts';
 import { inRehearsalPeriod, archivedRequest, rehearsalShift, shiftReviewPending } from './closing-archive.ts';
 import { countHasDifferences } from './engine.ts';
+import { payrollData, type PayrollLiquidation } from './payroll.ts';
 import {
   legacyOpeningNeedsReview,
   pendingInventoryAudit,
@@ -12,6 +13,7 @@ import type { Count, Expense, Payment, Request, Shift, State, Transfer } from '.
 export const requestCategories = {
   shifts: 'Caja',
   profits: 'Utilidades',
+  payroll: 'Nómina',
   payments: 'Medios de pago',
   operations: 'Inventario',
   expenses: 'Gastos',
@@ -51,6 +53,7 @@ export type InboxEntry = {
   | { source: 'shift'; item: Shift }
   | { source: 'transfer'; item: Transfer }
   | { source: 'expense'; item: Expense }
+  | { source: 'payroll'; item: PayrollLiquidation }
   | { source: 'sale_transfer'; item: Payment; shift: Shift }
   | { source: 'inventory_count'; item: Count; shift: Shift }
 );
@@ -162,6 +165,16 @@ export function adminRequests(state: State) {
         pending,
         category: 'expenses',
       });
+  }
+  for (const item of payrollData(state).liquidations) {
+    if (item.status === 'draft') continue;
+    queue.push({
+      source: 'payroll',
+      item,
+      at: item.submittedAt ?? item.at,
+      pending: item.status === 'pending',
+      category: 'payroll',
+    });
   }
   return queue.sort((a, b) => b.at.localeCompare(a.at));
 }

@@ -3,6 +3,7 @@ import { closingCupPackageHints, cupPackageHints, previousShiftForOpening } from
 import { legacyOpeningNeedsReview } from '../domain/turn-review.ts';
 import { isProfitLine } from '../domain/profit-distributions.ts';
 import { ProfitMovements } from './ProfitDistributions.tsx';
+import { PayrollApproval } from './Payroll.tsx';
 import { reviewInbox } from '../domain/review-inbox.ts';
 import { archivedShiftReview } from '../domain/closing-archive.ts';
 import { OpeningVoidReview } from './OpeningVoids.tsx';
@@ -776,6 +777,9 @@ function LegacyControl({
                         <TurnCorrectionButton shift={shift} />
                       </RequestCard>
                     );
+                  }
+                  if (entry.source === 'payroll') {
+                    return <PayrollApproval key={entry.item.id} liquidation={entry.item} />;
                   }
                   if (entry.source === 'expense') {
                     const expense = entry.item;
