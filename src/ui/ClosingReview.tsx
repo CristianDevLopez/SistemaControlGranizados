@@ -142,7 +142,7 @@ function LegacyClosingConfirmation({ count, blocked }: { count: Count; blocked: 
         vacío se conserva su conteo. Al confirmar y ajustar inventario se aplica el conteo final.
       </p>
       <label className="field">
-        <span>Nota de revisión</span>
+        <span>Nota de revisión{count.blindAttempt ? ' *' : ''}</span>
         <textarea name="notes" maxLength={1500} required={!!count.blindAttempt} />
       </label>
       {rows.some(({ id }) => updated.has(id)) && (
