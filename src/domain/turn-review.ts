@@ -118,7 +118,9 @@ export function reconciledCount(state: State, shift: Shift, count: Count) {
   if ((pendingClosing || pendingOpening) && !inRehearsalPeriod(state, count.at)) {
     const expected = pendingClosing ? closingPreview(state, shift.id, count) : undefined;
     const balances =
-      expected?.expectedItems ?? count.expectedItems ?? stockBalances(state, count.cutoffAt ?? count.at);
+      expected?.expectedItems ??
+      purchaseAdjustedCount(state, count).expectedItems ??
+      stockBalances(state, count.cutoffAt ?? count.at);
     const entries = Object.entries(count.items).filter(([key]) => !isLegacyCoolerArticle(key));
     return {
       ...count,

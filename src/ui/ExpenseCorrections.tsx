@@ -1,10 +1,12 @@
 import { useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
+  canEditPurchaseItems,
   expenseCorrectionCanApprove,
   expenseCorrectionLabels,
   expenseCountEffects,
   expenseMoneyEffects,
+  hasExpenseInventoryChange,
   isExpenseCorrection,
   planExpenseCorrection,
   purchaseForExpense,
@@ -29,7 +31,7 @@ import {
   type Field,
 } from './components.tsx';
 import { EvidenceButton } from './EvidenceButton.tsx';
-import { PurchaseForm, purchaseCategoryField } from './PurchaseForm.tsx';
+import { PurchaseForm, purchaseCategoryField, purchaseInventoryText } from './PurchaseForm.tsx';
 
 type Target = { expense?: Expense; shipment?: Shipment };
 
@@ -113,12 +115,14 @@ function SnapshotDetails({ title, value }: { title: string; value: Snapshot }) {
           {names.get(line.article) ?? line.article} · {line.quantity} × {money(line.unitCost)}
         </p>
       ))}
-      {Object.entries(value.inventory ?? {}).map(([article, delta]) => (
-        <p key={article}>
-          {names.get(article) ?? article} · Inventario {delta > 0 ? '+' : ''}
-          {delta}
-        </p>
-      ))}
+      {Object.entries(value.inventory ?? {})
+        .filter(([, delta]) => Math.abs(delta) >= 1e-7)
+        .map(([article, delta]) => (
+          <p key={article}>
+            {names.get(article) ?? article} · Inventario {delta > 0 ? '+' : ''}
+            {delta}
+          </p>
+        ))}
     </div>
   );
 }
@@ -129,6 +133,11 @@ function PreviewDetails({ plan }: { plan: ReturnType<typeof planExpenseCorrectio
     <>
       <SnapshotDetails title="Antes" value={readSnapshot(plan.before)} />
       <SnapshotDetails title="Después" value={readSnapshot(plan.after)} />
+      {!!plan.incoming.length && (
+        <p className="notice">
+          <strong>Entran al inventario</strong> · {purchaseInventoryText(state, plan.incoming)}
+        </p>
+      )}
       <p>Mes contable {plan.businessDate.slice(0, 7)}</p>
       {expenseMoneyEffects(state, plan).map((effect) => (
         <p key={effect.id}>
@@ -141,7 +150,10 @@ function PreviewDetails({ plan }: { plan: ReturnType<typeof planExpenseCorrectio
 
 function CorrectionHistory({ request }: { request: Request }) {
   const change = request.change!;
-  const { profiles } = useApp().data!;
+  const { profiles, state } = useApp().data!;
+  const before = readSnapshot(change.before);
+  const after = readSnapshot(change.after);
+  const converting = change.expenseCorrection?.operation === 'to_purchase';
   return (
     <article className="request-card">
       <h3>
@@ -167,8 +179,17 @@ function CorrectionHistory({ request }: { request: Request }) {
       {change.expenseCorrection?.stockAt && (
         <p>Fecha del ajuste de inventario · {date(change.expenseCorrection.stockAt)}</p>
       )}
-      <SnapshotDetails title="Antes" value={readSnapshot(change.before)} />
-      <SnapshotDetails title="Después" value={readSnapshot(change.after)} />
+      <div className="form-grid">
+        <SnapshotDetails title={converting ? 'Gasto registrado' : 'Antes'} value={before} />
+        <div>
+          {converting && after.purchase && (
+            <p className="notice">
+              <strong>Entran al inventario</strong> · {purchaseInventoryText(state, after.purchase.items)}
+            </p>
+          )}
+          <SnapshotDetails title={converting ? 'Compra propuesta' : 'Después'} value={after} />
+        </div>
+      </div>
     </article>
   );
 }
@@ -188,7 +209,7 @@ export function ExpenseCorrectionReview({ request }: { request: Request }) {
       stale = (cause as Error).message;
     }
   }
-  const counts = plan ? expenseCountEffects(state, plan) : [];
+  const counts = plan ? expenseCountEffects(state, plan, timing) : [];
   const own = request.by === actor.id;
   const voted = request.change!.votes.some((vote) => vote.by === actor.id);
   const canApprove = plan && !own && !voted && expenseCorrectionCanApprove(state, actor.id, plan);
@@ -224,39 +245,40 @@ export function ExpenseCorrectionReview({ request }: { request: Request }) {
               ))}
             </div>
           )}
-          {plan?.action === 'to_purchase' && (
+          {plan && hasExpenseInventoryChange(plan) && (
             <>
+              {plan.action === 'edit' && <p>Los artículos anteriores salen en las fechas en que entraron.</p>}
               <label className="field">
-                ¿Cuándo entra al inventario?
+                {plan.incoming.length ? '¿Cuándo entra al inventario?' : '¿Cuándo sale del inventario?'}
                 <select
                   value={timing}
                   onChange={(event) => setTiming(event.target.value as ExpenseInventoryTiming)}
                 >
-                  <option value="original">En la fecha original · {date(plan.originalAt)}</option>
+                  <option value="original">
+                    {plan.incoming.length
+                      ? 'En la fecha original · ' + date(plan.inventoryOriginalAt)
+                      : 'En la fecha en que entró'}
+                  </option>
                   <option value="approval">En el momento de aprobar</option>
                 </select>
               </label>
-              {timing === 'original' ? (
-                counts.length ? (
-                  <div>
-                    <strong>Diferencias en conteos posteriores</strong>
-                    {counts.map((row) => (
-                      <p key={row.countId + row.article}>
-                        {
-                          { opening: 'Apertura', closing: 'Cierre', audit: 'Arqueo', receipt: 'Recepción' }[
-                            row.kind
-                          ]
-                        }
-                        {' · '}
-                        {date(row.at)} · {names.get(row.article) ?? row.article} · {row.before} → {row.after}
-                      </p>
-                    ))}
-                  </div>
-                ) : (
-                  <p>La hora original no cambia las diferencias de conteos posteriores.</p>
-                )
+              {counts.length ? (
+                <div>
+                  <strong>Diferencias en conteos posteriores</strong>
+                  {counts.map((row) => (
+                    <p key={row.countId + row.article}>
+                      {
+                        { opening: 'Apertura', closing: 'Cierre', audit: 'Arqueo', receipt: 'Recepción' }[
+                          row.kind
+                        ]
+                      }
+                      {' · '}
+                      {date(row.at)} · {names.get(row.article) ?? row.article} · {row.before} → {row.after}
+                    </p>
+                  ))}
+                </div>
               ) : (
-                <p>El ingreso al aprobar conserva las diferencias de los conteos ya registrados.</p>
+                <p>No cambian las diferencias de los conteos ya registrados.</p>
               )}
             </>
           )}
@@ -325,6 +347,7 @@ function CorrectionDialog({ target, onClose }: { target: Target; onClose: () => 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const fields: Field[] = [];
+  const editItems = operation === 'edit' && shipment && canEditPurchaseItems(state, shipment);
   const options: ExpenseCorrectionAction[] = ['edit', 'void'];
   const split = expense?.splits;
   if (expense && !isPurchase) options.push('split');
@@ -455,7 +478,7 @@ function CorrectionDialog({ target, onClose }: { target: Target; onClose: () => 
         amount: input['amount' + i],
         notes: input['partNotes' + i],
       }));
-    if (operation === 'to_purchase') payload.items = items;
+    if (operation === 'to_purchase' || editItems) payload.items = items;
     planExpenseCorrection(state, payload, new Date().toISOString());
     setPreview(payload);
   };
@@ -503,22 +526,36 @@ function CorrectionDialog({ target, onClose }: { target: Target; onClose: () => 
           >
             {options.map((option) => (
               <option key={option} value={option}>
-                {option === 'to_purchase' ? 'Convertir en costo (compra)' : expenseCorrectionLabels[option]}
+                {expenseCorrectionLabels[option]}
               </option>
             ))}
           </select>
         </label>
         {operation === 'void' && (
           <p className="notice warning">
-            Si la plata sí salió, no lo anules: el turno quedará con un faltante. Usa Editar o Convertir en
-            costo (compra).
+            Si la plata sí salió, conserva el pago del turno con Editar o Convertir en gasto.
           </p>
         )}
         <div hidden={!!preview}>
-          {operation === 'to_purchase' ? (
+          {operation === 'to_purchase' && <SnapshotDetails title="Gasto registrado" value={{ expense }} />}
+          {operation === 'edit' && shipment && !editItems && (
+            <p>Termina de conciliar la recepción para cambiar sus artículos.</p>
+          )}
+          {operation === 'to_purchase' || editItems ? (
             <PurchaseForm
+              key={operation}
               fields={fields}
-              paidAmount={expense!.amount}
+              initialItems={editItems ? shipment.items : undefined}
+              paidAmount={
+                expense
+                  ? (parseMoney(values.amount) ?? expense.amount)
+                  : shipment?.items.reduce((sum, line) => sum + line.quantity * line.unitCost, 0)
+              }
+              inventorySummary={operation === 'to_purchase'}
+              onValuesChange={(next) => {
+                setValues(next);
+                if (operation === 'edit' && next.source) setSource(next.source);
+              }}
               onSubmit={valueToPreview}
               submit="Ver vista previa"
             />

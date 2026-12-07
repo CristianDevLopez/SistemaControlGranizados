@@ -52,7 +52,8 @@ export function v4Move(
   if (Math.abs(amount) < 0.0000001) return;
   assert(Number.isFinite(amount), 'Cantidad inválida.');
   assert(
-    articles(ctx.state).some((a) => a.id === article),
+    articles(ctx.state).some((a) => a.id === article) ||
+      (reason === 'purchase_reversal' && ctx.state.stock.some((entry) => entry.article === article)),
     'Artículo desconocido.',
   );
   ctx.state.stock.push({

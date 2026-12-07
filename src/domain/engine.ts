@@ -7,6 +7,7 @@ import {
 } from './operating-day.ts';
 import { applyProfitDistribution } from './profit-distributions.ts';
 import { applyPayroll, isPayrollCategory } from './payroll.ts';
+import { isPurchaseStock } from './expense-correction.ts';
 import { prepareReportedLoss } from './reported-loss.ts';
 import { tankReading } from './tank-levels.ts';
 import { addDays, businessDay, periodStart } from './business-date.ts';
@@ -210,7 +211,7 @@ export function stockBalances(state: State, at?: string): Record<string, number>
       baselineCount &&
       Object.hasOwn(baselineCount.items, movement.article) &&
       !(
-        movement.reason === 'expense_purchase' &&
+        isPurchaseStock(movement.reason) &&
         (movement.recordedAt ?? movement.at) >= (baselineCount.receivedAt ?? baselineCount.at) &&
         !baselineCount.stockEventIds?.includes(movement.eventId)
       ) &&

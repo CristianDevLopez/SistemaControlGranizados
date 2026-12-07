@@ -444,6 +444,7 @@ export interface Shipment {
   businessDate?: string;
   correctionVersion?: number;
   directPurchase?: boolean;
+  inventoryReplaced?: boolean;
   id: ID;
   by: ID;
   from: 'Medellín' | 'Tarazá';
