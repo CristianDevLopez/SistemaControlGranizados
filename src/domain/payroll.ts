@@ -289,7 +289,13 @@ export function correctPayrollDays(state: State, expense: Expense, value: unknow
   return days.sort((a, b) => a.date.localeCompare(b.date));
 }
 
-export function applyPayroll(state: State, command: Command, actor: Actor, at: string, profiles: Profile[]) {
+export function applyPayroll(
+  state: State,
+  command: Pick<Command, 'id' | 'payload'>,
+  actor: Actor,
+  at: string,
+  profiles: Profile[],
+) {
   assert(actor.role === 'admin', 'La nómina requiere un administrador.', 'FORBIDDEN');
   assert(actor.online, 'Conéctate para guardar la nómina.', 'ONLINE_REQUIRED');
   const payroll = (state.settings[0].payroll = payrollData(state));
@@ -437,8 +443,8 @@ export function applyPayroll(state: State, command: Command, actor: Actor, at: s
 
   assert(entry && (p.action === 'approve' || p.action === 'reject'), 'Selecciona una acción de nómina.');
   assert(
-    payrollReviewAllowed(state, entry, actor.id),
-    'La decisión requiere otro administrador que no maneje la cuenta o caja.',
+    entry.status === 'pending' && entry.by !== actor.id,
+    'La decisión requiere otro administrador.',
     'FORBIDDEN',
   );
   if (p.action === 'reject') {
@@ -457,6 +463,11 @@ export function applyPayroll(state: State, command: Command, actor: Actor, at: s
     return { ref: entry.id, message: 'Liquidación devuelta a borrador.' };
   }
 
+  assert(
+    payrollReviewAllowed(state, entry, actor.id),
+    'Debe aprobar otro administrador que no maneje la cuenta o caja.',
+    'FORBIDDEN',
+  );
   const source = profitSource(state, entry.source);
   assert(source, 'La cuenta o caja cambió. Devuelve la liquidación para actualizar el origen.');
   const unavailable = unavailableDays(state, entry.id);
@@ -464,7 +475,6 @@ export function applyPayroll(state: State, command: Command, actor: Actor, at: s
     !entry.lines.some((line) => line.worked && unavailable.has(payrollKey(line.personId, line.date))),
     'Uno de los días ya está en otro pago.',
   );
-  assert(payrollLineTotal(entry.lines) <= source.balance, 'El total supera el saldo actual del origen.');
   const rows = new Map<string, PayrollLine[]>();
   for (const line of entry.lines) {
     const group = rows.get(line.personId) ?? [];
@@ -500,4 +510,20 @@ export function applyPayroll(state: State, command: Command, actor: Actor, at: s
   entry.approvedBy = actor.id;
   entry.version++;
   return { ref: entry.id, message: 'Liquidación aprobada y pago registrado.' };
+}
+
+export function validatePayroll(
+  state: State,
+  payload: Command['payload'],
+  actor: Actor,
+  at: string,
+  profiles: Profile[],
+) {
+  const candidate = {
+    ...state,
+    settings: [{ ...state.settings[0], payroll: structuredClone(state.settings[0].payroll) }],
+    expenses: [...state.expenses],
+    notifications: [...state.notifications],
+  };
+  applyPayroll(candidate, { id: crypto.randomUUID(), payload }, actor, at, profiles);
 }

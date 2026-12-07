@@ -7,6 +7,7 @@ import {
   shiftBusinessDate,
 } from './operating-day.ts';
 import type { Expense, State, Transfer } from './types.ts';
+import { payrollAccruals } from './payroll.ts';
 
 export function financialMonth(state: State, at: string | Date = new Date()) {
   return operatingDay(state.settings[0], at).slice(0, 7);
@@ -55,7 +56,12 @@ export function outlaysByOrigin(state: State, month: string) {
   );
   const groups = new Map<string, { id: string; label: string; expenses: number; purchases: number }>();
   for (const expense of state.expenses) {
-    if (expense.status !== 'approved' || !recordBusinessDate(state, expense).startsWith(month)) continue;
+    if (expense.status !== 'approved') continue;
+    const entries = payrollAccruals(expense, recordBusinessDate(state, expense)).filter(({ date }) =>
+      date.startsWith(month),
+    );
+    if (!entries.length) continue;
+    const amount = entries.reduce((total, entry) => total + entry.expense.amount, 0);
     const origin = paymentOrigin(state, expense);
     const row = groups.get(origin.id) ?? { ...origin, expenses: 0, purchases: 0 };
     if (
@@ -63,8 +69,8 @@ export function outlaysByOrigin(state: State, month: string) {
       purchaseExpenseIds.has(expense.id) ||
       expense.classification?.group === 'Mercancía e insumos'
     )
-      row.purchases += expense.amount;
-    else row.expenses += expense.amount;
+      row.purchases += amount;
+    else row.expenses += amount;
     groups.set(row.id, row);
   }
   return [...groups.values()];

@@ -1316,7 +1316,7 @@ test('comparte un QR legible y canjea dos de tres cortesías sin consumir la sob
       values: Array.from({ length: canvas.width * canvas.height }, (_, i) => data[i * 4]),
     };
   });
-  expect(decodeGeneratedQr(Uint8ClampedArray.from(pixels.values), pixels.width, pixels.height)).toBe(
+  expect(decodeGeneratedQr(Uint8ClampedArray.from(pixels.values), pixels.width, pixels.height, true)).toBe(
     coupons[0].code,
   );
   await page.getByRole('dialog').getByRole('button', { name: 'Cerrar', exact: true }).click();
@@ -1370,7 +1370,7 @@ test('V64-01 recupera gasto, remanente y propuesta anteriores en los avisos y pe
     request,
     'expense',
     {
-      category: 'Personal por días (apoyo)',
+      category: 'Aseo',
       source: 'treasury',
       locationId: ids.location,
       amount: 3400,
