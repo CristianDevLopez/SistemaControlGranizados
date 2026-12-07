@@ -19,7 +19,7 @@ import type { Actor, Command, Count, Order, State } from './types.ts';
 import type { Merma } from './v4-types.ts';
 import { currentMerma, inLossPeriod } from './mermas.ts';
 import { closingProposal, resolveClosing, postClosingReview } from './v4-closing.ts';
-import { processLiquidAlerts, resolveLiquidAlert } from './liquid-alerts.ts';
+import { processLiquidAlerts, resolveLiquidAlert, resolveLiquidAlertWithReading } from './liquid-alerts.ts';
 import { applyOpeningVoid } from './opening-void.ts';
 import { applyExpenseCorrection, type ExpenseInventoryTiming } from './expense-correction.ts';
 
@@ -95,6 +95,34 @@ export function addMerma(ctx: V4Context, data: Omit<Merma, 'state' | 'recoveries
     },
   });
 }
+export function servedCupLoss(state: State, count: Count, article: string, cups: number, at = count.at) {
+  const size = state.sizes.find((s) => article === 'cup:' + s.id);
+  if (!size || cups <= 0) return undefined;
+  const flavors = state.flavors.filter((f) => f.active);
+  const ouncesPerFlavor = size.ounces / Math.max(1, flavors.length);
+  const recipe = count.candyRecipes?.[size.id] ?? candyRecipe(state, size.id);
+  const components: Record<string, number> = Object.fromEntries([
+    ...flavors.map((f) => ['liquid:' + f.id, ouncesPerFlavor * cups]),
+    ...Object.entries(recipe).map(([id, n]) => [id, n * cups]),
+  ]);
+  const costs = [
+    componentCost(state, article, at),
+    ...Object.entries(components).map(([id, amount]) => {
+      const cost = componentCost(state, id, at);
+      return cost === null ? null : (cost * amount) / cups;
+    }),
+  ];
+  return {
+    size,
+    ouncesPerFlavor,
+    flavorCount: flavors.length,
+    hasCandy: Object.values(recipe).some((amount) => amount > 0),
+    components,
+    costMissing: costs.some((cost) => cost === null),
+    unitCost: costs.reduce<number>((total, cost) => total + (cost ?? 0), 0),
+    saleValue: size.alcoholPrice ?? size.plainPrice ?? 0,
+  };
+}
 export function countMermas(ctx: V4Context, count: Count, sourceId: string) {
   const differences = { ...count.differences, ...(count.difference ? { cash: count.difference } : {}) };
   for (const [article, delta] of Object.entries(differences)) {
@@ -104,39 +132,25 @@ export function countMermas(ctx: V4Context, count: Count, sourceId: string) {
       (article.startsWith('sealed_bag:') || article.startsWith('candy_pack:'))
     )
       continue;
-    const size = ctx.state.sizes.find((s) => article === 'cup:' + s.id);
-    const flavors = ctx.state.flavors.filter((f) => f.active);
-    const components: Record<string, number> = size
-      ? Object.fromEntries([
-          ...flavors.map((f) => ['liquid:' + f.id, (size.ounces * -delta) / Math.max(1, flavors.length)]),
-          ...Object.entries(count.candyRecipes?.[size.id] ?? candyRecipe(ctx.state, size.id)).map(
-            ([id, n]) => [id, n * -delta],
-          ),
-        ])
-      : {};
-    for (const [key, value] of Object.entries(components))
-      if (!count.machineLevels || !key.startsWith('liquid:'))
-        v4Move(ctx, key, -value, 'merma_served', sourceId, article);
-    const costs =
-      article === 'cash'
-        ? [1]
-        : [
-            componentCost(ctx.state, article, count.at),
-            ...Object.entries(components).map(([key, q]) => {
-              const cost = componentCost(ctx.state, key, count.at);
-              return cost === null ? null : (cost * q) / -delta;
-            }),
-          ];
+    const loss = servedCupLoss(ctx.state, count, article, -delta);
+    const components = loss?.components ?? {};
+    const deductedComponents = Object.fromEntries(
+      Object.entries(components).filter(([key]) => !count.machineLevels || !key.startsWith('liquid:')),
+    );
+    for (const [key, value] of Object.entries(deductedComponents))
+      v4Move(ctx, key, -value, 'merma_served', sourceId, article);
+    const cost = loss?.unitCost ?? (article === 'cash' ? 1 : componentCost(ctx.state, article, count.at));
     addMerma(ctx, {
       type: article === 'cash' ? 'Efectivo' : 'Cierre',
       article,
       quantity: -delta,
-      costMissing: costs.some((c) => c === null),
-      unitCost: costs.reduce<number>((sum, c) => sum + (c ?? 0), 0),
-      saleValue: article === 'cash' ? 1 : (size?.alcoholPrice ?? size?.plainPrice ?? 0),
+      costMissing: loss?.costMissing ?? cost === null,
+      unitCost: cost ?? 0,
+      saleValue: article === 'cash' ? 1 : (loss?.saleValue ?? 0),
       shiftId: count.shiftId,
       sourceId,
       components,
+      ...(loss && { deductedComponents }),
     });
   }
 }
@@ -976,6 +990,8 @@ export function applyV4(ctx: V4Context): {
         notes: v4Note(p.notes),
       });
       break;
+    case 'liquid_alert_reading':
+      return resolveLiquidAlertWithReading(ctx);
     case 'closing_postreview':
       return postClosingReview(ctx);
     case 'closing_proposal':
@@ -1138,7 +1154,7 @@ function reconcile(ctx: V4Context) {
   } else if (p.kind === 'empty') {
     assert(m.article.startsWith('cup:') && !m.emptyCup, 'Selecciona una merma de vaso servido.');
     const recovered = m.recoveries.filter((r) => r.kind === 'product').reduce((n, r) => n + r.quantity, 0);
-    for (const [id, q] of Object.entries(m.components ?? {}))
+    for (const [id, q] of Object.entries(m.deductedComponents ?? m.components ?? {}))
       v4Move(ctx, id, q * (1 - recovered / m.quantity), 'merma_empty', request.id);
     m.emptyCup = true;
     const cupCost = componentCost(state, m.article, request.at);
@@ -1172,7 +1188,7 @@ function reconcile(ctx: V4Context) {
         );
       } else v4Move(ctx, m.article, qty, 'merma_recovery', request.id);
       if (!m.emptyCup)
-        for (const [id, q] of Object.entries(m.components ?? {}))
+        for (const [id, q] of Object.entries(m.deductedComponents ?? m.components ?? {}))
           v4Move(ctx, id, (q * qty) / m.quantity, 'merma_components_returned', request.id);
     } else {
       assert(p.kind === 'money', 'Acción de conciliación inválida.');

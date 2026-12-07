@@ -53,6 +53,7 @@ export interface Merma {
   state: 'open' | 'partial' | 'reconciled' | 'lost';
   emptyCup?: boolean;
   components?: Record<string, number>;
+  deductedComponents?: Record<string, number>;
   recoveries: {
     id: ID;
     by: ID;

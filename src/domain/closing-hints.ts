@@ -1,4 +1,85 @@
-import type { Count, State } from './types.ts';
+import { rehearsalShift } from './closing-archive.ts';
+import { usesCupPackages } from './engine.ts';
+import type { Count, Shift, State } from './types.ts';
+
+export type CupPackageHint = {
+  sizeId: string;
+  sizeName: string;
+  packages: number;
+  residualCups: number;
+  label: string;
+};
+
+export function cupPackageHints(state: State, count: Count, earlier?: Count): CupPackageHint[] {
+  const { cupPackageUnits: units, v5 } = state.settings[0];
+  const margin = v5?.cupPackageHintMargin ?? 3;
+  return state.sizes.filter(usesCupPackages).flatMap((size) => {
+    const cup = 'cup:' + size.id;
+    const pack = 'package:' + size.id;
+    const exact = [count, earlier].find((source) => {
+      const packages = -(source?.differences?.[pack] ?? 0);
+      const cups = source?.differences?.[cup] ?? 0;
+      return (
+        Number.isInteger(packages) &&
+        packages > 0 &&
+        packages <= 100 &&
+        cups > 0 &&
+        Math.abs(cups - packages * units) <= margin
+      );
+    });
+    const expected = count.expectedItems?.[cup] ?? 0;
+    if (!exact && expected >= 0) return [];
+    const packages = exact ? -exact.differences![pack] : Math.min(100, Math.ceil(-expected / units));
+    const residualCups = (count.differences?.[cup] ?? 0) - packages * units;
+    const residual =
+      residualCups < 0
+        ? ` Queda un faltante de ${-residualCups} ${residualCups === -1 ? 'vaso' : 'vasos'}.`
+        : residualCups > 0
+          ? ` Queda un sobrante de ${residualCups} ${residualCups === 1 ? 'vaso' : 'vasos'}.`
+          : '';
+    const label = exact
+      ? `${packages === 1 ? 'Falta 1 paquete' : `Faltan ${packages} paquetes`} de ${size.name} y sobran ${exact.differences![cup]} vasos. ¿Paquete abierto sin registrar?${residual}`
+      : `La app esperaba ${expected} vasos sueltos de ${size.name}, y eso es imposible. ¿Paquete abierto sin registrar?`;
+    return [{ sizeId: size.id, sizeName: size.name, packages, residualCups, label }];
+  });
+}
+
+export function packageHintCorrections(hint: CupPackageHint, at: string) {
+  return Array.from({ length: hint.packages }, () => ({
+    kind: 'opening_add',
+    article: 'package:' + hint.sizeId,
+    at,
+    notes: 'Paquete abierto sin registrar',
+  }));
+}
+
+export function closingCupPackageHints(state: State, shift: Shift, count: Count) {
+  const first = state.counts.find((item) => item.id === shift.blindClosing?.countIds?.[0]);
+  return cupPackageHints(state, count, first).filter(
+    (hint) =>
+      !shift.v4Reviews?.some(
+        (review) =>
+          review.status !== 'rejected' &&
+          review.corrections.some(
+            (item) => item.kind === 'opening_add' && item.article === 'package:' + hint.sizeId,
+          ),
+      ),
+  );
+}
+
+export function previousShiftForOpening(state: State, shift: Shift) {
+  return state.shifts
+    .filter(
+      (item) =>
+        item.id !== shift.id &&
+        item.closedAt &&
+        item.closedAt <= shift.requestedAt &&
+        !item.closingArchive &&
+        !rehearsalShift(state, item),
+    )
+    .sort((a, b) => b.closedAt!.localeCompare(a.closedAt!))[0];
+}
+
 export function closingHints(state: State, shiftId: string, count: Count) {
   const result: { label: string; correction: Record<string, unknown> }[] = [];
   const orders = state.orders.filter((o) => o.shiftId === shiftId && o.status === 'paid');

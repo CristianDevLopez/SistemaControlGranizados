@@ -1,0 +1,111 @@
+import { expect, it } from 'vitest';
+import { cupPackageHints } from '../src/domain/closing-hints.ts';
+import { stockBalances } from '../src/domain/engine.ts';
+import { tankReadingHistory } from '../src/domain/tank-reading-history.ts';
+import { captureMorningReadings } from '../src/domain/v5-inventory.ts';
+import type { Count, State } from '../src/domain/types.ts';
+import { admin, cashier, fixture, ids, NOW, run } from './support/fixture.ts';
+
+const measuredAt = '2026-10-23T15:00:00.000Z';
+const alertAt = '2026-10-23T14:30:00.000Z';
+const liquid = 'liquid:' + ids.flavor;
+const sealed = 'sealed_bag:' + ids.flavor;
+const levels = { machineLevels: { [ids.flavor]: 0.25 }, openBagLevels: { [ids.flavor]: 0 } };
+
+function inventoryAlert() {
+  const state = fixture();
+  state.settings[0].v4Enabled = true;
+  const requestId = crypto.randomUUID();
+  state.requests.push({
+    id: requestId,
+    by: 'system',
+    type: 'difference',
+    status: 'pending',
+    at: alertAt,
+    notes: 'Se vendió más líquido del que había',
+    liquidAlert: {
+      flavorId: ids.flavor,
+      kind: 'unregistered_bag',
+      cycleId: 'activation',
+      estimatedOunces: -60,
+    },
+  });
+  for (const [article, quantity] of [
+    [liquid, -60],
+    [sealed, 3],
+  ] as const)
+    state.stock.push({
+      id: crypto.randomUUID(),
+      article,
+      quantity,
+      at: alertAt,
+      by: admin.id,
+      eventId: crypto.randomUUID(),
+      reason: 'initial',
+      referenceId: requestId,
+    });
+  return { state, requestId };
+}
+
+it('aplica una lectura de la mañana posterior al aviso y conserva autor, margen y ajuste', () => {
+  const { state, requestId } = inventoryAlert();
+  const id = crypto.randomUUID();
+  const morningLevels = { ...levels, machineLevels: { [ids.flavor]: 0.125 } };
+  state.counts.push({
+    id,
+    at: measuredAt,
+    by: cashier.id,
+    shiftId: ids.shift,
+    kind: 'opening',
+    items: {},
+    morningReadings: captureMorningReadings(state, morningLevels),
+  });
+  const payload = { action: 'liquid_alert_reading', requestId, morningCountId: id };
+  expect(() => run(state, 'v4', payload, cashier)).toThrow();
+  const next = run(state, 'v4', payload, admin).state;
+  const expected = next.counts[0].morningReadings!.tanks[0].ounces;
+  expect(stockBalances(next)[liquid]).toBeCloseTo(expected, 2);
+  expect(stockBalances(next)[sealed]).toBe(3);
+  expect(next.requests[0]).toMatchObject({
+    status: 'approved',
+    reviewedBy: admin.id,
+    reviewedAt: NOW,
+    liquidAlert: { reading: { morningCountId: id, expectedOunces: -60 } },
+  });
+  expect(tankReadingHistory(next).map((row) => row.source)).toContain('Aviso de líquido');
+  expect(next.stock.filter((item) => item.reason === 'liquid_reading_adjustment')).toHaveLength(1);
+  expect(() => run(next, 'v4', payload, admin)).toThrow();
+});
+
+it('exige contar bolsas si la lectura supera el umbral y registra la apertura una sola vez', () => {
+  const { state, requestId } = inventoryAlert();
+  const payload = { action: 'liquid_alert_reading', requestId, reading: levels };
+  expect(() => run(state, 'v4', payload, admin)).toThrow(/Bolsas selladas/);
+  const next = run(state, 'v4', { ...payload, sealedCount: 2 }, admin).state;
+  expect(next.bags).toMatchObject([{ shiftId: ids.shift, flavorId: ids.flavor, openedAt: alertAt }]);
+  expect(stockBalances(next)[sealed]).toBe(2);
+  expect(stockBalances(next)[liquid]).toBeCloseTo(101.44, 2);
+  expect(next.requests[0].liquidAlert?.reading).toMatchObject({ sealedExpected: 3, sealedCounted: 2 });
+});
+
+function cupCount(state: State, loose: number, packs: number, expectedCups = 0): Count {
+  const size = state.sizes.find((item) => item.ounces === 12)!;
+  return {
+    id: crypto.randomUUID(),
+    kind: 'closing',
+    by: cashier.id,
+    at: NOW,
+    shiftId: ids.shift,
+    items: {},
+    differences: { ['cup:' + size.id]: loose, ['package:' + size.id]: packs },
+    expectedItems: { ['cup:' + size.id]: expectedCups },
+  };
+}
+
+it('sugiere un paquete con +19 vasos o saldo negativo, y respeta el margen ante +16', () => {
+  const state = fixture();
+  state.settings[0].cupPackageUnits = 20;
+  expect(cupPackageHints(state, cupCount(state, 19, -1))).toMatchObject([{ packages: 1, residualCups: -1 }]);
+  expect(cupPackageHints(state, cupCount(state, 16, -1))).toEqual([]);
+  expect(cupPackageHints(state, cupCount(state, 2, 0, -2))).toMatchObject([{ packages: 1 }]);
+});

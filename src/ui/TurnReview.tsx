@@ -3,6 +3,7 @@ import { OpeningVoidReview } from './OpeningVoids.tsx';
 import { GlobalCountExpected } from './V5Inventory.tsx';
 import { operatingDay, shiftBusinessDate, OPERATING_DAY_LABEL } from '../domain/operating-day.ts';
 import { V4Closing } from './V4Closing.tsx';
+import { cupPackageHints, previousShiftForOpening } from '../domain/closing-hints.ts';
 import { orderedFlavors } from '../domain/flavors.ts';
 import { useState } from 'react';
 import { businessDay, periodStart } from '../domain/business-date.ts';
@@ -56,13 +57,20 @@ type Action = { title: string; command: CommandType; fields: Field[]; payload?: 
 const note = { name: 'notes', label: 'Nota', type: 'textarea', required: true } as const;
 const digits = new Intl.NumberFormat('es-CO', { maximumFractionDigits: 1 });
 
-export function TurnReview({ shiftId, onClose }: { shiftId?: string; onClose?: () => void } = {}) {
+export function TurnReview({
+  shiftId,
+  onClose,
+  initialPackageHint,
+}: {
+  shiftId?: string;
+  onClose?: () => void;
+  initialPackageHint?: { kind: 'opening' | 'closing'; sizeId: string };
+} = {}) {
   const app = useApp();
   const { state, profiles } = app.data!;
   const [selected, setSelected] = useState<string | null>(
     shiftId ?? new URLSearchParams(window.location.hash.split('?')[1]).get('registro'),
   );
-  const [action, setAction] = useState<Action | null>(null);
   const [history, setHistory] = useState('pending');
   const [error, setError] = useState('');
   const [period, setPeriod] = useState('all');
@@ -139,18 +147,7 @@ export function TurnReview({ shiftId, onClose }: { shiftId?: string; onClose?: (
     (item) => item.active && item.type === 'bank' && item.receivesSales,
   );
   const openingReview = shift?.blindOpening?.status;
-  const priorShift =
-    shift &&
-    state.shifts
-      .filter(
-        (item) =>
-          item.id !== shift.id &&
-          item.closedAt &&
-          item.closedAt <= shift.requestedAt &&
-          !item.closingArchive &&
-          !rehearsalShift(state, item),
-      )
-      .sort((a, b) => b.closedAt!.localeCompare(a.closedAt!))[0];
+  const priorShift = shift && previousShiftForOpening(state, shift);
   const priorCount = state.counts.find(
     (item) => item.id === (priorShift?.closingReview?.countId ?? priorShift?.closingCountId),
   );
@@ -165,6 +162,84 @@ export function TurnReview({ shiftId, onClose }: { shiftId?: string; onClose?: (
     ? approvedInventoryUpdatesSince(state, openingCount)
     : new Set<string>();
   const liveBalances = openingCount && updatedOpeningItems.size ? stockBalances(state) : {};
+  const firstOpening = state.counts.find((item) => item.id === shift?.blindOpening?.countIds?.[0]);
+  const openingHints = openingCount && priorShift ? cupPackageHints(state, openingCount, firstOpening) : [];
+  const openingApproval = (): Action | null => {
+    if (
+      !shift ||
+      !openingCount ||
+      !['review', 'authorized'].includes(openingReview ?? '') ||
+      shift.blindOpening?.scheduledAuditReviewId
+    )
+      return null;
+    return {
+      title: 'Aprobar conteo de apertura',
+      command: 'review_blind_opening',
+      fields: [
+        {
+          name: 'resolution',
+          label: 'Qué ocurrió',
+          type: 'select',
+          required: true,
+          options: [
+            { value: 'previous_shortage', label: 'Faltó desde el turno anterior' },
+            { value: 'count_error', label: 'El conteo de apertura estaba mal' },
+          ],
+        },
+        {
+          name: 'cash',
+          label: 'Efectivo realmente contado',
+          type: 'money',
+          value: openingCount.cash,
+          required: true,
+        },
+        ...Object.entries(openingCount.items)
+          .filter(([key]) => !isLegacyCoolerArticle(key))
+          .map(([key, value]): Field => ({
+            name: key,
+            label: openingCount.itemLabels?.[key] ?? key,
+            type: 'number',
+            value: updatedOpeningItems.has(key) ? undefined : value,
+            hint: updatedOpeningItems.has(key) ? `Inventario aprobado: ${liveBalances[key] ?? 0}` : undefined,
+            min: 0,
+            max: 1000000,
+            step: '1',
+            required: !updatedOpeningItems.has(key),
+          })),
+        ...Object.entries(openingCount.differences ?? {})
+          .filter(([, n]) => n > 0)
+          .map(([article]): Field => ({
+            name: 'reconcile:' + article,
+            label:
+              'Cruzar sobrante de ' +
+              (openingCount.itemLabels?.[article] ?? article) +
+              ' con pérdida abierta (opcional)',
+            type: 'select',
+            options: state.requests
+              .filter((r) => r.merma?.article === article && ['open', 'partial'].includes(r.merma.state))
+              .map((r) => ({
+                value: r.id,
+                label:
+                  date(r.at) +
+                  ' · ' +
+                  (r.merma!.quantity - r.merma!.recoveries.reduce((n, x) => n + x.quantity, 0)) +
+                  ' pendiente',
+              })),
+          })),
+        { ...note, required: true },
+      ],
+      payload: { shiftId: shift.id, action: 'approve_count' },
+    };
+  };
+  const initialOpeningHint =
+    initialPackageHint?.kind === 'opening' &&
+    openingHints.some((hint) => hint.sizeId === initialPackageHint.sizeId)
+      ? initialPackageHint.sizeId
+      : undefined;
+  const [action, setAction] = useState<Action | null>(() => (initialOpeningHint ? openingApproval() : null));
+  const [selectedOpeningHints, setSelectedOpeningHints] = useState<string[]>(() =>
+    initialOpeningHint ? [initialOpeningHint] : [],
+  );
   const requestAction = (
     title: string,
     method: string,
@@ -368,7 +443,12 @@ export function TurnReview({ shiftId, onClose }: { shiftId?: string; onClose?: (
       {shift &&
         (state.settings[0].v4Enabled && shift.closingCountId ? (
           <Modal title="Revisión del cierre" onClose={onClose ?? (() => setSelected(null))}>
-            <V4Closing count={state.counts.find((c) => c.id === shift.closingCountId)!} />
+            <V4Closing
+              count={state.counts.find((c) => c.id === shift.closingCountId)!}
+              initialPackageHints={
+                initialPackageHint?.kind === 'closing' ? [initialPackageHint.sizeId] : undefined
+              }
+            />
             <ShiftExpenseCorrections shiftId={shift.id} />
           </Modal>
         ) : (
@@ -880,73 +960,10 @@ export function TurnReview({ shiftId, onClose }: { shiftId?: string; onClose?: (
                         {openingCount && (
                           <button
                             className="button primary"
-                            onClick={() =>
-                              setAction({
-                                title: 'Aprobar conteo de apertura',
-                                command: 'review_blind_opening',
-                                fields: [
-                                  {
-                                    name: 'resolution',
-                                    label: 'Qué ocurrió',
-                                    type: 'select',
-                                    required: true,
-                                    options: [
-                                      { value: 'previous_shortage', label: 'Faltó desde el turno anterior' },
-                                      { value: 'count_error', label: 'El conteo de apertura estaba mal' },
-                                    ],
-                                  },
-                                  {
-                                    name: 'cash',
-                                    label: 'Efectivo realmente contado',
-                                    type: 'money',
-                                    value: openingCount.cash,
-                                    required: true,
-                                  },
-                                  ...Object.entries(openingCount.items)
-                                    .filter(([key]) => !isLegacyCoolerArticle(key))
-                                    .map(([key, value]): Field => ({
-                                      name: key,
-                                      label: openingCount.itemLabels?.[key] ?? key,
-                                      type: 'number',
-                                      value: updatedOpeningItems.has(key) ? undefined : value,
-                                      hint: updatedOpeningItems.has(key)
-                                        ? `Inventario aprobado: ${liveBalances[key] ?? 0}`
-                                        : undefined,
-                                      min: 0,
-                                      max: 1000000,
-                                      step: '1',
-                                      required: !updatedOpeningItems.has(key),
-                                    })),
-                                  ...Object.entries(openingCount.differences ?? {})
-                                    .filter(([, n]) => n > 0)
-                                    .map(([article]): Field => ({
-                                      name: 'reconcile:' + article,
-                                      label:
-                                        'Cruzar sobrante de ' +
-                                        (openingCount.itemLabels?.[article] ?? article) +
-                                        ' con pérdida abierta (opcional)',
-                                      type: 'select',
-                                      options: state.requests
-                                        .filter(
-                                          (r) =>
-                                            r.merma?.article === article &&
-                                            ['open', 'partial'].includes(r.merma.state),
-                                        )
-                                        .map((r) => ({
-                                          value: r.id,
-                                          label:
-                                            date(r.at) +
-                                            ' · ' +
-                                            (r.merma!.quantity -
-                                              r.merma!.recoveries.reduce((n, x) => n + x.quantity, 0)) +
-                                            ' pendiente',
-                                        })),
-                                    })),
-                                  { ...note, required: true },
-                                ],
-                                payload: { shiftId: shift.id, action: 'approve_count' },
-                              })
-                            }
+                            onClick={() => {
+                              setSelectedOpeningHints([]);
+                              setAction(openingApproval());
+                            }}
                           >
                             Aprobar apertura y ajustar inventario
                           </button>
@@ -1113,6 +1130,8 @@ export function TurnReview({ shiftId, onClose }: { shiftId?: string; onClose?: (
                     .map(([k, v]) => [k.slice(10), v]),
                 );
               const payload = { ...action.payload, ...values };
+              if (action.command === 'review_blind_opening' && selectedOpeningHints.length)
+                payload.openPackageHints = selectedOpeningHints;
               if (typeof payload.method === 'string' && payload.method.startsWith('transfer:')) {
                 payload.accountId = payload.method.slice('transfer:'.length);
                 payload.method = 'transfer';
@@ -1126,7 +1145,35 @@ export function TurnReview({ shiftId, onClose }: { shiftId?: string; onClose?: (
               app.toast(result.message);
               setAction(null);
             }}
-          />
+          >
+            {action.command === 'review_blind_opening' &&
+              app.data!.actor.role === 'admin' &&
+              openingHints.map((hint) => (
+                <div className="notice info" key={hint.sizeId}>
+                  <span>{hint.label}</span>
+                  <button
+                    type="button"
+                    className="text-button"
+                    aria-pressed={selectedOpeningHints.includes(hint.sizeId)}
+                    onClick={() =>
+                      setSelectedOpeningHints((selected) =>
+                        selected.includes(hint.sizeId)
+                          ? selected.filter((id) => id !== hint.sizeId)
+                          : [...selected, hint.sizeId],
+                      )
+                    }
+                  >
+                    {selectedOpeningHints.includes(hint.sizeId) ? 'Quitar apertura' : 'Agregar apertura'}
+                  </button>
+                  {selectedOpeningHints.includes(hint.sizeId) && (
+                    <small>
+                      En el turno anterior · diferencia de vasos {hint.residualCups > 0 ? '+' : ''}
+                      {hint.residualCups}
+                    </small>
+                  )}
+                </div>
+              ))}
+          </FieldsForm>
         </Modal>
       )}
     </div>
