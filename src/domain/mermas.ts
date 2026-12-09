@@ -69,3 +69,16 @@ export function turnLosses(state: State, shiftId: string, article: string) {
 export function recognizedTurnLoss(state: State, shiftId: string, article: string) {
   return turnLosses(state, shiftId, article).reduce((total, request) => total + request.merma!.quantity, 0);
 }
+
+export function coverTurnShortage(state: State, shiftId: string, article: string, shortage: number) {
+  const links: { requestId: string; quantity: number }[] = [];
+  let uncovered = shortage;
+  for (const request of turnLosses(state, shiftId, article)) {
+    const quantity = Math.min(uncovered, request.merma!.quantity);
+    if (!quantity) continue;
+    links.push({ requestId: request.id, quantity });
+    uncovered -= quantity;
+    if (!uncovered) break;
+  }
+  return { links, uncovered };
+}

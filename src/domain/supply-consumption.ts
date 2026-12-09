@@ -210,9 +210,34 @@ export function resolveSupplySurplus(ctx: V4Context) {
       : count.items[article];
   assert(Number.isInteger(corrected), 'Registra una cantidad entera.');
   const expected = count.expectedItems?.[article] ?? count.items[article] - surplus.quantity;
-  const delta = corrected - expected;
+  const countedAt = cutoff(count);
+  const reportedAt = count.receivedAt ?? count.at;
+  const lateAdjustments = state.stock
+    .filter(
+      (row) =>
+        row.article === article &&
+        ['supply_count_resolution', 'supply_count_resolution_offset'].includes(row.reason) &&
+        row.at <= countedAt &&
+        (row.recordedAt ?? row.at) >= reportedAt &&
+        !count.stockEventIds?.includes(row.eventId),
+    )
+    .reduce((sum, row) => sum + row.quantity, 0);
+  const delta = corrected - expected - lateAdjustments;
+  const next = approvedSupplyCounts(state).findLast(
+    (row) =>
+      cutoff(row) > countedAt &&
+      Object.hasOwn(row.items, article) &&
+      !row.supplyObservations?.[article]?.pending,
+  );
   surplus.corrected = corrected;
-  v4Move({ ...ctx, at: cutoff(count) }, article, delta, 'supply_count_resolution', request.id);
+  if (delta) {
+    v4Move({ ...ctx, at: countedAt }, article, delta, 'supply_count_resolution', request.id);
+    state.stock.at(-1)!.recordedAt = at;
+    if (next) {
+      v4Move({ ...ctx, at: cutoff(next) }, article, -delta, 'supply_count_resolution_offset', request.id);
+      state.stock.at(-1)!.recordedAt = at;
+    }
+  }
   request.status = 'approved';
   request.reviewedBy = actor.id;
   request.reviewedAt = at;

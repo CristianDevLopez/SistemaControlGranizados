@@ -144,6 +144,114 @@ test('A-35 muestra Turnos en la navegación administrativa', async ({ page }) =>
   await expect(page.getByRole('heading', { name: /Turnos/ }).first()).toBeVisible();
 });
 
+for (const change of ['gasto pendiente', 'propuesta reemplazada'] as const) {
+  test(`A-02 y A-32 el voto del cierre se revalida ante ${change}`, async ({ page, request }) => {
+    test.setTimeout(60000);
+    const state = (await snapshot(request)).state as State;
+    const shift = state.shifts.find((row) => row.id === ids.shift)!;
+    const preview = visibleClosingPreview(state, shift);
+    let countId = '';
+    for (const attempt of [1, 2]) {
+      const counted = await execute(
+        request,
+        'submit_blind_count',
+        {
+          kind: 'closing',
+          shiftId: shift.id,
+          attempt,
+          blind: true,
+          closingCountMode: shift.closingCountMode,
+          preview,
+          cash: 19900,
+          items: preview.expectedItems,
+        },
+        cashier,
+      );
+      countId = counted.referenceId;
+    }
+    await execute(
+      request,
+      'submit_closing',
+      {
+        shiftId: shift.id,
+        countId,
+        retained: 19900,
+        sent: 0,
+        verified: true,
+        cashTotal: 0,
+        transferTotal: 0,
+      },
+      cashier,
+    );
+    const proposal = {
+      action: 'closing_proposal',
+      turnCorrection: true,
+      shiftId: shift.id,
+      notes: 'Revisión ficticia',
+      entries: [{ kind: 'shortage', article: 'cash', quantity: 1 }],
+    };
+    const first = await execute(request, 'v4', proposal);
+    await login(page, 'other@test.invalid');
+    await page.goto('/#review?registro=' + shift.id);
+    const review = page.getByRole('dialog', { name: 'Revisión del cierre', exact: true });
+    await expect(review.getByText(/Propuesta v1/)).toBeVisible();
+    await review.getByLabel(/^Motivo/).fill('Revisé este hallazgo.');
+    const response = page.waitForResponse(
+      (reply) =>
+        reply.url().endsWith('/commands') && reply.request().postData()?.includes('closing_resolve') === true,
+    );
+    await page.route('**/dexter/commands', async (route) => {
+      const payload = route.request().postDataJSON()?.commands?.[0]?.payload;
+      if (payload?.action !== 'closing_resolve') return route.continue();
+      if (change === 'gasto pendiente') {
+        await execute(request, 'expense', {
+          source: 'cash',
+          shiftId: shift.id,
+          category: 'Aseo',
+          amount: 2000,
+          supplier: 'Tienda ficticia',
+          notes: 'Registrado mientras se revisaba el cierre',
+        });
+      } else {
+        await execute(
+          request,
+          'v4',
+          {
+            action: 'closing_resolve',
+            shiftId: shift.id,
+            proposalId: first.referenceId,
+            approve: false,
+            notes: 'Revisión en el otro equipo',
+          },
+          other,
+        );
+        await execute(request, 'v4', {
+          ...proposal,
+          entries: [{ kind: 'shortage', article: 'cash', quantity: 9 }],
+        });
+      }
+      await route.continue();
+    });
+    await review.getByRole('button', { name: 'Aprobar propuesta', exact: true }).click();
+    const reply = await (await response).json();
+    expect(reply.results[0]).toMatchObject({ status: 'conflict' });
+    const final = (await snapshot(request)).state as State;
+    const current = final.shifts.find((row) => row.id === shift.id)!;
+    expect(current.closingReview?.status).toBe('pending');
+    expect(current.v4Reviews?.at(-1)?.status).toBe('pending');
+    if (change === 'gasto pendiente') {
+      expect(reply.results[0].message).toMatch(/gastos en efectivo pendientes/);
+      expect(final.expenses.at(-1)).toMatchObject({ status: 'pending', amount: 2000 });
+      await page.reload();
+      await expect(review.getByRole('button', { name: 'Aprobar propuesta', exact: true })).toHaveCount(0);
+      await expect(review.getByText(/Resuelve los gastos en efectivo pendientes/)).toBeVisible();
+    } else {
+      expect(reply.results[0].message).toMatch(/propuesta de cierre cambió/);
+      expect(current.v4Reviews?.at(-1)?.findings?.cash).toBe(-9);
+    }
+  });
+}
+
 test('A-28 el aviso de vasos cambia con la venta, la apertura y la recarga sin conexión', async ({
   page,
   request,

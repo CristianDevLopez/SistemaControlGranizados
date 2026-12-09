@@ -7,6 +7,7 @@ import {
   profitAmount,
   profitLocation,
   profitPeriodName,
+  profitReversalNeedsDestination,
   profitSettlements,
   profitSource,
   type ProfitLine,
@@ -331,6 +332,9 @@ export function ProfitMovements({
     group.push(line);
     grouped.set(line.profitShare.requestId, group);
   }
+  const matchesAccount = (line: ProfitLine) =>
+    !account ||
+    (account === 'cash' ? profitLocation(line).startsWith('cash:') : profitLocation(line) === account);
   const groups = [...grouped.values()]
     .filter((group) =>
       transferId
@@ -341,17 +345,14 @@ export function ProfitMovements({
                 (!reviewIds || reviewIds.has(line.id)) &&
                 (reviewFilter === 'all' || ['requested', 'disputed'].includes(line.status)),
             )
-          : (!account ||
-              (account === 'cash'
-                ? profitLocation(group[0]).startsWith('cash:')
-                : profitLocation(group[0]) === account)) &&
-            group.some(
+          : group.some(
               (line) =>
-                ((!!line.executedAt || !!line.cancellation || month !== current) &&
+                matchesAccount(line) &&
+                (((!!line.executedAt || !!line.cancellation || month !== current) &&
                   colombiaMonth(line.executedAt ?? line.cancellation?.at ?? line.at) === month) ||
-                (month === current &&
-                  (['requested', 'disputed'].includes(line.status) ||
-                    canClaimProfit(state, line, actor.id, new Date().toISOString()))),
+                  (month === current &&
+                    (['requested', 'disputed'].includes(line.status) ||
+                      canClaimProfit(state, line, actor.id, new Date().toISOString())))),
             ),
     )
     .sort((a, b) => b[0].at.localeCompare(a[0].at));
@@ -468,7 +469,6 @@ export function ProfitMovements({
       {groups.map((group) => {
         const first = group[0];
         const { approvals, requestId } = first.profitShare;
-        const place = profitSource(state, profitLocation(first));
         const pending = group.some((line) => line.status === 'requested');
         const partial = group.some((line) => line.executedAt);
         const nextStep = (line: ProfitLine) => {
@@ -478,6 +478,7 @@ export function ProfitMovements({
           const remaining = 2 - approvals.length;
           if (remaining === 2) return 'Faltan 2 aprobaciones.';
           if (remaining === 1) return 'Falta 1 aprobación de otro admin.';
+          const place = profitSource(state, profitLocation(line));
           if (!place?.custodianId) return 'La cuenta o caja de origen ya no está disponible.';
           const action = line.profitShare.returnsFunds
             ? 'registre la devolución a '
@@ -495,7 +496,8 @@ export function ProfitMovements({
           <section key={requestId} className="request-card">
             <h3>{profitTitle(first)}</h3>
             <p>
-              {location(profitLocation(first))} · {money(group.reduce((sum, line) => sum + line.amount, 0))}
+              {[...new Set(group.map((line) => location(profitLocation(line))))].join(' / ')} ·{' '}
+              {money(group.filter(matchesAccount).reduce((sum, line) => sum + line.amount, 0))}
             </p>
             {first.notes && <p>{first.notes}</p>}
             {votes(first)}
@@ -539,7 +541,7 @@ export function ProfitMovements({
                 </thead>
                 <tbody>
                   {group
-                    .filter((line) => !reviewIds || reviewIds.has(line.id))
+                    .filter((line) => matchesAccount(line) && (!reviewIds || reviewIds.has(line.id)))
                     .map((line) => (
                       <tr key={line.id}>
                         <td>{name(line.recipientId)}</td>
@@ -555,9 +557,7 @@ export function ProfitMovements({
                           <div className="table-actions">
                             {line.status === 'requested' &&
                               approvals.length === 2 &&
-                              (place?.custodianId === actor.id ||
-                                (!!line.profitShare.replacesAttemptId &&
-                                  paymentOptions.some((item) => item.custodianId === actor.id))) && (
+                              profitSource(state, profitLocation(line))?.custodianId === actor.id && (
                                 <button
                                   className="button small secondary"
                                   disabled={!app.online}
@@ -677,25 +677,12 @@ export function ProfitMovements({
             key={operation.action}
             fields={
               operation.action === 'deliver'
-                ? [
-                    ...(selected.profitShare.replacesAttemptId
-                      ? [
-                          {
-                            name: 'source',
-                            label: 'Caja o cuenta del nuevo movimiento',
-                            type: 'select' as const,
-                            required: true,
-                            options: paymentOptions.filter((item) => item.custodianId === actor.id),
-                          },
-                        ]
-                      : []),
-                    ...deliveryFields,
-                  ]
+                ? deliveryFields
                 : operation.action === 'cancel' ||
                     operation.action === 'claim' ||
                     operation.action === 'resolve_claim'
                   ? [
-                      ...(operation.cancelled
+                      ...(operation.cancelled && profitReversalNeedsDestination(state, selected)
                         ? [
                             {
                               name: 'destination',

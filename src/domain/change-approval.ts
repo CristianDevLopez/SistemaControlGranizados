@@ -4,6 +4,7 @@ import { presentations, machines } from './v5-inventory.ts';
 import { candies, candyRecipe, additionRecipe } from './v4-catalog.ts';
 import { expenseCustodianMessage, permissionLabels } from './access.ts';
 import {
+  canChooseExpenseInventoryTiming,
   expenseCorrectionCanApprove,
   expenseCorrectionLabels,
   hasExpenseInventoryChange,
@@ -542,7 +543,7 @@ export function applyChangeApproval(
           timing === 'original' || timing === 'approval',
           'Selecciona la fecha del ajuste de inventario.',
         );
-        expenseTiming = timing;
+        expenseTiming = canChooseExpenseInventoryTiming(plan) ? timing : 'original';
       } else {
         expenseTiming = 'approval';
       }
@@ -593,6 +594,8 @@ export function applyChangeApproval(
       if (stock) {
         appliedValues.expenseCorrection.inventoryTiming = expenseTiming;
         appliedValues.expenseCorrection.stockAt = stock.at;
+        const compensationIds = movements.filter((row) => row.adjustmentId).map((row) => row.id);
+        if (compensationIds.length) appliedValues.expenseCorrection.compensationIds = compensationIds;
       }
       change.expenseCorrection = appliedValues.expenseCorrection;
       change.after = appliedValues.after;

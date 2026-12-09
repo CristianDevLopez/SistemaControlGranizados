@@ -350,6 +350,92 @@ test('A-40 revierte $700.000 netos y conserva la caja cerrada', () => {
   expect(profitSettlements(resolved.transfers)).toEqual([]);
 });
 
+test('A-40 la anulación de una entrega desde una cuenta acredita esa misma cuenta', () => {
+  const state = initial();
+  const unrelated = crypto.randomUUID();
+  state.locations.push({
+    ...state.locations[0],
+    id: unrelated,
+    openingBalance: 50000,
+    name: 'Otra cuenta ficticia',
+  });
+  const requested = distribution(state, { ...proposal, lines: [lines[1]] });
+  const approved = twice(requested.state, requested.result.referenceId!);
+  const transferId = approved.transfers[0].id;
+  const executed = distribution(approved, { action: 'deliver', transferId }, gallo, deliveredAt).state;
+  const disputed = distribution(
+    executed,
+    { action: 'claim', transferId, note: 'Verificar' },
+    daniel,
+    deliveredAt,
+  ).state;
+  const cancel = { action: 'resolve_claim', transferId, cancelled: true, note: 'Anulación comprobada' };
+  expect(() => distribution(disputed, { ...cancel, destination: unrelated }, jhoan, deliveredAt)).toThrow(
+    /movimiento original/,
+  );
+  const resolved = distribution(disputed, cancel, jhoan, deliveredAt).state;
+  expect(locationBalance(resolved, ids.location)).toBe(2500000);
+  expect(locationBalance(resolved, unrelated)).toBe(50000);
+});
+
+test('A-40 el cajero registra el nuevo intento desde la caja que recibió el reverso', () => {
+  const state = initial();
+  state.shifts[0].base = 20000;
+  const requested = distribution(state, {
+    ...proposal,
+    from: 'cash:' + ids.shift,
+    lines: [{ recipientId: daniel.id, amount: 15000 }],
+  });
+  const approved = twice(requested.state, requested.result.referenceId!);
+  const transferId = approved.transfers[0].id;
+  const executed = distribution(approved, { action: 'deliver', transferId }, cashier, deliveredAt).state;
+  const closed = { ...executed.shifts[0], status: 'closed' as const, closedAt: deliveredAt };
+  executed.shifts[0] = closed;
+  const active = { ...state.shifts[0], id: crypto.randomUUID(), base: 0 };
+  executed.shifts.push(active);
+  const after = '2026-12-06T19:00:00.000Z';
+  const disputed = distribution(
+    executed,
+    { action: 'claim', transferId, note: 'Verificar' },
+    daniel,
+    after,
+  ).state;
+  const resolved = distribution(
+    disputed,
+    {
+      action: 'resolve_claim',
+      transferId,
+      cancelled: true,
+      destination: 'cash:' + active.id,
+      note: 'Ingreso verificado',
+    },
+    jhoan,
+    after,
+  ).state;
+  const retry = resolved.transfers.find((line) => line.profitShare?.replacesAttemptId === transferId)!;
+  expect(retry).toMatchObject({ from: 'cash:' + active.id, status: 'requested' });
+  expect(redactState(resolved, cashier).cashProfitShares?.map((line) => line.id)).toEqual([retry.id]);
+  expect(cashExpected(resolved, active.id)).toBe(15000);
+  const completed = applyCommand(
+    resolved,
+    cmd('profit_distribution', { action: 'deliver', transferId: retry.id }, cashier, {
+      shiftId: active.id,
+      at: after,
+    }),
+    cashier,
+    after,
+    access,
+  ).state;
+  expect(completed.shifts[0]).toEqual(closed);
+  expect(cashExpected(completed, ids.shift)).toBe(5000);
+  expect(cashExpected(completed, active.id)).toBe(0);
+  expect(completed.transfers.find((line) => line.id === retry.id)).toMatchObject({
+    status: 'confirmed',
+    executedAt: after,
+    executionShiftId: active.id,
+  });
+});
+
 test('A-40 las entregas antiguas usan la publicación y la devolución se revierte con signo inverso', () => {
   const state = initial();
   const at = '2026-12-09T19:00:00.000Z';

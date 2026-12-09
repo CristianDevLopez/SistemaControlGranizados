@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
 import { admin, cmd, ids } from '../support/fixture.ts';
+import { locationBalance } from '../../src/domain/engine.ts';
 import { previousProfitPeriod } from '../../src/domain/profit-distributions.ts';
 import type { Snapshot } from '../../src/domain/types.ts';
 
@@ -195,6 +196,38 @@ test('reparte noviembre, registra comprobantes, resuelve un reclamo y exporta el
     await dialog(page).getByLabel('Motivo').fill('Ya se había entregado');
     await dialog(page).getByRole('button', { name: 'Anular solicitud' }).click();
     await expect(page.getByText(/Anuló.*Ya se había entregado/)).toBeVisible();
+
+    await jhoan.reload();
+    await openMoney(jhoan);
+    await partner(jhoan, 'Tercer administrador').getByRole('button', { name: 'No me llegó' }).click();
+    await dialog(jhoan).getByLabel('Motivo').fill('El tercer socio reporta una entrega pendiente');
+    await dialog(jhoan).getByRole('button', { name: 'No me llegó' }).click();
+    await expect(dialog(jhoan)).toHaveCount(0);
+    await daniel.reload();
+    await openMoney(daniel);
+    await partner(daniel, 'Tercer administrador')
+      .getByRole('button', { name: 'Anular', exact: true })
+      .click();
+    await expect(dialog(daniel).getByLabel('Caja o cuenta donde se registra el reverso')).toHaveCount(0);
+    await dialog(daniel).getByLabel('Motivo').fill('Verifiqué que la entrega no se hizo');
+    await dialog(daniel).getByRole('button', { name: 'Anular entrega', exact: true }).click();
+    await expect(dialog(daniel)).toHaveCount(0);
+
+    const reversed = (await snapshot(request)).state;
+    const oldAttempt = movements.find((line) => line.recipientId === ids.third)!;
+    expect(
+      reversed.transfers.find((line) => line.profitReversal?.transferId === oldAttempt.id),
+    ).toMatchObject({
+      to: account.referenceId,
+      amount: 800000,
+    });
+    expect(
+      reversed.transfers.find((line) => line.profitShare?.replacesAttemptId === oldAttempt.id),
+    ).toMatchObject({
+      from: account.referenceId,
+      status: 'requested',
+    });
+    expect(locationBalance(reversed, account.referenceId)).toBe(900000);
   } finally {
     await Promise.all([second.close(), third.close()]);
   }

@@ -7,7 +7,11 @@ import {
 } from './operating-day.ts';
 import { applyProfitDistribution } from './profit-distributions.ts';
 import { applyPayroll, isPayrollCategory } from './payroll.ts';
-import { compensatePurchaseStock, isPurchaseStock, purchaseContributions } from './expense-correction.ts';
+import {
+  compensatePurchaseStock,
+  isHistoricalPurchaseMovement,
+  purchaseContributions,
+} from './expense-correction.ts';
 import { prepareReportedLoss } from './reported-loss.ts';
 import { tankReading } from './tank-levels.ts';
 import { addDays, businessDay, periodStart } from './business-date.ts';
@@ -57,7 +61,7 @@ import {
   openingReviewCount,
   previousShiftForOpening,
 } from './closing-hints.ts';
-import { turnLosses } from './mermas.ts';
+import { coverTurnShortage } from './mermas.ts';
 import { applyChangeApproval, type ApprovalAccess } from './change-approval.ts';
 import {
   DomainError,
@@ -210,15 +214,23 @@ export function stockBalances(state: State, at?: string): Record<string, number>
   const balances: Record<string, number> = Object.fromEntries(
     Object.entries(baselineCount?.items ?? {}).filter(([key]) => !isLegacyCoolerArticle(key)),
   );
+  const adjustmentDates = state.stock.some((row) => row.reason === 'purchase_count_compensation')
+    ? new Map(state.stock.map((row) => [row.id, Date.parse(row.at)]))
+    : undefined;
   for (const movement of state.stock) {
     const movementAt = Date.parse(movement.at);
     if (isLegacyCoolerArticle(movement.article) || movementAt > until) continue;
+    const measuredByBaseline =
+      baselineCount && Object.hasOwn(baselineCount.items, movement.article) && movementAt <= baselineAt;
+    const adjustedAt = movement.adjustmentId ? adjustmentDates?.get(movement.adjustmentId) : undefined;
+    if (!measuredByBaseline && adjustedAt !== undefined && adjustedAt > until) continue;
     if (
       baseline &&
       baselineCount &&
       Object.hasOwn(baselineCount.items, movement.article) &&
       !(
-        isPurchaseStock(movement.reason) &&
+        (isHistoricalPurchaseMovement(movement) ||
+          ['supply_count_resolution', 'supply_count_resolution_offset'].includes(movement.reason)) &&
         (movement.recordedAt ?? movement.at) >= (baselineCount.receivedAt ?? baselineCount.at) &&
         !baselineCount.stockEventIds?.includes(movement.eventId)
       ) &&
@@ -2594,6 +2606,20 @@ function applyCommandCore(
       );
       const notes = p.notes == null || p.notes === '' ? undefined : text(p.notes, 'Nota', 1500);
       if (action !== 'request_audit') assert(notes, 'Escribe una nota para autorizar la apertura.');
+      const resolveContingencyOpening = () => {
+        for (const request of state.requests.filter(
+          (item) =>
+            item.type === 'difference' &&
+            item.referenceId === shift.id &&
+            item.status === 'pending' &&
+            item.notes.includes('autorización offline'),
+        )) {
+          request.status = 'approved';
+          request.reviewedBy = actor.id;
+          request.reviewedAt = receivedAt;
+          request.resolutionNotes = notes;
+        }
+      };
       if (action === 'approve_count') {
         const originalCount = openingReviewCount(state, shift);
         if (originalCount && countHasDifferences(originalCount))
@@ -2715,13 +2741,8 @@ function applyCommandCore(
             ...Object.fromEntries(Object.entries(uncovered).map(([id, item]) => [id, item.difference])),
           })) {
             if (delta >= 0) continue;
-            let quantity = -delta;
-            for (const request of turnLosses(state, previous.id, article)) {
-              const covered = Math.min(quantity, request.merma!.quantity);
-              if (!covered) break;
-              lossLinks.push({ requestId: request.id, quantity: covered });
-              quantity -= covered;
-            }
+            const { links, uncovered: quantity } = coverTurnShortage(state, previous.id, article, -delta);
+            lossLinks.push(...links);
             if (!quantity) continue;
             const unitCost = componentCost(state, article, previous.closedAt ?? count.at);
             addMerma(
@@ -2829,6 +2850,7 @@ function applyCommandCore(
             notes: notes ?? 'Arqueo de apertura aprobado.',
           };
         }
+        if (contingency) resolveContingencyOpening();
         message = 'Apertura aprobada e inventario ajustado.';
         ref = count.id;
         break;
@@ -2885,18 +2907,7 @@ function applyCommandCore(
         );
         assert(!opening.audit, 'Completa el arqueo de apertura antes de revisar la contingencia.');
         opening.status = 'reviewed';
-        for (const request of state.requests.filter(
-          (item) =>
-            item.type === 'difference' &&
-            item.referenceId === shift.id &&
-            item.status === 'pending' &&
-            item.notes.includes('autorización offline'),
-        )) {
-          request.status = 'approved';
-          request.reviewedBy = actor.id;
-          request.reviewedAt = receivedAt;
-          request.resolutionNotes = notes;
-        }
+        resolveContingencyOpening();
         message = 'Apertura revisada.';
       }
       opening.review = { by: actor.id, at: receivedAt, notes };

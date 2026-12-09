@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { PurchaseAdjustmentHistory } from './PurchaseAdjustmentHistory.tsx';
 import { createPortal } from 'react-dom';
 import {
   canEditPurchaseItems,
@@ -7,6 +8,7 @@ import {
   expenseCountEffects,
   expenseMoneyEffects,
   expenseStockChanges,
+  canChooseExpenseInventoryTiming,
   negativePurchaseBalances,
   purchaseAdjustmentCompensations,
   purchaseLineAmount,
@@ -215,6 +217,10 @@ function CorrectionHistory({ request }: { request: Request }) {
       {change.expenseCorrection?.stockAt && (
         <p>Fecha del ajuste de inventario · {date(change.expenseCorrection.stockAt)}</p>
       )}
+      <PurchaseAdjustmentHistory
+        state={state}
+        movements={state.stock.filter((row) => change.expenseCorrection?.compensationIds?.includes(row.id))}
+      />
       <div className="form-grid">
         <SnapshotDetails title={converting ? 'Gasto registrado' : 'Antes'} value={before} />
         <div>
@@ -246,7 +252,7 @@ export function ExpenseCorrectionReview({ request }: { request: Request }) {
       stale = (cause as Error).message;
     }
   }
-  const counts = plan ? expenseCountEffects(state, plan, timing) : [];
+  const counts = plan ? expenseCountEffects(state, plan, timing, undoAdjustment) : [];
   const countGroups = Map.groupBy(counts, (row) => row.countId);
   const adjustments = plan ? purchaseAdjustmentCompensations(state, expenseStockChanges(plan, timing)) : [];
   const own = request.by === actor.id;
@@ -284,7 +290,8 @@ export function ExpenseCorrectionReview({ request }: { request: Request }) {
           {plan && hasExpenseInventoryChange(plan) && (
             <>
               {plan.action === 'edit' && <p>Los artículos anteriores salen en las fechas en que entraron.</p>}
-              {!plan.moveImmediate && !!plan.incoming.length && (
+              {plan.preserveReceptionDates && <p>La mercancía corregida conserva las fechas de recepción.</p>}
+              {canChooseExpenseInventoryTiming(plan) && (
                 <label className="field">
                   {plan.incoming.length ? '¿Cuándo entra al inventario?' : '¿Cuándo sale del inventario?'}
                   <select

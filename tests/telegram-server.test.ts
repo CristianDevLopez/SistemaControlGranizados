@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { inventoryForecast } from '../src/domain/candy-forecast.ts';
 import { initialState } from '../src/domain/initial.ts';
+import { stockBalances } from '../src/domain/engine.ts';
 import { dispatchNotifications, telegramTick } from '../src/server/telegram.ts';
 import { PgBackend } from './support/backend.ts';
 import { admin, NOW } from './support/fixture.ts';
@@ -228,6 +229,38 @@ it('el agregado conserva el saldo del arqueo base y el consumo diario por artíc
   expect(inventoryForecast({ ...initialState(), ...context.state }, at, context.forecast)).toEqual(
     inventoryForecast(full, at),
   );
+});
+
+it('A-05 y A-14 el saldo agregado conserva los cortes de recepción y de insumos', async () => {
+  const countId = crypto.randomUUID();
+  const pack = 'package:' + (await store.load()).state.sizes[0].id;
+  const supply = 'supply:bolsa-t25';
+  const after = '2026-10-24T16:00:00.000Z';
+  await root.db.query('insert into public.counts(id,branch_id,data) values($1,$2,$3)', [
+    countId,
+    branch,
+    { id: countId, at: NOW, global: true, stockEventIds: [], items: { [pack]: 6, [supply]: 4 } },
+  ]);
+  await root.db.query('update public.settings set data=data||$1', [
+    { rehearsalBaseline: { at: NOW, countId } },
+  ]);
+  for (const [article, quantity, reason, at] of [
+    [pack, 2, 'receipt', '2026-10-22T12:00:00.000Z'],
+    [pack, -2, 'purchase_count_compensation', NOW],
+    [supply, 36, 'supply_count_resolution', '2026-10-22T12:00:00.000Z'],
+    [supply, -36, 'supply_count_resolution_offset', NOW],
+  ] as const) {
+    const id = crypto.randomUUID();
+    await root.db.query('insert into public.stock(id,branch_id,data) values($1,$2,$3)', [
+      id,
+      branch,
+      { id, eventId: id, article, quantity, reason, at, recordedAt: after },
+    ]);
+  }
+  const current = stockBalances((await store.load()).state);
+  const aggregate = (await store.security('telegram_context', { at: after })).forecast;
+  expect(current).toMatchObject({ [pack]: 6, [supply]: 4 });
+  expect(aggregate.balances).toMatchObject({ [pack]: current[pack], [supply]: current[supply] });
 });
 
 it('la merma vencida cambia una sola vez y avisa a las cajas mediante la revisión', async () => {

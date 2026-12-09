@@ -632,14 +632,25 @@ export function resolveClosing(ctx: V4Context) {
     p = command.payload as Record<string, any>;
   const shift = state.shifts.find((s) => s.id === p.shiftId),
     proposal = shift?.v4Reviews?.at(-1);
-  assert(shift && proposal?.status === 'pending', 'Propuesta pendiente no disponible.');
+  assert(
+    shift && proposal?.status === 'pending' && proposal.id === p.proposalId,
+    'La propuesta de cierre cambió. Abre la revisión vigente.',
+    'CLOSING_CHANGED',
+  );
   assert(proposal.by !== actor.id, 'Otro administrador debe resolver tu propuesta.', 'FORBIDDEN');
   assert(shift.cashierId !== actor.id, 'No puedes confirmar tu propio cierre.', 'FORBIDDEN');
-  if (p.approve === true && !proposal.posterior && !proposal.turnCorrection)
+  if (p.approve === true) {
     assert(
-      pendingCashExpenses(state, shift.id).length === 0,
-      'Resuelve los gastos en efectivo pendientes antes de aprobar el cierre.',
+      !!proposal.posterior === (shift.closingReview?.status === 'approved'),
+      'Cambió el estado del cierre. Abre la revisión vigente.',
+      'CLOSING_CHANGED',
     );
+    if (!proposal.posterior)
+      assert(
+        pendingCashExpenses(state, shift.id).length === 0,
+        'Resuelve los gastos en efectivo pendientes antes de aprobar el cierre.',
+      );
+  }
   proposal.reviewedBy = actor.id;
   proposal.reviewedAt = at;
   proposal.reviewNotes = v4Note(p.notes);

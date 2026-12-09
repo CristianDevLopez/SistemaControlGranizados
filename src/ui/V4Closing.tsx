@@ -41,7 +41,7 @@ export function V4Closing({
     [notes, setNotes] = useState(''),
     [error, setError] = useState(''),
     [busy, setBusy] = useState(false);
-  const [form, setForm] = useState<{ kind: string; title: string; fields: Field[] }>();
+  const [form, setForm] = useState<{ kind: string; title: string; fields: Field[]; proposalId?: string }>();
   const [posteriorArticle, setPosteriorArticle] = useState('');
   const [posteriorDelta, setPosteriorDelta] = useState(0);
   const servedLoss =
@@ -125,7 +125,12 @@ export function V4Closing({
   const action = (kind: string, title: string, fields: Field[]) => {
     setPosteriorArticle('');
     setPosteriorDelta(0);
-    setForm({ kind, title, fields: [...fields, fieldNote] });
+    setForm({
+      kind,
+      title,
+      fields: [...fields, fieldNote],
+      proposalId: kind === 'reject' ? latest?.id : undefined,
+    });
   };
   const [posteriorPackageHints, setPosteriorPackageHints] = useState<string[]>([]);
   const orderOptions = state.orders
@@ -728,18 +733,25 @@ export function V4Closing({
           administrador.
           {latest.turnCorrection && <TurnCorrectionSummary proposal={latest} />}
           {submitted && canApproveTurnCorrection(state, shift, latest, actor.id) && (
-            <FieldsForm
-              fields={[fieldNote]}
-              submit="Aprobar propuesta"
-              onSubmit={async (values) => {
-                await app.run('v4', {
-                  action: 'closing_resolve',
-                  shiftId: shift.id,
-                  approve: true,
-                  ...values,
-                });
-              }}
-            >
+            <>
+              {pendingExpenses && shift.closingReview?.status !== 'approved' ? (
+                <p>Resuelve los gastos en efectivo pendientes antes de aprobar el cierre.</p>
+              ) : (
+                <FieldsForm
+                  key={latest.id}
+                  fields={[fieldNote]}
+                  submit="Aprobar propuesta"
+                  onSubmit={async (values) => {
+                    await app.run('v4', {
+                      action: 'closing_resolve',
+                      shiftId: shift.id,
+                      proposalId: latest.id,
+                      approve: true,
+                      ...values,
+                    });
+                  }}
+                />
+              )}
               <button
                 type="button"
                 className="button secondary"
@@ -747,7 +759,7 @@ export function V4Closing({
               >
                 Rechazar con motivo
               </button>
-            </FieldsForm>
+            </>
           )}
         </div>
       )}
@@ -828,6 +840,7 @@ export function V4Closing({
                 await app.run('v4', {
                   action: 'closing_resolve',
                   shiftId: shift.id,
+                  proposalId: form.proposalId,
                   approve: false,
                   ...values,
                 });

@@ -225,7 +225,13 @@ it.each([false, true])(
     expect(proposal.turnCorrection?.losses).toContainEqual(
       expect.objectContaining({ article: cup, saleValue: size.alcoholPrice, closed: true }),
     );
-    const resolution = { action: 'closing_resolve', shiftId: shift.id, approve: true, notes: 'Lo verifiqué' };
+    const resolution = {
+      action: 'closing_resolve',
+      shiftId: shift.id,
+      proposalId: proposal.id,
+      approve: true,
+      notes: 'Lo verifiqué',
+    };
     expect(() => run(staged, 'v4', resolution, admin)).toThrow(/Otro administrador/);
     const next = run(staged, 'v4', resolution, other).state;
     expect(next.packages).toMatchObject([{ shiftId: shift.id, sizeId: size.id, openedAt: measuredAt }]);

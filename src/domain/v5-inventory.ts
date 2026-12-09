@@ -7,6 +7,7 @@ import {
   effectiveOpeningMovements,
 } from './opening-void.ts';
 import { businessDay } from './business-date.ts';
+import { purchaseAdjustedCount } from './expense-correction.ts';
 import { tankReading, legacyTankReading } from './tank-levels.ts';
 import { assert, articles, eventId, quantity, stockBalances, cashExpected } from './engine.ts';
 import { candies, componentCost } from './v4-catalog.ts';
@@ -181,10 +182,11 @@ export function applyInventoryV5(ctx: V4Context) {
       Object.entries(items).map(([id, n]) => [id, n - (balances[id] ?? 0)]),
     );
     const id = eventId(command, 'global-count');
+    const openingAudit = !shift.openingAuthorization && !shift.openingCountId;
     const count: Count = {
       id,
-      kind: shift.openingCountId ? 'audit' : 'opening',
-      ...(!shift.openingCountId && shift.blindOpening?.depth && { auditMoment: 'next_opening' }),
+      kind: openingAudit ? 'opening' : 'audit',
+      ...(openingAudit && shift.blindOpening?.depth && { auditMoment: 'next_opening' }),
       global: true,
       openingVoidEventIds: [...new Set(state.stock.filter((m) => m.openingId).map((m) => m.eventId))],
       globalBatchId: previous[0] ?? id,
@@ -285,9 +287,10 @@ export function applyInventoryV5(ctx: V4Context) {
         shift.blindOpening = { ...shift.blindOpening, status: 'pending' };
       return { message: 'Arqueo rechazado. El responsable debe contar de nuevo.' };
     }
-    const sealedBagDeltas = reconcileSealedBags(ctx, count);
+    const adjusted = purchaseAdjustedCount(state, count);
+    const sealedBagDeltas = reconcileSealedBags(ctx, adjusted);
     for (const [article, n] of Object.entries(count.items)) {
-      const difference = n - (count.expectedItems?.[article] ?? 0);
+      const difference = n - (adjusted.expectedItems?.[article] ?? 0);
       v4Move(
         ctx,
         article,
@@ -297,7 +300,8 @@ export function applyInventoryV5(ctx: V4Context) {
       );
     }
     shift.v5GlobalStatus = 'approved';
-    if (!shift.openingCountId) {
+    const openingAudit = count.kind === 'opening' && !shift.openingAuthorization;
+    if (openingAudit && !shift.openingCountId) {
       shift.openingCountId = count.id;
       shift.base = count.cash ?? 0;
     } else if (count.difference && count.difference < 0)
@@ -313,7 +317,7 @@ export function applyInventoryV5(ctx: V4Context) {
     const prior = state.shifts.find((s) => s.id === shift.reconcileClosingId);
     if (prior?.closingReview?.inventoryVerification?.status === 'pending')
       prior.closingReview.inventoryVerification = { status: 'verified', countId: count.id };
-    if (count.auditMoment === 'next_opening') {
+    if (openingAudit && count.auditMoment === 'next_opening') {
       shift.blindOpening = {
         ...shift.blindOpening,
         status: 'review',

@@ -216,6 +216,11 @@ Publicada para revisión en **https://dexter-granizados.vercel.app**, bajo `cris
    ./scripts/verify-release.ps1 -ExpectedBundle $bundle
    ```
 
+   Al publicar por primera vez los reclamos de utilidades de Dexter v6.5, ejecuta
+   `select private.activate_v65_profit_claims();` como operador de la base una vez verificadas la web pública
+   y la función. Guarda el instante devuelto en la evidencia de publicación. Ese instante abre los siete
+   días de reclamo para las entregas y devoluciones antiguas. Repetir la activación conserva el plazo original.
+
 ## Migraciones y función
 
 ```powershell

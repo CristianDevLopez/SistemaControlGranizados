@@ -1,5 +1,6 @@
 import { tankZones } from '../domain/tank-levels.ts';
 import { effectiveSupplyObservations } from '../domain/supply-consumption.ts';
+import { purchaseAdjustedCount } from '../domain/expense-correction.ts';
 import { countExpectedAfterVoids } from '../domain/opening-void.ts';
 import { useState } from 'react';
 import { useApp } from '../lib/store.tsx';
@@ -154,9 +155,13 @@ function supplyObservation(observation?: import('../domain/supply-consumption.ts
 
 export function GlobalCountComparison({ countId }: { countId: string }) {
   const { state } = useApp().data!,
-    count = state.counts.find((c) => c.id === countId)!;
+    count = purchaseAdjustedCount(
+      state,
+      state.counts.find((c) => c.id === countId)!,
+    );
   const shift = state.shifts.find((s) => s.id === count.shiftId),
-    first = state.counts.find((c) => c.id === (count.globalBatchId ?? shift?.v5GlobalCountIds?.[0])) ?? count;
+    originalFirst = state.counts.find((c) => c.id === (count.globalBatchId ?? shift?.v5GlobalCountIds?.[0])),
+    first = originalFirst ? purchaseAdjustedCount(state, originalFirst) : count;
   const second = count.blindAttempt === 2 ? count : undefined;
   const supplyObservations = effectiveSupplyObservations(state, count);
   const hasSurplus = Object.values(supplyObservations).some(
@@ -253,7 +258,7 @@ export function GlobalCountExpected({ countId }: { countId: string }) {
     count = state.counts.find((c) => c.id === countId);
   if (!count) return null;
   const supplyObservations = effectiveSupplyObservations(state, count);
-  const expected = countExpectedAfterVoids(state, count);
+  const expected = countExpectedAfterVoids(state, purchaseAdjustedCount(state, count));
   const rows = [
     ...Object.entries(count.items).map(([id, value]) => ({
       id,

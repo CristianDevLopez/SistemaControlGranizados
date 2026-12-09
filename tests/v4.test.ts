@@ -88,7 +88,13 @@ it('una apertura explica 20 vasos y un paquete sin cambiar lo contado; rechazar 
   s = run(
     s,
     'v4',
-    { action: 'closing_resolve', shiftId: ids.shift, approve: false, notes: 'Hace falta verificar' },
+    {
+      action: 'closing_resolve',
+      shiftId: ids.shift,
+      proposalId: s.shifts[0].v4Reviews!.at(-1)!.id,
+      approve: false,
+      notes: 'Hace falta verificar',
+    },
     other,
   ).state;
   expect(stockBalances(s)[cup]).toBe(before[cup] - 1);
@@ -107,7 +113,13 @@ it('una apertura explica 20 vasos y un paquete sin cambiar lo contado; rechazar 
   s = run(
     s,
     'v4',
-    { action: 'closing_resolve', shiftId: ids.shift, approve: true, notes: 'Conforme' },
+    {
+      action: 'closing_resolve',
+      shiftId: ids.shift,
+      proposalId: s.shifts[0].v4Reviews!.at(-1)!.id,
+      approve: true,
+      notes: 'Conforme',
+    },
     admin,
   ).state;
   expect(s.shifts[0].v4Reviews?.map((r) => r.status)).toEqual(['rejected', 'approved']);
@@ -318,7 +330,13 @@ it('la venta Bomba explica el vaso y el efectivo y su rechazo revierte también 
   s = run(
     s,
     'v4',
-    { action: 'closing_resolve', shiftId: ids.shift, approve: false, notes: 'La venta no ocurrió' },
+    {
+      action: 'closing_resolve',
+      shiftId: ids.shift,
+      proposalId: s.shifts[0].v4Reviews!.at(-1)!.id,
+      approve: false,
+      notes: 'La venta no ocurrió',
+    },
     other,
   ).state;
   expect(stockBalances(s)[cup]).toBe(baseline[cup]);

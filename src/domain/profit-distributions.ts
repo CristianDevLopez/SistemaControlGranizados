@@ -53,7 +53,9 @@ export function canClaimProfit(state: State, line: ProfitLine, partner: string, 
     return false;
   const from =
     line.profitShare.claimFrom ??
-    (line.status === 'in_transit' ? state.settings[0].profitClaimsPublishedAt : undefined);
+    (line.profitShare.legacyClaim || line.status === 'in_transit'
+      ? state.settings[0].profitClaimsPublishedAt
+      : undefined);
   return !!from && at >= from && Date.parse(at) < Date.parse(from) + 7 * 86400000;
 }
 
@@ -69,6 +71,11 @@ export function canResolveProfitClaim(line: ProfitLine, adminId: string) {
 
 export function profitLocation(line: ProfitLine) {
   return line.profitShare.returnsFunds ? line.to : line.from;
+}
+
+export function profitReversalNeedsDestination(state: State, line: ProfitLine) {
+  const place = profitLocation(line);
+  return state.shifts.some((shift) => 'cash:' + shift.id === place && shift.status === 'closed');
 }
 
 export function profitSource(state: State, source: unknown) {
@@ -292,7 +299,14 @@ export function applyProfitDistribution(
       claim.resolution = { by: actor.id, at, cancelled, notes: note.trim() };
       return { ref: line.id, message: 'Movimiento confirmado por otro administrador.' };
     }
-    const destination = profitSource(state, command.payload.destination);
+    const original = profitLocation(line);
+    const selected = command.payload.destination;
+    const closedCash = profitReversalNeedsDestination(state, line);
+    assert(
+      closedCash || selected === undefined || selected === original,
+      'El reverso se registra en la caja o cuenta del movimiento original.',
+    );
+    const destination = profitSource(state, closedCash ? selected : original);
     assert(destination, 'Selecciona la caja abierta o cuenta activa donde se registra el reverso.');
     const returnsFunds = line.profitShare.returnsFunds === true;
     const linked = returnsFunds
@@ -339,8 +353,8 @@ export function applyProfitDistribution(
     }
     state.transfers.push({
       id: eventId(command, 'profit-retry'),
-      from: line.from,
-      to: line.to,
+      from: returnsFunds ? 'partner' : destination.id,
+      to: returnsFunds ? destination.id : 'partner',
       amount: line.amount,
       notes: line.notes,
       type: 'profit',
@@ -372,10 +386,7 @@ export function applyProfitDistribution(
     );
     const source = profitSource(state, command.payload.source ?? profitLocation(line));
     assert(source, 'La cuenta o caja ya no está disponible.');
-    assert(
-      source.id === profitLocation(line) || !!line.profitShare.replacesAttemptId,
-      'Conserva la cuenta o caja aprobada.',
-    );
+    assert(source.id === profitLocation(line), 'Conserva la cuenta o caja aprobada.');
     assert(
       source.custodianId === actor.id &&
         (source.shift

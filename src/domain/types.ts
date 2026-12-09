@@ -579,6 +579,7 @@ export interface Transfer {
     returnsFunds?: boolean;
     deliveryNote?: string;
     claimFrom?: string;
+    legacyClaim?: boolean;
     claim?: {
       by: ID;
       at: string;
@@ -703,6 +704,7 @@ export interface ChangeRecord {
     reason: string;
     inventoryTiming?: import('./expense-correction.ts').ExpenseInventoryTiming;
     stockAt?: string;
+    compensationIds?: ID[];
   };
   kind: CommandType;
   label: string;

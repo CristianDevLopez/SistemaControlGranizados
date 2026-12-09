@@ -17,7 +17,7 @@ import { hasPermission, isShiftCashier, commandPermission } from './access.ts';
 import { candies, candyRecipe, additionRecipe, componentCost, expenseCategories } from './v4-catalog.ts';
 import type { Actor, Command, Count, Order, State } from './types.ts';
 import type { Merma } from './v4-types.ts';
-import { currentMerma, inLossPeriod } from './mermas.ts';
+import { coverTurnShortage, currentMerma, inLossPeriod } from './mermas.ts';
 import { closingProposal, resolveClosing, postClosingReview } from './v4-closing.ts';
 import { processLiquidAlerts, resolveLiquidAlert, resolveLiquidAlertWithReading } from './liquid-alerts.ts';
 import { applyOpeningVoid } from './opening-void.ts';
@@ -134,7 +134,7 @@ export function servedCupLoss(state: State, count: Count, article: string, cups:
     saleValue: size.alcoholPrice ?? size.plainPrice ?? 0,
   };
 }
-export function countMermas(ctx: V4Context, count: Count, sourceId: string) {
+export function countMermas(ctx: V4Context, count: Count, sourceId: string, closingVerification = false) {
   const differences = { ...count.differences, ...(count.difference ? { cash: count.difference } : {}) };
   for (const [article, delta] of Object.entries(differences)) {
     if (delta >= 0) continue;
@@ -143,7 +143,12 @@ export function countMermas(ctx: V4Context, count: Count, sourceId: string) {
       (article.startsWith('sealed_bag:') || article.startsWith('candy_pack:'))
     )
       continue;
-    const loss = servedCupLoss(ctx.state, count, article, -delta);
+    const shortage =
+      count.shiftId && article !== 'cash' && closingVerification
+        ? coverTurnShortage(ctx.state, count.shiftId, article, -delta).uncovered
+        : -delta;
+    if (!shortage) continue;
+    const loss = servedCupLoss(ctx.state, count, article, shortage);
     const components = loss?.components ?? {};
     const deductedComponents = Object.fromEntries(
       Object.entries(components).filter(([key]) => !count.machineLevels || !key.startsWith('liquid:')),
@@ -154,7 +159,7 @@ export function countMermas(ctx: V4Context, count: Count, sourceId: string) {
     addMerma(ctx, {
       type: article === 'cash' ? 'Efectivo' : 'Cierre',
       article,
-      quantity: -delta,
+      quantity: shortage,
       costMissing: loss?.costMissing ?? cost === null,
       unitCost: cost ?? 0,
       saleValue: article === 'cash' ? 1 : (loss?.saleValue ?? 0),
@@ -336,7 +341,7 @@ export function finishV4(before: State, state: State, command: Command, actor: A
           : (opening.differences?.[article] ?? delta),
       ]),
     );
-    countMermas(ctx, verified, proposal.id);
+    countMermas(ctx, verified, proposal.id, true);
   }
   for (const transfer of state.transfers) {
     const old = before.transfers.find((t) => t.id === transfer.id);
@@ -1205,6 +1210,7 @@ export function receivePurchase(
       ctx,
       movements.map((row) => ({ ...row, at: options.effectiveAt ?? shipment.at })),
       id,
+      options.effectiveAt ? undefined : at,
     );
   for (const movement of movements) {
     const previous = state.stock.length;

@@ -1,7 +1,6 @@
--- El mismo instante inicia el plazo de todas las entregas antiguas al activar esta versión.
+-- La transición es compatible con la web anterior. El plazo se activa después de publicar.
 do $backfill$
 declare
-  published_at text := to_char(statement_timestamp() at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"');
   local record;
   rev bigint;
 begin
@@ -9,8 +8,7 @@ begin
   for local in
     select s.branch_id
       from public.settings s
-      where not (s.data ? 'profitClaimsPublishedAt')
-        and exists (
+      where exists (
           select 1 from public.transfers t
           where t.branch_id = s.branch_id
             and t.data->>'type' = 'profit'
@@ -24,15 +22,11 @@ begin
       where branch_id = local.branch_id
       returning revision into rev;
 
-    update public.settings
-      set data = data || jsonb_build_object('profitClaimsPublishedAt', published_at), revision = rev
-      where branch_id = local.branch_id;
-
     update public.transfers
       set data = jsonb_set(
         data || '{"status":"confirmed"}'::jsonb,
-        '{profitShare,claimFrom}',
-        to_jsonb(published_at)
+        '{profitShare,legacyClaim}',
+        'true'::jsonb
       ), revision = rev
       where branch_id = local.branch_id
         and data->>'type' = 'profit'
@@ -41,3 +35,59 @@ begin
         and jsonb_typeof(data->'profitShare') = 'object';
   end loop;
 end $backfill$;
+
+create or replace function private.activate_v65_profit_claims()
+returns timestamptz
+language plpgsql
+set search_path = ''
+as $activate$
+declare
+  published_at timestamptz;
+  local record;
+  rev bigint;
+begin
+  perform 1 from private.branch_runtime order by branch_id for update;
+  select min((s.data->>'profitClaimsPublishedAt')::timestamptz)
+    into published_at from public.settings s;
+  published_at := coalesce(published_at, date_trunc('milliseconds', clock_timestamp()));
+
+  for local in
+    select s.branch_id
+      from public.settings s
+      where not (s.data ? 'profitClaimsPublishedAt')
+  loop
+    update private.branch_runtime
+      set revision = revision + 1
+      where branch_id = local.branch_id
+      returning revision into rev;
+
+    update public.settings
+      set data = data || jsonb_build_object(
+        'profitClaimsPublishedAt', to_char(published_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
+      ), revision = rev
+      where branch_id = local.branch_id;
+  end loop;
+  return published_at;
+end $activate$;
+
+revoke all on function private.activate_v65_profit_claims() from public, anon, authenticated;
+
+-- La proyección resumida aplica las mismas excepciones de corte que el saldo del motor.
+do $forecast$
+declare
+  source text := pg_get_functiondef('public.dexter_branch_security_v5_base(uuid,text,jsonb)'::regprocedure);
+  anchor text := $old$coalesce(movements.data->>'reason','') = 'expense_purchase'$old$;
+  replacement text := $new$(coalesce(movements.data->>'reason','') in (
+            'expense_purchase', 'purchase_reversal', 'purchase_count_compensation',
+            'supply_count_resolution', 'supply_count_resolution_offset'
+          ) or (
+            coalesce(movements.data->>'reason','') = 'receipt'
+            and (movements.data->>'recordedAt')::timestamptz > (movements.data->>'at')::timestamptz
+          ))$new$;
+begin
+  if strpos(source, anchor) > 0 then
+    execute replace(source, anchor, replacement);
+  elsif strpos(source, replacement) = 0 then
+    raise exception 'Inventory forecast baseline clause is missing';
+  end if;
+end $forecast$;

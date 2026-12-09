@@ -84,6 +84,13 @@ export function distributePurchaseAmount(
   });
 }
 
+export function purchaseAdjustmentCount(state: State, adjustment: StockMovement) {
+  const proposal = state.shifts
+    .flatMap((shift) => shift.v4Reviews ?? [])
+    .find((row) => row.id === adjustment.referenceId);
+  return state.counts.find((row) => row.id === (proposal?.employeeCountId ?? adjustment.referenceId));
+}
+
 export function purchaseAdjustmentCompensations(state: State, movements: PurchaseStock[]) {
   const reasons = new Set([
     'closing_adjustment',
@@ -96,47 +103,65 @@ export function purchaseAdjustmentCompensations(state: State, movements: Purchas
   for (const row of state.stock)
     if (row.adjustmentId)
       compensated.set(row.adjustmentId, (compensated.get(row.adjustmentId) ?? 0) + Math.abs(row.quantity));
-  const result: { adjustment: StockMovement; quantity: number }[] = [];
+  const result: { adjustment: StockMovement; quantity: number; at: string }[] = [];
   const outstanding = new Map<string, number>();
   const effective = movements.toSorted((a, b) => a.at.localeCompare(b.at));
-  let index = 0;
   for (const adjustment of state.stock
     .filter((row) => reasons.has(row.reason))
-    .toSorted((a, b) => a.at.localeCompare(b.at))) {
-    const proposal = state.shifts
-      .flatMap((shift) => shift.v4Reviews ?? [])
-      .find((row) => row.id === adjustment.referenceId);
-    const count = state.counts.find(
-      (row) => row.id === (proposal?.employeeCountId ?? adjustment.referenceId),
-    );
-    const cutoff = count?.cutoffAt ?? count?.at ?? adjustment.at;
+    .map((row) => {
+      const count = purchaseAdjustmentCount(state, row);
+      return { adjustment: row, cutoff: count?.cutoffAt ?? count?.at ?? row.at };
+    })
+    .sort((a, b) => a.cutoff.localeCompare(b.cutoff))) {
+    const { adjustment: row, cutoff } = adjustment;
     // The movement can be recorded long after the count it adjusted.
     const amount = effective
-      .filter((row) => row.article === adjustment.article && row.at <= cutoff)
+      .filter((move) => move.article === row.article && move.at <= cutoff)
       .reduce((sum, row) => sum + row.quantity, 0);
-    const wanted = amount - (outstanding.get(adjustment.article) ?? 0);
-    if (!wanted || Math.sign(wanted) !== Math.sign(adjustment.quantity)) continue;
+    const wanted = amount - (outstanding.get(row.article) ?? 0);
+    if (!wanted || Math.sign(wanted) !== Math.sign(row.quantity)) continue;
     const magnitude = Math.min(
       Math.abs(wanted),
-      Math.max(0, Math.abs(adjustment.quantity) - (compensated.get(adjustment.id) ?? 0)),
+      Math.max(0, Math.abs(row.quantity) - (compensated.get(row.id) ?? 0)),
     );
     if (!magnitude) continue;
     const applied = Math.sign(wanted) * magnitude;
-    outstanding.set(adjustment.article, (outstanding.get(adjustment.article) ?? 0) + applied);
-    result[index++] = { adjustment, quantity: -applied };
+    outstanding.set(row.article, (outstanding.get(row.article) ?? 0) + applied);
+    result.push({ adjustment: row, quantity: -applied, at: cutoff });
   }
   return result;
 }
 
-export function compensatePurchaseStock(ctx: V4Context, movements: PurchaseStock[], referenceId: string) {
-  for (const { adjustment, quantity } of purchaseAdjustmentCompensations(ctx.state, movements)) {
-    v4Move(ctx, adjustment.article, quantity, 'purchase_count_compensation', referenceId, adjustment.id);
-    ctx.state.stock.at(-1)!.adjustmentId = adjustment.id;
+export function compensatePurchaseStock(
+  ctx: V4Context,
+  movements: PurchaseStock[],
+  referenceId: string,
+  earliestAt?: string,
+) {
+  for (const { adjustment, quantity, at } of purchaseAdjustmentCompensations(ctx.state, movements)) {
+    const effectiveAt = earliestAt && earliestAt > at ? earliestAt : at;
+    v4Move(
+      { ...ctx, at: effectiveAt },
+      adjustment.article,
+      quantity,
+      'purchase_count_compensation',
+      referenceId,
+      adjustment.id,
+    );
+    Object.assign(ctx.state.stock.at(-1)!, { adjustmentId: adjustment.id, recordedAt: ctx.at });
   }
 }
 
 export function isPurchaseStock(reason: string) {
   return reason === 'expense_purchase' || reason === 'purchase_reversal';
+}
+
+export function isHistoricalPurchaseMovement(row: StockMovement) {
+  return (
+    isPurchaseStock(row.reason) ||
+    row.reason === 'purchase_count_compensation' ||
+    (row.reason === 'receipt' && !!row.recordedAt && row.recordedAt > row.at)
+  );
 }
 
 export function purchaseContributions(state: State, purchase: Shipment) {
@@ -318,6 +343,8 @@ export function planExpenseCorrection(state: State, target: Record<string, unkno
   let incoming: ShipmentLine[] = [];
   let inventoryOriginalAt = contributions[0]?.at ?? originalAt;
   let receptionDates: { at: string; quantity: number }[] = [];
+  let preserveReceptionDates = false;
+  let limitToReceived = false;
   let moveImmediate = false;
 
   if (shouldVoidPurchase)
@@ -545,19 +572,25 @@ export function planExpenseCorrection(state: State, target: Record<string, unkno
           if (purchase.status === 'received' && (removed.size || added.length)) {
             const entryStock = purchaseContributions(state, purchase);
             contributions = entryStock.filter((row) => removed.has(row.article));
-            if (purchase.inventoryReplaced || purchase.directPurchase) {
-              assert(
-                contributions.length || !removed.size,
-                'No se encontraron los artículos anteriores en el inventario.',
-              );
-            }
+            const receipts = state.receipts.filter((row) => row.shipmentId === purchase.id);
+            preserveReceptionDates = receipts.length > 0;
+            limitToReceived = receipts.some((row) => !row.immediate);
+            let transferable = contributions
+              .filter((row) => !added.some((line) => line.article === row.article))
+              .reduce((sum, row) => sum + row.quantity, 0);
             incoming = added.flatMap((line) => {
               const original = purchase.items.find((item) => item.article === line.article);
               const received = entryStock
                 .filter((row) => row.article === line.article)
                 .reduce((sum, row) => sum + row.quantity, 0);
-              const missing = original ? Math.max(0, original.quantity - received) : 0;
-              const quantity = Math.max(0, line.quantity - missing);
+              const available = original ? received : transferable;
+              const quantity = limitToReceived
+                ? Math.min(
+                    line.quantity,
+                    Math.max(0, line.article.startsWith('liquid:') ? available : Math.floor(available)),
+                  )
+                : line.quantity;
+              if (!original) transferable -= quantity;
               return quantity ? [{ ...line, quantity }] : [];
             });
             inventoryOriginalAt = contributions[0]?.at ?? entryStock[0]?.at ?? purchase.at;
@@ -668,6 +701,8 @@ export function planExpenseCorrection(state: State, target: Record<string, unkno
     incoming,
     inventoryOriginalAt,
     receptionDates,
+    preserveReceptionDates,
+    limitToReceived,
     moveImmediate,
     reimbursements,
     reimbursementChanged,
@@ -688,8 +723,12 @@ export function hasExpenseInventoryChange(plan: Plan) {
   return !!(plan.incoming.length || plan.contributions.length);
 }
 
+export function canChooseExpenseInventoryTiming(plan: Plan) {
+  return !plan.moveImmediate && !plan.preserveReceptionDates && !!plan.incoming.length;
+}
+
 export function expenseStockChanges(plan: Plan, timing: ExpenseInventoryTiming, at?: string) {
-  if (plan.moveImmediate || (plan.action === 'edit' && !plan.incoming.length)) timing = 'original';
+  if (!canChooseExpenseInventoryTiming(plan)) timing = 'original';
   const replace = plan.action === 'edit';
   const remove =
     replace || timing === 'original' || at
@@ -700,15 +739,24 @@ export function expenseStockChanges(plan: Plan, timing: ExpenseInventoryTiming, 
           reason: 'purchase_reversal',
         }))
       : [];
+  const replacementDates = new Map<string, number>();
+  if (plan.limitToReceived)
+    for (const row of plan.contributions) {
+      if (plan.nextPurchase?.items.some((line) => line.article === row.article)) continue;
+      replacementDates.set(row.at, (replacementDates.get(row.at) ?? 0) + row.quantity);
+    }
   const add =
     timing === 'original' || at
       ? plan.incoming.flatMap(({ article, quantity }) => {
           const matching = plan.contributions.filter((row) => row.article === article);
+          const sharedDates = plan.limitToReceived && !matching.length;
           const dates =
             timing === 'original' && !plan.moveImmediate
               ? matching.length
                 ? matching
-                : plan.receptionDates
+                : sharedDates
+                  ? [...replacementDates].map(([at, quantity]) => ({ at, quantity }))
+                  : plan.receptionDates
               : [];
           if (!dates.length)
             return [
@@ -720,27 +768,44 @@ export function expenseStockChanges(plan: Plan, timing: ExpenseInventoryTiming, 
               },
             ];
           const weight = dates.reduce((sum, date) => sum + date.quantity, 0);
-          let remaining = quantity;
-          return dates
-            .map((date, index) => {
-              const part =
-                index === dates.length - 1
-                  ? remaining
-                  : article.startsWith('liquid:')
-                    ? (quantity * date.quantity) / weight
-                    : Math.floor((quantity * date.quantity) / weight);
-              remaining -= part;
-              return { article, quantity: part, at: date.at, reason: 'expense_purchase' };
-            })
-            .filter((row) => row.quantity > 0);
+          const fractional = article.startsWith('liquid:');
+          const allocated = dates.map((date, index) => {
+            const proportion = index === dates.length - 1 ? 0 : (quantity * date.quantity) / weight;
+            return {
+              article,
+              quantity: fractional ? proportion : Math.floor(proportion),
+              at: date.at,
+              reason: 'expense_purchase',
+            };
+          });
+          let remainder = quantity - allocated.reduce((sum, row) => sum + row.quantity, 0);
+          for (let index = allocated.length - 1; index >= 0 && remainder > 1e-7; index--) {
+            const row = allocated[index];
+            const capacity = dates[index].quantity - row.quantity;
+            const add = plan.limitToReceived
+              ? Math.min(remainder, fractional ? capacity : Math.floor(capacity))
+              : remainder;
+            row.quantity += add;
+            remainder -= add;
+          }
+          if (sharedDates)
+            for (const row of allocated)
+              replacementDates.set(row.at, (replacementDates.get(row.at) ?? 0) - row.quantity);
+          return allocated.filter((row) => row.quantity > 1e-7);
         })
       : [];
   return [...remove, ...add];
 }
 
-export function expenseCountEffects(state: State, plan: Plan, timing: ExpenseInventoryTiming = 'original') {
+export function expenseCountEffects(
+  state: State,
+  plan: Plan,
+  timing: ExpenseInventoryTiming = 'original',
+  undoAdjustment = true,
+) {
   const movements = expenseStockChanges(plan, timing);
   if (!movements.length) return [];
+  const compensations = undoAdjustment ? purchaseAdjustmentCompensations(state, movements) : [];
   const latestClosing = new Map<string, Count>();
   for (const count of state.counts)
     if (count.kind === 'closing' && count.shiftId) latestClosing.set(count.shiftId, count);
@@ -755,6 +820,16 @@ export function expenseCountEffects(state: State, plan: Plan, timing: ExpenseInv
       for (const row of movements) {
         if (Date.parse(row.at) > cutoff || !Object.hasOwn(count.items, row.article)) continue;
         deltas.set(row.article, (deltas.get(row.article) ?? 0) + row.quantity);
+      }
+      for (const row of compensations) {
+        const article = row.adjustment.article;
+        if (
+          Date.parse(row.at) >= cutoff ||
+          !Object.hasOwn(count.items, article) ||
+          !countSawPurchaseAdjustment(count, row.adjustment, new Set(count.stockEventIds))
+        )
+          continue;
+        deltas.set(article, (deltas.get(article) ?? 0) + row.quantity);
       }
       if (!deltas.size) return [];
       const previous = purchaseAdjustedCount(state, count);
@@ -799,15 +874,25 @@ function purchaseEventsAfterCount(state: State, count: Count) {
   const cutoff = Date.parse(count.cutoffAt ?? count.at);
   const seenAt = Date.parse(count.receivedAt ?? count.at);
   const included = new Set(count.stockEventIds);
-  return state.stock.filter(
-    (row) =>
+  const stock = new Map(state.stock.map((row) => [row.id, row]));
+  return state.stock.filter((row) => {
+    const compensation = row.reason === 'purchase_count_compensation';
+    const original = compensation && row.adjustmentId ? stock.get(row.adjustmentId) : undefined;
+    if (original && !countSawPurchaseAdjustment(count, original, included)) return false;
+    return (
       Object.hasOwn(count.items, row.article) &&
-      (isPurchaseStock(row.reason) ||
-        (row.reason === 'receipt' && !!row.recordedAt && row.recordedAt > row.at)) &&
-      Date.parse(row.at) <= cutoff &&
+      isHistoricalPurchaseMovement(row) &&
+      (compensation ? Date.parse(row.at) < cutoff : Date.parse(row.at) <= cutoff) &&
       Date.parse(row.recordedAt ?? row.at) >= seenAt &&
-      !included.has(row.eventId),
-  );
+      !included.has(row.eventId)
+    );
+  });
+}
+
+function countSawPurchaseAdjustment(count: Count, original: StockMovement, included: Set<string>) {
+  return count.stockEventIds
+    ? included.has(original.eventId)
+    : Date.parse(original.at) <= Date.parse(count.cutoffAt ?? count.at);
 }
 
 export function purchaseAdjustedCount(state: State, count: Count) {
@@ -884,7 +969,7 @@ export function applyExpenseCorrection(ctx: V4Context) {
   const { expense, nextExpense, purchase, nextPurchase } = plan;
   if (ctx.expenseInventoryTiming) {
     assert(expenseCorrectionCanApprove(state, actor.id, plan), expenseCustodianMessage, 'FORBIDDEN');
-    const effects = expenseCountEffects(state, plan, timing);
+    const effects = expenseCountEffects(state, plan, timing, ctx.expenseUndoAdjustment !== false);
     if (
       effects.length ||
       (ctx.expenseCountEffects !== undefined && timing === 'original') ||

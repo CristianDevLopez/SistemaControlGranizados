@@ -99,6 +99,7 @@ export function V4Stock({ onCorrect, group }: { onCorrect: () => void; group?: s
                 .sort((left, right) =>
                   (right.cutoffAt ?? right.at).localeCompare(left.cutoffAt ?? left.at),
                 )[0];
+              const counted = lastCount?.supplyObservations?.[a.id]?.corrected ?? lastCount?.items[a.id];
               return (
                 <tr key={a.id}>
                   <th>{a.name}</th>
@@ -116,7 +117,7 @@ export function V4Stock({ onCorrect, group }: { onCorrect: () => void; group?: s
                   <td>
                     {lastCount ? (
                       <>
-                        {lastCount.supplyObservations?.[a.id]?.corrected ?? lastCount.items[a.id]}
+                        {counted}
                         <small>{date(lastCount.cutoffAt ?? lastCount.at)}</small>
                       </>
                     ) : (
@@ -124,7 +125,7 @@ export function V4Stock({ onCorrect, group }: { onCorrect: () => void; group?: s
                     )}
                   </td>
                   <td>
-                    {lastCount ? Number(((balances[a.id] ?? 0) - lastCount.items[a.id]).toFixed(3)) : '—'}
+                    {counted === undefined ? '—' : Number(((balances[a.id] ?? 0) - counted).toFixed(3))}
                   </td>
                   {showSupplyCoverage && (
                     <>

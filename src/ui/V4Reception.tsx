@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { articles } from '../domain/engine.ts';
 import { candies } from '../domain/v4-catalog.ts';
 import { purchaseAdjustmentCompensations } from '../domain/expense-correction.ts';
+import { PurchaseAdjustmentHistory } from './PurchaseAdjustmentHistory.tsx';
 import { remainingShipmentQuantity } from '../domain/v4-runtime.ts';
 import type { Shipment } from '../domain/types.ts';
 import { useApp } from '../lib/store.tsx';
@@ -21,7 +22,7 @@ export function V4Reception({
   onClose,
 }: { initialShipment?: Shipment; onClose?: () => void } = {}) {
   const app = useApp(),
-    { state } = app.data!;
+    { state, actor } = app.data!;
   const [shipment, setShipment] = useState(initialShipment);
   const [lines, setLines] = useState(() => emptyLines(initialShipment));
   const [undoAdjustment, setUndoAdjustment] = useState(true);
@@ -98,6 +99,27 @@ export function V4Reception({
           )}
         </Panel>
       )}
+      {!initialShipment &&
+        actor.role === 'admin' &&
+        state.receipts.some((receipt) =>
+          state.stock.some((row) => row.referenceId === receipt.id && row.adjustmentId),
+        ) && (
+          <Panel title="Recepciones con ajustes">
+            {state.receipts.toReversed().map((receipt) => {
+              const movements = state.stock.filter(
+                (row) => row.referenceId === receipt.id && row.adjustmentId,
+              );
+              return (
+                movements.length > 0 && (
+                  <div key={receipt.id}>
+                    <p>Recepción · {date(receipt.at)}</p>
+                    <PurchaseAdjustmentHistory state={state} movements={movements} />
+                  </div>
+                )
+              );
+            })}
+          </Panel>
+        )}
       {shipment && (
         <Modal title="Recibir mercancía" onClose={() => !busy && close()}>
           <form
