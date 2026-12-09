@@ -174,7 +174,8 @@ test('A-18 y A-20 corrige mercancía recibida por tandas con un faltante definit
     expect(
       after.stock
         .filter((row) => row.referenceId === shipmentId && row.article === replacement)
-        .map(({ at, quantity }) => ({ at, quantity })),
+        .map(({ at, quantity }) => ({ at, quantity }))
+        .sort((left, right) => left.at.localeCompare(right.at)),
     ).toEqual([
       { at: receipts[0].at, quantity: 2 },
       { at: receipts[1].at, quantity: 3 },
