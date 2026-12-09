@@ -724,6 +724,88 @@ test.each([
   },
 );
 
+test.each([false, true])('A-18 reclasifica hacia un tamaño ya recibido, orden inverso=%s', (reverse) => {
+  let state = fixture();
+  state.settings[0].v4Enabled = true;
+  const original = 'package:' + state.sizes[0].id;
+  const replacement = 'package:' + state.sizes[1].id;
+  state = run(
+    state,
+    'create_shipment',
+    {
+      from: 'Medellín',
+      supplier: 'Tienda ficticia',
+      paidWith: 'treasury',
+      locationId: ids.location,
+      items: [
+        { article: original, quantity: 10, unitCost: 1000 },
+        { article: replacement, quantity: 2, unitCost: 1000 },
+      ],
+    },
+    admin,
+  ).state;
+  const shipmentId = state.shipments[0].id;
+  for (const [at, good] of [
+    [after, 3],
+    [later, 7],
+  ] as const)
+    state = atCommand(
+      state,
+      'v4',
+      {
+        action: 'receive',
+        shipmentId,
+        lines: {
+          [original]: { good, missing: 'later' },
+          [replacement]: { good: at === after ? 2 : 0, missing: 'later' },
+        },
+      },
+      admin,
+      at,
+    ).state;
+  const receipts = structuredClone(state.receipts);
+  const items = [
+    { article: original, quantity: 6, unitCost: 1000 },
+    { article: replacement, quantity: 6, unitCost: 1000 },
+  ];
+  const change = atCommand(
+    state,
+    'v4',
+    {
+      action: 'correct_expense',
+      operation: 'edit',
+      version: 0,
+      expenseId: state.expenses[0].id,
+      reason: 'Seis paquetes de cada tamaño',
+      items: reverse ? items.toReversed() : items,
+    },
+    admin,
+    later,
+  );
+  const approval = cmd(
+    'resolve_change',
+    {
+      requestId: change.result.referenceId,
+      approve: true,
+      inventoryTiming: 'original',
+      expenseCountEffects: [],
+    },
+    other,
+    { at: later },
+  );
+  state = applyCommand(change.state, approval, other, later).state;
+  expect(stockBalances(state)).toMatchObject({ [original]: 6, [replacement]: 6 });
+  expect(state.receipts).toEqual(receipts);
+  for (const [at, quantity] of [
+    [after, 5],
+    [later, 7],
+  ] as const)
+    expect(state.stock.filter((row) => row.at === at).reduce((sum, row) => sum + row.quantity, 0)).toBe(
+      quantity,
+    );
+  expect(applyCommand(state, approval, other, later).state).toEqual(state);
+});
+
 test('A-03 y A-04 resuelven primero la apertura y conservan 21 paquetes y 17 vasos', () => {
   let state = fixture();
   state.settings[0].v4Enabled = true;

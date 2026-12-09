@@ -219,8 +219,10 @@ function receivedPurchaseChanges(
   const existing = new Map(purchase.items.map((line) => [line.article, line.quantity]));
   const unchanged = (line: ShipmentLine) => existing.get(line.article) === line.quantity;
   const expected: PurchaseStock[] = [];
+  const retained = new Map<string, number>();
   const reserve = (row: PurchaseStock) => {
     expected.push(row);
+    retained.set(row.article, (retained.get(row.article) ?? 0) + row.quantity);
     availableByDate.set(row.at, (availableByDate.get(row.at) ?? 0) - row.quantity);
   };
   for (const line of items.filter((item) => originalArticles.has(item.article))) {
@@ -229,22 +231,27 @@ function receivedPurchaseChanges(
     const unchangedLegacyCandy = unchanged(line) && candies(state).some((candy) => candy.id === line.article);
     for (const row of unchangedLegacyCandy ? dates : allocateReceivedStock(line, dates)) reserve(row);
   }
-  const replacements = items.filter((item) => !originalArticles.has(item.article));
-  const retained = new Map<string, number>();
-  for (const line of replacements.filter(unchanged)) {
-    let remaining = line.quantity;
+  const increases = (line: ShipmentLine) => line.quantity > (existing.get(line.article) ?? 0);
+  for (const line of items.filter((item) => !increases(item))) {
+    let remaining = line.quantity - (retained.get(line.article) ?? 0);
+    if (remaining <= 1e-7) continue;
+    const reservedAt = new Map(
+      expected.filter((row) => row.article === line.article).map((row) => [row.at, row.quantity]),
+    );
     for (const row of posted.filter((move) => move.article === line.article && move.quantity > 0)) {
       const available = availableByDate.get(row.at) ?? 0;
-      const quantity = Math.min(row.quantity, remaining, receivedCapacity(line.article, available));
+      const reclassified = row.quantity - (reservedAt.get(row.at) ?? 0);
+      const quantity = Math.min(reclassified, remaining, receivedCapacity(line.article, available));
       if (quantity <= 1e-7) continue;
       reserve({ ...row, quantity });
       remaining -= quantity;
     }
-    retained.set(line.article, line.quantity - remaining);
   }
-  for (const line of replacements) {
+  // A new or enlarged line may use the spare units. Unchanged shortages stay as recorded.
+  for (const line of items.filter(increases)) {
     const dates = [...availableByDate].map(([at, quantity]) => ({ at, quantity }));
     const remaining = line.quantity - (retained.get(line.article) ?? 0);
+    if (remaining <= 1e-7) continue;
     for (const row of allocateReceivedStock({ ...line, quantity: remaining }, dates)) reserve(row);
   }
   return {

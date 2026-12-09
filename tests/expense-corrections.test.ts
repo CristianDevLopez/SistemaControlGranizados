@@ -5,6 +5,7 @@ import {
   expenseCountEffects,
   planExpenseCorrection,
   purchaseAdjustedCount,
+  purchaseContributions,
 } from '../src/domain/expense-correction.ts';
 import type { Expense, State } from '../src/domain/types.ts';
 import { purchasePlan } from '../src/domain/purchase-plan.ts';
@@ -73,6 +74,101 @@ function decide(state: State, requestId: string, approve: boolean, fields: Recor
 }
 
 describe('correcciones aprobadas de compras y gastos', () => {
+  it('A-18 y A-20 conservan las unidades y los faltantes al corregir tamaños presentes y nuevos por tandas', () => {
+    let state = fixture();
+    state.settings[0].v4Enabled = true;
+    const [original, incomplete, replacement, additional] = state.sizes
+      .slice(0, 4)
+      .map((row) => 'package:' + row.id);
+    const line = (article: string, quantity: number) => ({ article, quantity, unitCost: 1000 });
+    const registered = run(
+      state,
+      'create_shipment',
+      {
+        from: 'Medellín',
+        paidWith: 'treasury',
+        locationId: ids.location,
+        supplier: 'Tienda ficticia',
+        items: [line(original, 10), line(incomplete, 4)],
+      },
+      admin,
+    );
+    state = registered.state;
+    const shipmentId = registered.result.referenceId!;
+    const earlier = '2026-10-23T16:30:00.000Z';
+    const later = '2026-10-23T17:30:00.000Z';
+    for (const [at, good, otherGood, missing] of [
+      [earlier, 3, 2, 'later'],
+      [later, 7, 0, 'lost'],
+    ] as const) {
+      const receipt = cmd(
+        'v4',
+        {
+          action: 'receive',
+          shipmentId,
+          notes: 'Entrega parcial de prueba',
+          lines: { [original]: { good, missing: 'later' }, [incomplete]: { good: otherGood, missing } },
+        },
+        admin,
+        { at },
+      );
+      state = applyCommand(state, receipt, admin, at).state;
+    }
+    const last = state.receipts.at(-1)!;
+    const review = cmd(
+      'v4',
+      {
+        action: 'review_receipt',
+        receiptId: last.id,
+        article: incomplete,
+        good: 0,
+        notes: 'Dos paquetes faltaron',
+      },
+      other,
+      { at: later },
+    );
+    state = applyCommand(state, review, other, later).state;
+    const receipts = structuredClone(state.receipts);
+    const losses = structuredClone(state.requests.filter((row) => row.merma));
+    const correct = (items: ReturnType<typeof line>[]) => {
+      const at = '2026-10-23T19:00:00.000Z';
+      const payload = correction(state.expenses[0], 'edit', { items });
+      const proposed = applyCommand(state, cmd('v4', payload, admin, { at }), admin, at);
+      const vote = cmd(
+        'resolve_change',
+        {
+          requestId: proposed.result.referenceId,
+          approve: true,
+          expenseCountEffects: [],
+        },
+        other,
+        { at },
+      );
+      state = applyCommand(proposed.state, vote, other, at).state;
+      expect(applyCommand(state, vote, other, at).state.stock).toEqual(state.stock);
+      const entries = purchaseContributions(state, state.shipments[0]);
+      expect(
+        [earlier, later].map((at) =>
+          entries.filter((row) => row.at === at).reduce((sum, row) => sum + row.quantity, 0),
+        ),
+      ).toEqual([5, 7]);
+    };
+
+    correct([line(original, 6), line(incomplete, 4), line(replacement, 4)]);
+    expect(stockBalances(state)).toMatchObject({ [original]: 6, [incomplete]: 2, [replacement]: 4 });
+    correct([line(original, 4), line(incomplete, 6), line(replacement, 4)]);
+    expect(stockBalances(state)).toMatchObject({ [original]: 4, [incomplete]: 4, [replacement]: 4 });
+    correct([line(original, 3), line(incomplete, 5), line(replacement, 4), line(additional, 2)]);
+    expect(stockBalances(state)).toMatchObject({
+      [original]: 3,
+      [incomplete]: 4,
+      [replacement]: 4,
+      [additional]: 1,
+    });
+    expect(state.receipts).toEqual(receipts);
+    expect(state.requests.filter((row) => row.merma)).toEqual(losses);
+  });
+
   it('devuelve $100.000 a la cuenta, con independencia, historial y mes contable original', () => {
     const { state, expense } = closedExpenseSample(false);
     const oldBalance = locationBalance(state, ids.location);

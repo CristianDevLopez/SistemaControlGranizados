@@ -6,6 +6,7 @@ import {
   previousProfitPeriod,
   profitAmount,
   profitSettlements,
+  profitReversalNeedsDestination,
 } from '../src/domain/profit-distributions.ts';
 import { adminRequests } from '../src/domain/requests.ts';
 import { reviewInbox } from '../src/domain/review-inbox.ts';
@@ -610,6 +611,85 @@ test.each(['arqueo activo', 'arqueo terminado', 'turno cerrado'] as const)(
       reversed.transfers.filter((line) => line.profitReversal?.transferId === returned.id),
     ).toMatchObject([{ from: ids.location, to: drawer, amount: 100000 }]);
     expect(reverse(reversed).transfers).toEqual(reversed.transfers);
+  },
+);
+
+test.each(['abierta', 'arqueo', 'cerrada'] as const)(
+  'A-40 concilia sin movimientos una devolución ya compensada en la misma caja %s',
+  (condition) => {
+    const state = initial();
+    state.shifts[0].base = 1000000;
+    const drawer = 'cash:' + ids.shift;
+    const create = distribution(state, { ...proposal, from: drawer, lines: [lines[1]] });
+    const approved = twice(create.state, create.result.referenceId!);
+    const delivery = approved.transfers[0];
+    const delivered = distribution(
+      approved,
+      { action: 'deliver', transferId: delivery.id },
+      cashier,
+      deliveredAt,
+    ).state;
+    const correction = distribution(delivered, {
+      ...proposal,
+      from: drawer,
+      correctsId: delivery.id,
+      returnsFunds: true,
+      lines: [{ recipientId: daniel.id, amount: 100000 }],
+      note: 'Devolución vinculada de prueba',
+    });
+    const approvedReturn = twice(correction.state, correction.result.referenceId!);
+    const returned = approvedReturn.transfers.at(-1)!;
+    let current = distribution(
+      approvedReturn,
+      { action: 'deliver', transferId: returned.id },
+      cashier,
+      deliveredAt,
+    ).state;
+    for (const line of [delivery, returned])
+      current = distribution(
+        current,
+        {
+          action: 'claim',
+          transferId: line.id,
+          note: 'Revisar movimiento',
+        },
+        daniel,
+        deliveredAt,
+      ).state;
+    current = distribution(
+      current,
+      { action: 'resolve_claim', transferId: delivery.id, cancelled: true, note: 'Entrega anulada' },
+      jhoan,
+      deliveredAt,
+    ).state;
+    expect(cashExpected(current, ids.shift)).toBe(1000000);
+    if (condition === 'cerrada')
+      Object.assign(current.shifts[0], { status: 'closed', closedAt: deliveredAt });
+    if (condition === 'arqueo') current.settings[0].auditId = crypto.randomUUID();
+    const before = structuredClone(current);
+    const returnLine = current.transfers.find((line) => line.id === returned.id)!;
+    expect(isProfitLine(returnLine) && profitReversalNeedsDestination(current, returnLine)).toBe(false);
+    const vote = cmd(
+      'profit_distribution',
+      {
+        action: 'resolve_claim',
+        transferId: returned.id,
+        cancelled: true,
+        note: 'Ya compensada en la misma caja',
+      },
+      jhoan,
+      { at: deliveredAt },
+    );
+    const final = applyCommand(current, vote, jhoan, deliveredAt, access).state;
+    expect(cashExpected(final, ids.shift)).toBe(1000000);
+    expect(final.shifts).toEqual(before.shifts);
+    expect(final.counts).toEqual(before.counts);
+    expect(final.stock).toEqual(before.stock);
+    expect(final.transfers.filter((line) => line.profitReversal)).toEqual(
+      before.transfers.filter((line) => line.profitReversal),
+    );
+    expect(final.transfers.find((line) => line.id === returned.id)?.status).toBe('cancelled');
+    expect(applyCommand(final, vote, jhoan, deliveredAt, access).state).toEqual(final);
   },
 );
 

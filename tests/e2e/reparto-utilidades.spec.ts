@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
 import { admin, cashier, cmd, ids, other } from '../support/fixture.ts';
-import { cashExpected, locationBalance } from '../../src/domain/engine.ts';
+import { cashExpected, locationBalance, visibleClosingPreview } from '../../src/domain/engine.ts';
 import { previousProfitPeriod } from '../../src/domain/profit-distributions.ts';
 import type { CommandType, Snapshot } from '../../src/domain/types.ts';
 
@@ -340,6 +340,83 @@ test('A-40 anula la entrega seguida de su devolución y deja la reentrega al cus
       /Le toca a Administrador de prueba.*Registrar la entrega desde Cuenta de prueba del reparto/,
     ),
   ).toBeVisible();
+});
+
+test('A-40 concilia la devolución compensada después de cerrar la misma caja', async ({ page, request }) => {
+  test.setTimeout(90000);
+  expect((await request.post(origin + '/reset', { data: { v4: true } })).ok()).toBe(true);
+  const run = fixtureCommands(request);
+  const drawer = 'cash:' + ids.shift;
+  const third = { ...other, id: ids.third };
+  const paid = async (amount: number, correctsId?: string) => {
+    const requestId = await run('profit_distribution', {
+      action: 'request',
+      from: drawer,
+      period: '2026-11',
+      lines: [{ recipientId: ids.other, amount }],
+      ...(correctsId && { correctsId, returnsFunds: true, note: 'Devolución vinculada ficticia' }),
+    });
+    await run('profit_distribution', { action: 'approve', requestId }, other);
+    await run('profit_distribution', { action: 'approve', requestId });
+    const line = (await snapshot(request)).state.transfers.find(
+      (item) => item.profitShare?.requestId === requestId,
+    )!;
+    await run('profit_distribution', { action: 'deliver', transferId: line.id }, cashier);
+    await run(
+      'profit_distribution',
+      { action: 'claim', transferId: line.id, note: 'Reclamo ficticio' },
+      other,
+    );
+    return line.id;
+  };
+  const delivery = await paid(16000);
+  const returned = await paid(2000, delivery);
+  await run(
+    'profit_distribution',
+    { action: 'resolve_claim', transferId: delivery, cancelled: true, note: 'Entrega anulada' },
+    third,
+  );
+  const restored = (await snapshot(request)).state;
+  expect(cashExpected(restored, ids.shift)).toBe(20000);
+  const shift = restored.shifts.find((row) => row.id === ids.shift)!;
+  const preview = visibleClosingPreview(restored, shift);
+  const countId = await run(
+    'submit_blind_count',
+    {
+      kind: 'closing',
+      shiftId: ids.shift,
+      attempt: 1,
+      blind: true,
+      closingCountMode: shift.closingCountMode,
+      cash: preview.expectedCash,
+      items: preview.expectedItems,
+    },
+    cashier,
+  );
+  await run(
+    'submit_closing',
+    { shiftId: ids.shift, countId, retained: 20000, sent: 0, verified: true, cashTotal: 0, transferTotal: 0 },
+    cashier,
+  );
+  const closed = (await snapshot(request)).state;
+  expect(closed.shifts.find((row) => row.id === ids.shift)?.status).toBe('closed');
+  await openMoney(page, 'third@test.invalid');
+  await page
+    .getByRole('table', { name: 'Devolución de utilidades · Noviembre 2026' })
+    .getByRole('button', { name: 'Anular', exact: true })
+    .click();
+  await expect(dialog(page).getByLabel('Caja o cuenta donde se registra el reverso')).toHaveCount(0);
+  await dialog(page).getByLabel('Motivo').fill('La devolución ya quedó compensada en la misma caja');
+  await dialog(page).getByRole('button', { name: 'Anular devolución', exact: true }).click();
+  await expect(dialog(page)).toHaveCount(0);
+  const final = (await snapshot(request)).state;
+  expect(final.transfers.find((row) => row.id === returned)?.status).toBe('cancelled');
+  expect(cashExpected(final, ids.shift)).toBe(20000);
+  expect(final.shifts).toEqual(closed.shifts);
+  expect(final.counts).toEqual(closed.counts);
+  expect(final.transfers.filter((row) => row.profitReversal)).toEqual(
+    closed.transfers.filter((row) => row.profitReversal),
+  );
 });
 
 test('A-40 espera el arqueo y registra el reverso en la caja de destino una sola vez', async ({

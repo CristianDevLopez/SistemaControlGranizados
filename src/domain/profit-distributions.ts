@@ -87,7 +87,19 @@ export function isPendingProfitAttempt(state: State, line: ProfitLine) {
 
 export function profitReversalNeedsDestination(state: State, line: ProfitLine) {
   const place = profitLocation(line);
+  const delivery = cancelledProfitDelivery(state, line);
+  if (delivery && linkedReversalDestination(state, delivery) === place) return false;
   return state.shifts.some((shift) => 'cash:' + shift.id === place && shift.status === 'closed');
+}
+
+function linkedReversalDestination(state: State, delivery: ProfitLine) {
+  const resolution = delivery.profitShare.claim?.resolution;
+  if (!resolution?.cancelled) return;
+  return (
+    resolution.destinationId ??
+    state.transfers.find((item) => item.id === resolution.reversalId)?.to ??
+    state.transfers.find((item) => item.profitShare?.replacesAttemptId === delivery.id)?.from
+  );
 }
 
 export function profitSource(state: State, source: unknown) {
@@ -313,25 +325,26 @@ export function applyProfitDistribution(
     }
     const original = profitLocation(line);
     const selected = command.payload.destination;
+    const cancelledDelivery = cancelledProfitDelivery(state, line);
+    const deliveryResolution = cancelledDelivery?.profitShare.claim?.resolution;
+    const recordedDestination = cancelledDelivery && linkedReversalDestination(state, cancelledDelivery);
+    const alreadyBalanced = !!deliveryResolution?.cancelled && recordedDestination === original;
     const closedCash = profitReversalNeedsDestination(state, line);
     assert(
       closedCash || selected === undefined || selected === original,
       'El reverso se registra en la caja o cuenta del movimiento original.',
     );
-    const destination = profitSource(state, closedCash ? selected : original);
+    // A linked same-account cancellation needs no new movement, even after that drawer closes.
+    const destination = alreadyBalanced
+      ? { id: original }
+      : profitSource(state, closedCash ? selected : original);
     assert(destination, 'Selecciona la caja abierta o cuenta activa donde se registra el reverso.');
     const returnsFunds = line.profitShare.returnsFunds === true;
-    const cancelledDelivery = cancelledProfitDelivery(state, line);
-    const deliveryResolution = cancelledDelivery?.profitShare.claim?.resolution;
     const reversalFrom = returnsFunds ? destination.id : 'partner';
-    let reversalTo = returnsFunds ? 'partner' : destination.id;
-    if (deliveryResolution?.cancelled && cancelledDelivery) {
+    let reversalTo = alreadyBalanced ? original : returnsFunds ? 'partner' : destination.id;
+    if (deliveryResolution?.cancelled && cancelledDelivery && !alreadyBalanced) {
       // Finish the linked reversal at the original destination. A blocked drawer cannot be
       // treated as a same-account cancellation because that would leave its balance short.
-      const recordedDestination =
-        deliveryResolution.destinationId ??
-        state.transfers.find((item) => item.id === deliveryResolution.reversalId)?.to ??
-        state.transfers.find((item) => item.profitShare?.replacesAttemptId === cancelledDelivery.id)?.from;
       const reconciliation = profitSource(state, recordedDestination);
       const shift = state.shifts.find((item) => 'cash:' + item.id === recordedDestination);
       const auditActive =

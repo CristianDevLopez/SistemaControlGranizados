@@ -204,79 +204,94 @@ test('A-18 y A-20 corrige mercancía recibida por tandas con un faltante definit
     await context.close();
   }
 });
-test('A-18 y A-20 reclasifica cuatro paquetes y conserva diez entre las tandas', async ({
-  page,
-  browser,
-  request,
-}) => {
-  test.setTimeout(90000);
-  const { state } = await snapshot(request);
-  const old = 'package:' + state.sizes[0].id;
-  const replacement = 'package:' + state.sizes[1].id;
-  const supplier = 'Tienda ficticia de reclasificación';
-  const shipmentId = await execute(
+for (const existingSize of [false, true])
+  test(`A-18 y A-20 reclasifica cuatro paquetes entre las tandas, tamaño existente=${existingSize}`, async ({
+    page,
+    browser,
     request,
-    'create_shipment',
-    {
-      from: 'Medellín',
-      paidWith: 'treasury',
-      locationId: ids.location,
-      supplier,
-      items: [{ article: old, quantity: 10, unitCost: 1000 }],
-    },
-    admin,
-  );
-  for (const good of [3, 7])
-    await execute(
+  }) => {
+    test.setTimeout(90000);
+    const { state } = await snapshot(request);
+    const old = 'package:' + state.sizes[0].id;
+    const replacement = 'package:' + state.sizes[1].id;
+    const supplier = 'Tienda ficticia de reclasificación';
+    const shipmentId = await execute(
       request,
-      'v4',
+      'create_shipment',
       {
-        action: 'receive',
-        shipmentId,
-        lines: { [old]: { good, missing: 'later' } },
+        from: 'Medellín',
+        paidWith: 'treasury',
+        locationId: ids.location,
+        supplier,
+        items: [
+          { article: old, quantity: 10, unitCost: 1000 },
+          ...(existingSize ? [{ article: replacement, quantity: 2, unitCost: 1000 }] : []),
+        ],
       },
       admin,
     );
-  const receipts = (await snapshot(request)).state.receipts;
-  await login(page);
-  await navigate(page, 'Compras y gastos');
-  await page
-    .getByRole('row', { name: new RegExp(supplier) })
-    .getByRole('button', { name: 'Corregir', exact: true })
-    .click();
-  const correction = page.getByRole('dialog', { name: 'Corregir compra' });
-  await correction.getByRole('spinbutton', { name: 'Cantidad', exact: true }).first().fill('6');
-  await correction.getByRole('button', { name: 'Agregar artículo' }).click();
-  await correction.getByRole('combobox', { name: 'Artículo', exact: true }).last().selectOption(replacement);
-  await correction.getByRole('spinbutton', { name: 'Cantidad', exact: true }).last().fill('4');
-  await correction.getByRole('textbox', { name: 'Costo unitario', exact: true }).last().fill('1.000');
-  await correction.getByLabel('Motivo de la corrección').fill('Cuatro paquetes eran de otro tamaño.');
-  await correction.getByRole('button', { name: 'Ver vista previa' }).click();
-  await expect(correction.getByText(/Entran al inventario.*4 paquetes/)).toBeVisible();
-  await correction.getByRole('button', { name: 'Enviar corrección' }).click();
-  await expect(correction).toHaveCount(0);
+    for (const good of [3, 7])
+      await execute(
+        request,
+        'v4',
+        {
+          action: 'receive',
+          shipmentId,
+          lines: {
+            [old]: { good, missing: 'later' },
+            ...(existingSize ? { [replacement]: { good: good === 3 ? 2 : 0, missing: 'later' } } : {}),
+          },
+        },
+        admin,
+      );
+    const receipts = (await snapshot(request)).state.receipts;
+    await login(page);
+    await navigate(page, 'Compras y gastos');
+    await page
+      .getByRole('row', { name: new RegExp(supplier) })
+      .getByRole('button', { name: 'Corregir', exact: true })
+      .click();
+    const correction = page.getByRole('dialog', { name: 'Corregir compra' });
+    await correction.getByRole('spinbutton', { name: 'Cantidad', exact: true }).first().fill('6');
+    if (!existingSize) await correction.getByRole('button', { name: 'Agregar artículo' }).click();
+    await correction
+      .getByRole('combobox', { name: 'Artículo', exact: true })
+      .last()
+      .selectOption(replacement);
+    await correction
+      .getByRole('spinbutton', { name: 'Cantidad', exact: true })
+      .last()
+      .fill(existingSize ? '6' : '4');
+    await correction.getByRole('textbox', { name: 'Costo unitario', exact: true }).last().fill('1.000');
+    await correction.getByLabel('Motivo de la corrección').fill('Cuatro paquetes eran de otro tamaño.');
+    await correction.getByRole('button', { name: 'Ver vista previa' }).click();
+    await expect(correction.getByText(/Entran al inventario.*4 paquetes/)).toBeVisible();
+    await correction.getByRole('button', { name: 'Enviar corrección' }).click();
+    await expect(correction).toHaveCount(0);
 
-  const context = await browser.newContext({ viewport: page.viewportSize() ?? undefined });
-  try {
-    const reviewer = await context.newPage();
-    await login(reviewer, other);
-    await review(reviewer);
-    await reviewer.getByRole('button', { name: 'Aprobar', exact: true }).click();
-    await expect.poll(async () => stockBalances((await snapshot(request)).state)[replacement]).toBe(4);
-    const after = (await snapshot(request)).state;
-    expect(stockBalances(after)).toMatchObject({ [old]: 6, [replacement]: 4 });
-    expect(after.receipts).toEqual(receipts);
-    expect(
-      receipts.map(({ at }) =>
-        after.stock
-          .filter((row) => row.referenceId === shipmentId && row.article === replacement && row.at === at)
-          .reduce((sum, row) => sum + row.quantity, 0),
-      ),
-    ).toEqual([2, 2]);
-  } finally {
-    await context.close();
-  }
-});
+    const context = await browser.newContext({ viewport: page.viewportSize() ?? undefined });
+    try {
+      const reviewer = await context.newPage();
+      await login(reviewer, other);
+      await review(reviewer);
+      await reviewer.getByRole('button', { name: 'Aprobar', exact: true }).click();
+      await expect
+        .poll(async () => stockBalances((await snapshot(request)).state)[replacement])
+        .toBe(existingSize ? 6 : 4);
+      const after = (await snapshot(request)).state;
+      expect(stockBalances(after)).toMatchObject({ [old]: 6, [replacement]: existingSize ? 6 : 4 });
+      expect(after.receipts).toEqual(receipts);
+      expect(
+        receipts.map(({ at }) =>
+          after.stock
+            .filter((row) => row.referenceId === shipmentId && row.article === replacement && row.at === at)
+            .reduce((sum, row) => sum + row.quantity, 0),
+        ),
+      ).toEqual([2, 2]);
+    } finally {
+      await context.close();
+    }
+  });
 
 async function navigate(page: Page, name: string) {
   await expect(page.locator('.app-shell')).toBeVisible();
