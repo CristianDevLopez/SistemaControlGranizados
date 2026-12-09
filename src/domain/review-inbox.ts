@@ -61,16 +61,7 @@ export function reviewInbox(state: State, actor: Actor, profiles: Profile[], ent
           line.profitShare.returnsFunds
             ? 'Registrar la devolución a ' + where
             : 'Registrar la entrega desde ' + where,
-          line.profitShare.replacesAttemptId
-            ? [
-                ...new Set([
-                  ...state.locations.filter((item) => item.active).map((item) => item.custodianId),
-                  ...state.shifts.filter((item) => item.status === 'open').map((item) => item.cashierId),
-                ]),
-              ]
-            : source?.custodianId
-              ? [source.custodianId]
-              : [],
+          source?.custodianId ? [source.custodianId] : [],
         );
       }
       return line.status === 'requested'

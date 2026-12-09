@@ -519,95 +519,127 @@ test('A-20 y sección 6.2 conservan fechas de las recepciones y asignan el resto
   ]);
 });
 
-test('A-18 y A-20 conservan los cinco paquetes recibidos al corregir el artículo de un envío de diez', () => {
-  let state = fixture();
-  state.settings[0].v4Enabled = true;
-  state.attachments[0].status = 'uploaded';
-  const old = 'package:' + state.sizes[0].id;
-  const replacement = 'package:' + state.sizes[1].id;
-  state = run(
-    state,
-    'create_shipment',
-    {
-      from: 'Medellín',
-      paidWith: 'treasury',
-      locationId: ids.location,
-      supplier: 'Tienda ficticia',
-      items: [{ article: old, quantity: 10, unitCost: 1000 }],
-    },
-    admin,
-  ).state;
-  const shipmentId = state.shipments[0].id;
-  state = atCommand(
-    state,
-    'v4',
-    {
-      action: 'receive',
-      shipmentId,
-      lines: { [old]: { good: 2, missing: 'later' } },
-    },
-    admin,
-    after,
-  ).state;
-  state = atCommand(
-    state,
-    'v4',
-    {
-      action: 'receive',
-      shipmentId,
-      notes: 'Se extravió parte del envío',
-      lines: { [old]: { good: 3, damaged: 1, missing: 'lost', photos: [ids.photo] } },
-    },
-    admin,
-    later,
-  ).state;
-  const receipt = state.receipts.at(-1)!;
-  state = atCommand(
-    state,
-    'v4',
-    {
-      action: 'review_receipt',
-      receiptId: receipt.id,
-      article: old,
-      good: 0,
-      notes: 'Daño y faltante verificados',
-    },
-    other,
-    later,
-  ).state;
-  const history = structuredClone(state.receipts);
-  const payload = {
-    action: 'correct_expense',
-    expenseId: state.expenses[0].id,
-    operation: 'edit',
-    version: 0,
-    reason: 'Se digitó mal el tipo de paquete',
-    items: [{ article: replacement, quantity: 10, unitCost: 1000 }],
-  };
-  const plan = planExpenseCorrection(state, payload, later);
-  const original = expenseStockChanges(plan, 'original', later);
-  expect(expenseStockChanges(plan, 'approval', later)).toEqual(original);
-  expect(original.filter((row) => row.article === replacement)).toMatchObject([
-    { at: after, quantity: 2 },
-    { at: later, quantity: 3 },
-  ]);
-  const change = atCommand(state, 'v4', payload, admin, later);
-  state = atCommand(
-    change.state,
-    'resolve_change',
-    {
-      requestId: change.result.referenceId,
-      approve: true,
-      inventoryTiming: 'approval',
-      expenseCountEffects: [],
-    },
-    other,
-    later,
-  ).state;
-  expect(stockBalances(state)).toMatchObject({ [old]: 0, [replacement]: 5 });
-  expect(state.receipts).toEqual(history);
-  expect(logistics(state).shipments[0]).toMatchObject({ sent: 10000, received: 5000, losses: 5000 });
-});
+test.each([3, 10])(
+  'A-18 y A-20 preservan las tandas recibidas al corregir un envío de diez a %s',
+  (firstQuantity) => {
+    let state = fixture();
+    state.settings[0].v4Enabled = true;
+    state.attachments[0].status = 'uploaded';
+    const old = 'package:' + state.sizes[0].id;
+    const replacement = 'package:' + state.sizes[1].id;
+    state = run(
+      state,
+      'create_shipment',
+      {
+        from: 'Medellín',
+        paidWith: 'treasury',
+        locationId: ids.location,
+        supplier: 'Tienda ficticia',
+        items: [{ article: old, quantity: 10, unitCost: 1000 }],
+      },
+      admin,
+    ).state;
+    const shipmentId = state.shipments[0].id;
+    state = atCommand(
+      state,
+      'v4',
+      {
+        action: 'receive',
+        shipmentId,
+        lines: { [old]: { good: 2, missing: 'later' } },
+      },
+      admin,
+      after,
+    ).state;
+    state = atCommand(
+      state,
+      'v4',
+      {
+        action: 'receive',
+        shipmentId,
+        notes: 'Se extravió parte del envío',
+        lines: { [old]: { good: 3, damaged: 1, missing: 'lost', photos: [ids.photo] } },
+      },
+      admin,
+      later,
+    ).state;
+    const receipt = state.receipts.at(-1)!;
+    state = atCommand(
+      state,
+      'v4',
+      {
+        action: 'review_receipt',
+        receiptId: receipt.id,
+        article: old,
+        good: 0,
+        notes: 'Daño y faltante verificados',
+      },
+      other,
+      later,
+    ).state;
+    const history = structuredClone(state.receipts);
+    const payload = {
+      action: 'correct_expense',
+      expenseId: state.expenses[0].id,
+      operation: 'edit',
+      version: 0,
+      reason: 'Se digitó mal el tipo de paquete',
+      items: [{ article: replacement, quantity: firstQuantity, unitCost: 1000 }],
+    };
+    const plan = planExpenseCorrection(state, payload, later);
+    const original = expenseStockChanges(plan, 'original', later);
+    expect(expenseStockChanges(plan, 'approval', later)).toEqual(original);
+    expect(original.filter((row) => row.article === replacement)).toMatchObject([
+      { at: after, quantity: firstQuantity === 3 ? 1 : 2 },
+      { at: later, quantity: firstQuantity === 3 ? 2 : 3 },
+    ]);
+    const change = atCommand(state, 'v4', payload, admin, later);
+    state = atCommand(
+      change.state,
+      'resolve_change',
+      {
+        requestId: change.result.referenceId,
+        approve: true,
+        inventoryTiming: 'approval',
+        expenseCountEffects: [],
+      },
+      other,
+      later,
+    ).state;
+    expect(stockBalances(state)).toMatchObject({ [old]: 0, [replacement]: Math.min(firstQuantity, 5) });
+    const losses = structuredClone(state.requests.filter((row) => row.merma?.receiptId === receipt.id));
+    if (firstQuantity === 3) {
+      const revised = {
+        ...payload,
+        version: 1,
+        items: [{ article: replacement, quantity: 10, unitCost: 1000 }],
+      };
+      const restore = planExpenseCorrection(state, revised, later);
+      expect(expenseStockChanges(restore, 'original', later)).toEqual([
+        { article: replacement, at: after, quantity: 1, reason: 'expense_purchase' },
+        { article: replacement, at: later, quantity: 1, reason: 'expense_purchase' },
+      ]);
+      const proposal = atCommand(state, 'v4', revised, admin, later);
+      const approval = cmd(
+        'resolve_change',
+        {
+          requestId: proposal.result.referenceId,
+          approve: true,
+          inventoryTiming: 'original',
+          expenseCountEffects: [],
+        },
+        other,
+        { at: later },
+      );
+      state = applyCommand(proposal.state, approval, other, later).state;
+      expect(applyCommand(state, approval, other, later).state).toEqual(state);
+    }
+    expect(stockBalances(state)).toMatchObject({ [old]: 0, [replacement]: 5 });
+    expect(state.receipts).toEqual(history);
+    expect(state.requests.filter((row) => row.merma?.receiptId === receipt.id)).toEqual(losses);
+    expect(logistics(state).shipments[0]).toMatchObject({ sent: 10000, received: 5000, losses: 5000 });
+  },
+);
 
 test('A-03 y A-04 resuelven primero la apertura y conservan 21 paquetes y 17 vasos', () => {
   let state = fixture();

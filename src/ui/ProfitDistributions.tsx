@@ -2,6 +2,7 @@ import { Fragment, useState } from 'react';
 import {
   canClaimProfit,
   canResolveProfitClaim,
+  isPendingProfitAttempt,
   isProfitLine,
   previousProfitPeriod,
   profitAmount,
@@ -469,12 +470,13 @@ export function ProfitMovements({
       {groups.map((group) => {
         const first = group[0];
         const { approvals, requestId } = first.profitShare;
-        const pending = group.some((line) => line.status === 'requested');
+        const pending = group.some((line) => isPendingProfitAttempt(state, line));
         const partial = group.some((line) => line.executedAt);
         const nextStep = (line: ProfitLine) => {
           if (line.status === 'confirmed' || line.status === 'in_transit') return 'Listo.';
           if (line.status === 'cancelled') return 'Anulada.';
           if (line.status === 'disputed') return 'Reclamo pendiente de otro administrador.';
+          if (!isPendingProfitAttempt(state, line)) return 'La entrega vinculada está anulada.';
           const remaining = 2 - approvals.length;
           if (remaining === 2) return 'Faltan 2 aprobaciones.';
           if (remaining === 1) return 'Falta 1 aprobación de otro admin.';
@@ -555,7 +557,7 @@ export function ProfitMovements({
                         <td>{trace(line)}</td>
                         <td>
                           <div className="table-actions">
-                            {line.status === 'requested' &&
+                            {isPendingProfitAttempt(state, line) &&
                               approvals.length === 2 &&
                               profitSource(state, profitLocation(line))?.custodianId === actor.id && (
                                 <button

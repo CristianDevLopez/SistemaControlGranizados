@@ -73,6 +73,18 @@ export function profitLocation(line: ProfitLine) {
   return line.profitShare.returnsFunds ? line.to : line.from;
 }
 
+function cancelledProfitDelivery(state: State, line: ProfitLine) {
+  if (!line.profitShare.returnsFunds || !line.profitShare.correctsId) return;
+  return state.transfers.find(
+    (item): item is ProfitLine =>
+      item.id === line.profitShare.correctsId && isProfitLine(item) && item.status === 'cancelled',
+  );
+}
+
+export function isPendingProfitAttempt(state: State, line: ProfitLine) {
+  return line.status === 'requested' && !cancelledProfitDelivery(state, line);
+}
+
 export function profitReversalNeedsDestination(state: State, line: ProfitLine) {
   const place = profitLocation(line);
   return state.shifts.some((shift) => 'cash:' + shift.id === place && shift.status === 'closed');
@@ -240,7 +252,7 @@ export function applyProfitDistribution(
   if (action === 'approve' || action === 'cancel') {
     const pending = state.transfers.filter(
       (line): line is ProfitLine =>
-        isProfitLine(line) && line.profitShare.requestId === requestId && line.status === 'requested',
+        isProfitLine(line) && line.profitShare.requestId === requestId && isPendingProfitAttempt(state, line),
     );
     assert(pending.length, 'El reparto ya no tiene partes pendientes.');
     if (action === 'cancel') {
@@ -309,6 +321,17 @@ export function applyProfitDistribution(
     const destination = profitSource(state, closedCash ? selected : original);
     assert(destination, 'Selecciona la caja abierta o cuenta activa donde se registra el reverso.');
     const returnsFunds = line.profitShare.returnsFunds === true;
+    const cancelledDelivery = cancelledProfitDelivery(state, line);
+    const deliveryResolution = cancelledDelivery?.profitShare.claim?.resolution;
+    const reversesNettedReturn = !!deliveryResolution?.cancelled;
+    const oldDeliveryDestination = reversesNettedReturn
+      ? (deliveryResolution.destinationId ??
+        state.transfers.find((item) => item.id === deliveryResolution.reversalId)?.to ??
+        state.transfers.find((item) => item.profitShare?.replacesAttemptId === cancelledDelivery?.id)?.from)
+      : undefined;
+    // A closed drawer keeps its original posting. When the return was included in the delivery's
+    // net reversal, only a transfer between available accounts can still be needed.
+    const reconciliationDestination = profitSource(state, oldDeliveryDestination)?.id ?? destination.id;
     const linked = returnsFunds
       ? []
       : state.transfers.filter(
@@ -317,19 +340,22 @@ export function applyProfitDistribution(
             row.profitShare.correctsId === line.id &&
             row.status !== 'cancelled',
         );
-    assert(
-      !linked.some((row) => row.status === 'disputed'),
-      'Resuelve primero la devolución que tiene un reclamo.',
-    );
     const net =
       line.amount - linked.filter((row) => row.executedAt).reduce((sum, row) => sum + row.amount, 0);
     assert(net >= 0, 'Las devoluciones superan el saldo de la entrega.');
-    const reversalId = net ? eventId(command, 'profit-claim-reversal') : undefined;
+    const reversalFrom = returnsFunds ? destination.id : 'partner';
+    const reversalTo = reversesNettedReturn
+      ? reconciliationDestination
+      : returnsFunds
+        ? 'partner'
+        : destination.id;
+    const reversalId =
+      net && reversalFrom !== reversalTo ? eventId(command, 'profit-claim-reversal') : undefined;
     if (reversalId) {
       state.transfers.push({
         id: reversalId,
-        from: returnsFunds ? destination.id : 'partner',
-        to: returnsFunds ? 'partner' : destination.id,
+        from: reversalFrom,
+        to: reversalTo,
         amount: net,
         notes: returnsFunds ? 'Devolución anulada' : 'Entrega anulada',
         type: 'transfer',
@@ -346,11 +372,21 @@ export function applyProfitDistribution(
       });
     }
     line.status = 'cancelled';
-    claim.resolution = { by: actor.id, at, cancelled, notes: note.trim(), reversalId };
+    claim.resolution = {
+      by: actor.id,
+      at,
+      cancelled,
+      notes: note.trim(),
+      reversalId,
+      destinationId: destination.id,
+      ...(reversesNettedReturn && cancelledDelivery && { reconcilesDeliveryId: cancelledDelivery.id }),
+    };
     for (const pending of linked.filter((row) => !row.executedAt)) {
       pending.status = 'cancelled';
       pending.cancellation = { by: actor.id, at, notes: 'La entrega original fue anulada.' };
     }
+    if (cancelledDelivery)
+      return { ref: line.id, message: 'Devolución anulada. La entrega vinculada ya está anulada.' };
     state.transfers.push({
       id: eventId(command, 'profit-retry'),
       from: returnsFunds ? 'partner' : destination.id,
@@ -381,7 +417,7 @@ export function applyProfitDistribution(
   }
   if (action === 'deliver') {
     assert(
-      line.status === 'requested' && line.profitShare.approvals.length === 2,
+      isPendingProfitAttempt(state, line) && line.profitShare.approvals.length === 2,
       'La parte debe estar pendiente y tener dos aprobaciones.',
     );
     const source = profitSource(state, command.payload.source ?? profitLocation(line));

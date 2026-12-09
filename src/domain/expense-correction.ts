@@ -169,13 +169,18 @@ export function purchaseContributions(state: State, purchase: Shipment) {
   const receipts = new Set(
     state.receipts.filter((receipt) => receipt.shipmentId === purchase.id).map((receipt) => receipt.id),
   );
+  return sumPurchaseStock(
+    state.stock.filter(
+      (row) =>
+        (isPurchaseStock(row.reason) && row.referenceId === purchase.id) ||
+        (['receipt', 'receipt_correction'].includes(row.reason) && receipts.has(row.referenceId)),
+    ),
+  );
+}
+
+function sumPurchaseStock(movements: PurchaseStock[]) {
   const byDate = new Map<string, PurchaseStock>();
-  for (const row of state.stock) {
-    if (!(
-      (isPurchaseStock(row.reason) && row.referenceId === purchase.id) ||
-      (['receipt', 'receipt_correction'].includes(row.reason) && receipts.has(row.referenceId))
-    ))
-      continue;
+  for (const row of movements) {
     const at = new Date(row.at).toISOString();
     const key = row.article + ':' + at;
     const entry = byDate.get(key);
@@ -185,6 +190,94 @@ export function purchaseContributions(state: State, purchase: Shipment) {
   return [...byDate.values()]
     .filter((row) => Math.abs(row.quantity) >= 1e-7)
     .sort((a, b) => a.at.localeCompare(b.at) || a.article.localeCompare(b.article));
+}
+
+function purchaseStockDates(movements: PurchaseStock[]) {
+  const totals = new Map<string, number>();
+  for (const { at, quantity } of movements) totals.set(at, (totals.get(at) ?? 0) + quantity);
+  return [...totals].map(([at, quantity]) => ({ at, quantity }));
+}
+
+function receivedPurchaseChanges(
+  state: State,
+  purchase: Shipment,
+  items: ShipmentLine[],
+  receipts: State['receipts'],
+  posted: PurchaseStock[],
+) {
+  const receiptDates = new Map(receipts.map((receipt) => [receipt.id, receipt.at]));
+  // The receipt ledger includes damage cleared by review and excludes subsequent edits to the purchase.
+  const received = sumPurchaseStock(
+    state.stock.flatMap((row) => {
+      const at = receiptDates.get(row.referenceId);
+      return at && ['receipt', 'receipt_correction'].includes(row.reason) ? [{ ...row, at }] : [];
+    }),
+  );
+  const originalArticles = new Set(receipts.flatMap((receipt) => Object.keys(receipt.items)));
+  const selectedArticles = new Set(items.map((line) => line.article));
+  const byArticle = Map.groupBy(received, (row) => row.article);
+  const byDate = new Map<string, number>();
+  for (const row of received) {
+    if (selectedArticles.has(row.article)) continue;
+    byDate.set(row.at, (byDate.get(row.at) ?? 0) + row.quantity);
+  }
+  const existing = new Map(purchase.items.map((line) => [line.article, line.quantity]));
+  const keep = (line: ShipmentLine) => existing.get(line.article) === line.quantity;
+  const expected: PurchaseStock[] = [];
+  for (const line of items) {
+    if (originalArticles.has(line.article)) {
+      const dates = byArticle.get(line.article) ?? [];
+      // Old candy purchases used bags on the order and base units in the receipt ledger.
+      const unchangedLegacyCandy = keep(line) && candies(state).some((candy) => candy.id === line.article);
+      expected.push(...(unchangedLegacyCandy ? dates : allocateReceivedStock(line, dates)));
+    } else if (keep(line)) {
+      for (const row of posted.filter((move) => move.article === line.article && move.quantity > 0)) {
+        const available = byDate.get(row.at) ?? 0;
+        const quantity = Math.min(row.quantity, available);
+        if (quantity <= 1e-7) continue;
+        expected.push({ ...row, quantity });
+        byDate.set(row.at, available - quantity);
+      }
+    }
+  }
+  for (const line of items.filter((item) => !originalArticles.has(item.article) && !keep(item))) {
+    const dates = [...byDate]
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([at, quantity]) => ({ at, quantity }));
+    for (const row of allocateReceivedStock(line, dates)) {
+      expected.push(row);
+      byDate.set(row.at, byDate.get(row.at)! - row.quantity);
+    }
+  }
+  return {
+    changes: sumPurchaseStock([...expected, ...posted.map((row) => ({ ...row, quantity: -row.quantity }))]),
+    dates: purchaseStockDates(received),
+  };
+}
+
+function allocateReceivedStock(
+  line: ShipmentLine,
+  dates: { at: string; quantity: number }[],
+): PurchaseStock[] {
+  const fractional = line.article.startsWith('liquid:');
+  const capacity = dates.map(({ quantity }) =>
+    fractional ? Math.max(0, quantity) : Math.max(0, Math.floor(quantity)),
+  );
+  const weight = capacity.reduce((sum, quantity) => sum + quantity, 0);
+  if (weight <= 1e-7) return [];
+  const total = Math.min(line.quantity, weight);
+  const allocations = dates.map(({ at }, index) => {
+    const proportion = (total * capacity[index]) / weight;
+    return { article: line.article, at, quantity: fractional ? proportion : Math.floor(proportion) };
+  });
+  let remainder = total - allocations.reduce((sum, row) => sum + row.quantity, 0);
+  for (let index = allocations.length - 1; index >= 0 && remainder > 1e-7; index--) {
+    const row = allocations[index];
+    const addition = Math.min(remainder, capacity[index] - row.quantity);
+    row.quantity += addition;
+    remainder -= addition;
+  }
+  return allocations.filter((row) => row.quantity > 1e-7);
 }
 
 export function canEditPurchaseItems(state: State, purchase: Shipment) {
@@ -346,7 +439,7 @@ export function planExpenseCorrection(state: State, target: Record<string, unkno
   let inventoryOriginalAt = contributions[0]?.at ?? originalAt;
   let receptionDates: { at: string; quantity: number }[] = [];
   let preserveReceptionDates = false;
-  let limitToReceived = false;
+  let receiptAdditions: PurchaseStock[] | undefined;
   let moveImmediate = false;
 
   if (shouldVoidPurchase)
@@ -576,30 +669,30 @@ export function planExpenseCorrection(state: State, target: Record<string, unkno
             contributions = entryStock.filter((row) => removed.has(row.article));
             const receipts = state.receipts.filter((row) => row.shipmentId === purchase.id);
             preserveReceptionDates = receipts.length > 0;
-            limitToReceived = receipts.some((row) => !row.immediate);
-            let transferable = contributions
-              .filter((row) => !added.some((line) => line.article === row.article))
-              .reduce((sum, row) => sum + row.quantity, 0);
-            incoming = added.flatMap((line) => {
-              const original = purchase.items.find((item) => item.article === line.article);
-              const received = entryStock
-                .filter((row) => row.article === line.article)
-                .reduce((sum, row) => sum + row.quantity, 0);
-              const available = original ? received : transferable;
-              const quantity = limitToReceived
-                ? Math.min(
-                    line.quantity,
-                    Math.max(0, line.article.startsWith('liquid:') ? available : Math.floor(available)),
-                  )
-                : line.quantity;
-              if (!original) transferable -= quantity;
-              return quantity ? [{ ...line, quantity }] : [];
-            });
             inventoryOriginalAt = contributions[0]?.at ?? entryStock[0]?.at ?? purchase.at;
-            const byDate = new Map<string, number>();
-            for (const row of contributions.length ? contributions : entryStock)
-              byDate.set(row.at, (byDate.get(row.at) ?? 0) + row.quantity);
-            receptionDates = [...byDate].map(([date, quantity]) => ({ at: date, quantity }));
+            receptionDates = purchaseStockDates(contributions.length ? contributions : entryStock);
+            incoming = added;
+            if (receipts.some((row) => !row.immediate)) {
+              const { changes, dates } = receivedPurchaseChanges(
+                state,
+                purchase,
+                items,
+                receipts,
+                entryStock,
+              );
+              contributions = changes
+                .filter((row) => row.quantity < 0)
+                .map((row) => ({ ...row, quantity: -row.quantity }));
+              receiptAdditions = changes.filter((row) => row.quantity > 0);
+              const increases = Map.groupBy(receiptAdditions, (row) => row.article);
+              incoming = items.flatMap((line) => {
+                const additions = increases.get(line.article);
+                return additions
+                  ? [{ ...line, quantity: additions.reduce((sum, row) => sum + row.quantity, 0) }]
+                  : [];
+              });
+              receptionDates = dates;
+            }
             if (!purchase.directPurchase) nextPurchase.inventoryReplaced = true;
           }
         }
@@ -704,7 +797,7 @@ export function planExpenseCorrection(state: State, target: Record<string, unkno
     inventoryOriginalAt,
     receptionDates,
     preserveReceptionDates,
-    limitToReceived,
+    receiptAdditions,
     moveImmediate,
     reimbursements,
     reimbursementChanged,
@@ -741,24 +834,17 @@ export function expenseStockChanges(plan: Plan, timing: ExpenseInventoryTiming, 
           reason: 'purchase_reversal',
         }))
       : [];
-  const replacementDates = new Map<string, number>();
-  if (plan.limitToReceived)
-    for (const row of plan.contributions) {
-      if (plan.nextPurchase?.items.some((line) => line.article === row.article)) continue;
-      replacementDates.set(row.at, (replacementDates.get(row.at) ?? 0) + row.quantity);
-    }
+  if (plan.receiptAdditions)
+    return [...remove, ...plan.receiptAdditions.map((row) => ({ ...row, reason: 'expense_purchase' }))];
   const add =
     timing === 'original' || at
       ? plan.incoming.flatMap(({ article, quantity }) => {
           const matching = plan.contributions.filter((row) => row.article === article);
-          const sharedDates = plan.limitToReceived && !matching.length;
           const dates =
             timing === 'original' && !plan.moveImmediate
               ? matching.length
                 ? matching
-                : sharedDates
-                  ? [...replacementDates].map(([at, quantity]) => ({ at, quantity }))
-                  : plan.receptionDates
+                : plan.receptionDates
               : [];
           if (!dates.length)
             return [
@@ -780,19 +866,7 @@ export function expenseStockChanges(plan: Plan, timing: ExpenseInventoryTiming, 
               reason: 'expense_purchase',
             };
           });
-          let remainder = quantity - allocated.reduce((sum, row) => sum + row.quantity, 0);
-          for (let index = allocated.length - 1; index >= 0 && remainder > 1e-7; index--) {
-            const row = allocated[index];
-            const capacity = dates[index].quantity - row.quantity;
-            const add = plan.limitToReceived
-              ? Math.min(remainder, fractional ? capacity : Math.floor(capacity))
-              : remainder;
-            row.quantity += add;
-            remainder -= add;
-          }
-          if (sharedDates)
-            for (const row of allocated)
-              replacementDates.set(row.at, (replacementDates.get(row.at) ?? 0) - row.quantity);
+          allocated.at(-1)!.quantity = quantity - allocated.reduce((sum, row) => sum + row.quantity, 0);
           return allocated.filter((row) => row.quantity > 1e-7);
         })
       : [];

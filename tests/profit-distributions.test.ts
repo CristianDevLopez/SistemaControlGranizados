@@ -378,6 +378,106 @@ test('A-40 la anulación de una entrega desde una cuenta acredita esa misma cuen
   expect(locationBalance(resolved, unrelated)).toBe(50000);
 });
 
+test.each(['misma cuenta', 'cuentas distintas', 'caja cerrada'] as const)(
+  'A-40 ambas secuencias de anulación conservan saldos y pendientes en %s',
+  (origin) => {
+    const state = initial();
+    state.locations[0].openingBalance = 1000000;
+    state.shifts[0].base = 1000000;
+    const drawer = 'cash:' + ids.shift;
+    const differentBank = crypto.randomUUID();
+    state.locations.push({
+      ...state.locations[0],
+      id: differentBank,
+      openingBalance: 0,
+      name: 'Otra cuenta ficticia',
+    });
+    const from = origin === 'caja cerrada' ? drawer : ids.location;
+    const returnTo = origin === 'cuentas distintas' ? differentBank : from;
+    const custodian = origin === 'caja cerrada' ? cashier : gallo;
+    const requested = distribution(state, { ...proposal, from, lines: [lines[1]] });
+    const approved = twice(requested.state, requested.result.referenceId!);
+    const delivery = approved.transfers[0];
+    const delivered = distribution(
+      approved,
+      { action: 'deliver', transferId: delivery.id },
+      custodian,
+      deliveredAt,
+    ).state;
+    const correction = distribution(delivered, {
+      ...proposal,
+      from: returnTo,
+      correctsId: delivery.id,
+      returnsFunds: true,
+      lines: [{ recipientId: daniel.id, amount: 100000 }],
+      note: 'Devolución vinculada de prueba',
+    });
+    const approvedReturn = twice(correction.state, correction.result.referenceId!);
+    const returned = approvedReturn.transfers.at(-1)!;
+    const ready = distribution(
+      approvedReturn,
+      { action: 'deliver', transferId: returned.id },
+      custodian,
+      deliveredAt,
+    ).state;
+    if (origin === 'caja cerrada')
+      Object.assign(ready.shifts[0], {
+        status: 'closed',
+        closedAt: deliveredAt,
+        closingReview: { status: 'approved' },
+      });
+    const originalShifts = structuredClone(ready.shifts);
+
+    for (const order of [
+      [delivery, returned],
+      [returned, delivery],
+    ]) {
+      let current = order.reduce(
+        (snapshot, line) =>
+          distribution(
+            snapshot,
+            { action: 'claim', transferId: line.id, note: 'Revisar movimiento' },
+            daniel,
+            '2026-12-06T18:00:00.000Z',
+          ).state,
+        ready,
+      );
+      for (const [index, line] of order.entries()) {
+        const at = `2026-12-0${6 + index}T19:00:00.000Z`;
+        const vote = cmd(
+          'profit_distribution',
+          {
+            action: 'resolve_claim',
+            transferId: line.id,
+            cancelled: true,
+            note: 'Anulación verificada',
+            ...(origin === 'caja cerrada' ? { destination: ids.location } : {}),
+          },
+          jhoan,
+          { at },
+        );
+        const result = applyCommand(current, vote, jhoan, at, access);
+        current = result.state;
+        expect(applyCommand(current, vote, jhoan, at, access).state.transfers).toEqual(current.transfers);
+      }
+      expect(locationBalance(current, ids.location)).toBe(origin === 'caja cerrada' ? 1700000 : 1000000);
+      expect(locationBalance(current, differentBank)).toBe(0);
+      expect(cashExpected(current, ids.shift)).toBe(origin === 'caja cerrada' ? 300000 : 1000000);
+      expect(current.shifts).toEqual(originalShifts);
+      expect(current.transfers.filter((line) => line.status === 'requested')).toMatchObject([
+        { amount: 800000, profitShare: { replacesAttemptId: delivery.id } },
+      ]);
+      expect(
+        current.transfers.find((line) => line.id === returned.id)?.profitShare?.claim?.resolution,
+      ).toMatchObject({
+        cancelled: true,
+        by: jhoan.id,
+      });
+      expect(profitSettlements(current.transfers)).toEqual([]);
+    }
+  },
+);
+
 test('A-40 el cajero registra el nuevo intento desde la caja que recibió el reverso', () => {
   const state = initial();
   state.shifts[0].base = 20000;
@@ -414,6 +514,10 @@ test('A-40 el cajero registra el nuevo intento desde la caja que recibió el rev
   ).state;
   const retry = resolved.transfers.find((line) => line.profitShare?.replacesAttemptId === transferId)!;
   expect(retry).toMatchObject({ from: 'cash:' + active.id, status: 'requested' });
+  const inbox = (actor: Actor) => reviewInbox(resolved, actor, access.profiles, adminRequests(resolved));
+  expect(inbox(cashier).actionable.find((task) => task.key === retry.id)?.assignees).toEqual([cashier.id]);
+  expect(inbox(gallo).waiting.find((task) => task.key === retry.id)?.assignees).toEqual([cashier.id]);
+  expect(inbox(daniel).waiting.find((task) => task.key === retry.id)?.assignees).toEqual([cashier.id]);
   expect(redactState(resolved, cashier).cashProfitShares?.map((line) => line.id)).toEqual([retry.id]);
   expect(cashExpected(resolved, active.id)).toBe(15000);
   const completed = applyCommand(

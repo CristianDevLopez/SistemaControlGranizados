@@ -11,6 +11,7 @@ import {
 import { shiftSales } from './turn-review.ts';
 import { todayData } from './today.ts';
 import { merchandiseArrivals } from './v4-runtime.ts';
+import { isPendingProfitAttempt, isProfitLine } from './profit-distributions.ts';
 
 import { initialState } from './initial.ts';
 import { openingBlock } from './opening-void.ts';
@@ -469,14 +470,14 @@ export function employeeView(full: State, actor: Actor, at = new Date().toISOStr
         safe.cashProfitShares =
           full.cashProfitShares ??
           full.transfers.flatMap((item) => {
-            const share = item.profitShare;
             if (
-              !share ||
-              item.status !== 'requested' ||
-              share.approvals.length !== 2 ||
-              (share.returnsFunds ? item.to : item.from) !== drawer
+              !isProfitLine(item) ||
+              !isPendingProfitAttempt(full, item) ||
+              item.profitShare.approvals.length !== 2 ||
+              (item.profitShare.returnsFunds ? item.to : item.from) !== drawer
             )
               return [];
+            const share = item.profitShare;
             return [
               {
                 id: item.id,

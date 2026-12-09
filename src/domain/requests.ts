@@ -2,6 +2,7 @@ import { addDays, businessDay } from './business-date.ts';
 import { inRehearsalPeriod, archivedRequest, rehearsalShift, shiftReviewPending } from './closing-archive.ts';
 import { countHasDifferences } from './engine.ts';
 import { payrollData, type PayrollLiquidation } from './payroll.ts';
+import { isPendingProfitAttempt, isProfitLine } from './profit-distributions.ts';
 import {
   legacyOpeningNeedsReview,
   pendingInventoryAudit,
@@ -150,7 +151,9 @@ export function adminRequests(state: State) {
       });
   }
   for (const item of state.transfers) {
-    const pending = item.profitShare && item.status === 'in_transit' ? false : transferPending(item.status);
+    const pending = isProfitLine(item)
+      ? item.status === 'disputed' || isPendingProfitAttempt(state, item)
+      : transferPending(item.status);
     if (pending || !inRehearsalPeriod(state, item.at))
       queue.push({
         source: 'transfer',

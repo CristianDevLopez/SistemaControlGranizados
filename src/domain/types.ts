@@ -584,7 +584,15 @@ export interface Transfer {
       by: ID;
       at: string;
       notes: string;
-      resolution?: { by: ID; at: string; cancelled: boolean; notes: string; reversalId?: ID };
+      resolution?: {
+        by: ID;
+        at: string;
+        cancelled: boolean;
+        notes: string;
+        reversalId?: ID;
+        destinationId?: ID;
+        reconcilesDeliveryId?: ID;
+      };
     };
     replacesAttemptId?: ID;
   };

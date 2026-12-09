@@ -152,9 +152,10 @@ test('A-18 y A-20 corrige mercancía recibida por tandas con un faltante definit
     .click();
   const correction = page.getByRole('dialog', { name: 'Corregir compra' });
   await correction.getByRole('combobox', { name: 'Artículo', exact: true }).selectOption(replacement);
+  await correction.getByRole('spinbutton', { name: 'Cantidad', exact: true }).fill('3');
   await correction.getByLabel('Motivo de la corrección').fill('El paquete registrado era de otro tamaño.');
   await correction.getByRole('button', { name: 'Ver vista previa' }).click();
-  await expect(correction.getByText(/5 paquetes de vasos/).first()).toBeVisible();
+  await expect(correction.getByText(/3 paquetes de vasos/).first()).toBeVisible();
   await correction.getByRole('button', { name: 'Enviar corrección' }).click();
   await expect(correction).toHaveCount(0);
 
@@ -168,18 +169,37 @@ test('A-18 y A-20 corrige mercancía recibida por tandas con un faltante definit
     ).toBeVisible();
     await expect(reviewer.getByLabel('¿Cuándo entra al inventario?')).toHaveCount(0);
     await reviewer.getByRole('button', { name: 'Aprobar', exact: true }).click();
+    await expect.poll(async () => stockBalances((await snapshot(request)).state)[replacement]).toBe(3);
+
+    await page.reload();
+    await navigate(page, 'Compras y gastos');
+    await page
+      .getByRole('row', { name: new RegExp(supplier) })
+      .getByRole('button', { name: 'Corregir', exact: true })
+      .click();
+    await correction.getByRole('spinbutton', { name: 'Cantidad', exact: true }).fill('10');
+    await correction.getByLabel('Motivo de la corrección').fill('La factura registra diez paquetes.');
+    await correction.getByRole('button', { name: 'Ver vista previa' }).click();
+    await expect(correction.getByText(/2 paquetes de vasos/).first()).toBeVisible();
+    await correction.getByRole('button', { name: 'Enviar corrección' }).click();
+    await expect(correction).toHaveCount(0);
+    await reviewer.reload();
+    await review(reviewer);
+    await reviewer.getByRole('button', { name: 'Aprobar', exact: true }).click();
     await expect.poll(async () => stockBalances((await snapshot(request)).state)[replacement]).toBe(5);
     const after = (await snapshot(request)).state;
     expect(stockBalances(after)[old]).toBe(0);
+    const moves = after.stock.filter((row) => row.referenceId === shipmentId && row.article === replacement);
+    expect(moves).toHaveLength(4);
     expect(
-      after.stock
-        .filter((row) => row.referenceId === shipmentId && row.article === replacement)
-        .map(({ at, quantity }) => ({ at, quantity }))
-        .sort((left, right) => left.at.localeCompare(right.at)),
-    ).toEqual([
-      { at: receipts[0].at, quantity: 2 },
-      { at: receipts[1].at, quantity: 3 },
-    ]);
+      receipts.map((receipt) =>
+        moves.filter((row) => row.at === receipt.at).reduce((total, row) => total + row.quantity, 0),
+      ),
+    ).toEqual([2, 3]);
+    expect(after.receipts).toEqual(receipts);
+    expect(after.requests.filter((row) => row.merma?.receiptId === receipts.at(-1)!.id)).toEqual(
+      reviewed.requests.filter((row) => row.merma?.receiptId === receipts.at(-1)!.id),
+    );
   } finally {
     await context.close();
   }

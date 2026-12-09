@@ -1,9 +1,9 @@
 import { readFile } from 'node:fs/promises';
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
-import { admin, cmd, ids } from '../support/fixture.ts';
+import { admin, cmd, ids, other } from '../support/fixture.ts';
 import { locationBalance } from '../../src/domain/engine.ts';
 import { previousProfitPeriod } from '../../src/domain/profit-distributions.ts';
-import type { Snapshot } from '../../src/domain/types.ts';
+import type { CommandType, Snapshot } from '../../src/domain/types.ts';
 
 const origin = 'http://127.0.0.1:5180';
 const headers = {
@@ -231,4 +231,109 @@ test('reparte noviembre, registra comprobantes, resuelve un reclamo y exporta el
   } finally {
     await Promise.all([second.close(), third.close()]);
   }
+});
+
+test('A-40 anula la entrega seguida de su devolución y deja la reentrega al custodio', async ({
+  page,
+  request,
+}) => {
+  test.setTimeout(90000);
+  expect((await request.post(origin + '/reset', { data: { v4: true } })).ok()).toBe(true);
+  const run = async (type: CommandType, payload: Record<string, unknown>, actor = admin) => {
+    const before = await snapshot(request);
+    const command = cmd(type, payload, actor, {
+      at: before.serverAt,
+      branchId: before.branch?.id,
+      configVersion: before.state.settings[0].version,
+    });
+    const response = await request.post(origin + '/dexter/commands', {
+      headers: { ...headers, authorization: 'Bearer ' + actor.id, 'x-device-id': actor.deviceId },
+      data: { commands: [command] },
+    });
+    const result = (await response.json()).results[0];
+    expect(result.status, result.message).toBe('accepted');
+    return result.referenceId as string;
+  };
+  const account = await run('save_location', {
+    name: 'Cuenta de prueba del reparto',
+    type: 'bank',
+    bank: 'Banco ficticio',
+    account: '5005',
+    custodianId: ids.admin,
+    openingBalance: 1000000,
+  });
+  await run('save_location', {
+    name: 'Segunda cuenta de prueba',
+    type: 'bank',
+    bank: 'Banco ficticio',
+    account: '5006',
+    custodianId: ids.third,
+    openingBalance: 0,
+  });
+  const paid = async (amount: number, correctsId?: string) => {
+    const requestId = await run('profit_distribution', {
+      action: 'request',
+      from: account,
+      period: '2026-11',
+      lines: [{ recipientId: ids.other, amount }],
+      ...(correctsId && { correctsId, returnsFunds: true, note: 'Devolución vinculada de prueba' }),
+    });
+    await run('profit_distribution', { action: 'approve', requestId }, other);
+    await run('profit_distribution', { action: 'approve', requestId });
+    const line = (await snapshot(request)).state.transfers.find(
+      (item) => item.profitShare?.requestId === requestId,
+    )!;
+    await run('profit_distribution', { action: 'deliver', transferId: line.id });
+    return line.id;
+  };
+  const delivery = await paid(800000);
+  const returned = await paid(100000, delivery);
+  await run(
+    'profit_distribution',
+    { action: 'claim', transferId: delivery, note: 'Reclamo de entrega' },
+    other,
+  );
+  await openMoney(page, 'third@test.invalid');
+  const cancelFromTable = async (table: string, action: string) => {
+    await page
+      .getByRole('table', { name: table })
+      .getByRole('button', { name: 'Anular', exact: true })
+      .click();
+    await dialog(page).getByLabel('Motivo').fill('Registro ficticio verificado');
+    await dialog(page).getByRole('button', { name: action, exact: true }).click();
+    await expect(dialog(page)).toHaveCount(0);
+  };
+  await cancelFromTable('Reparto de utilidades · Noviembre 2026', 'Anular entrega');
+  const netted = (await snapshot(request)).state;
+  expect(netted.transfers.find((row) => row.profitReversal?.transferId === delivery)?.amount).toBe(700000);
+  expect(locationBalance(netted, account)).toBe(1000000);
+
+  await run(
+    'profit_distribution',
+    { action: 'claim', transferId: returned, note: 'Reclamo de devolución' },
+    other,
+  );
+  await page.reload();
+  await openMoney(page);
+  await cancelFromTable('Devolución de utilidades · Noviembre 2026', 'Anular devolución');
+  const final = (await snapshot(request)).state;
+  expect(locationBalance(final, account)).toBe(1000000);
+  expect(
+    final.transfers
+      .filter((row) => row.status === 'requested')
+      .map((row) => row.profitShare?.replacesAttemptId),
+  ).toEqual([delivery]);
+
+  const menu = page.getByRole('button', { name: 'Abrir menú', exact: true });
+  if (await menu.isVisible()) await menu.click();
+  await page
+    .getByRole('navigation')
+    .getByRole('button', { name: /^Revisiones/ })
+    .click();
+  await expect(page.getByRole('button', { name: /^Para mí · 0$/ })).toBeVisible();
+  await expect(
+    page.getByText(
+      /Le toca a Administrador de prueba.*Registrar la entrega desde Cuenta de prueba del reparto/,
+    ),
+  ).toBeVisible();
 });
