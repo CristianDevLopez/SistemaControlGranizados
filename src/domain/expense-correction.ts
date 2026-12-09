@@ -214,40 +214,38 @@ function receivedPurchaseChanges(
     }),
   );
   const originalArticles = new Set(receipts.flatMap((receipt) => Object.keys(receipt.items)));
-  const selectedArticles = new Set(items.map((line) => line.article));
   const byArticle = Map.groupBy(received, (row) => row.article);
-  const byDate = new Map<string, number>();
-  for (const row of received) {
-    if (selectedArticles.has(row.article)) continue;
-    byDate.set(row.at, (byDate.get(row.at) ?? 0) + row.quantity);
-  }
+  const availableByDate = new Map(purchaseStockDates(received).map(({ at, quantity }) => [at, quantity]));
   const existing = new Map(purchase.items.map((line) => [line.article, line.quantity]));
-  const keep = (line: ShipmentLine) => existing.get(line.article) === line.quantity;
+  const unchanged = (line: ShipmentLine) => existing.get(line.article) === line.quantity;
   const expected: PurchaseStock[] = [];
-  for (const line of items) {
-    if (originalArticles.has(line.article)) {
-      const dates = byArticle.get(line.article) ?? [];
-      // Old candy purchases used bags on the order and base units in the receipt ledger.
-      const unchangedLegacyCandy = keep(line) && candies(state).some((candy) => candy.id === line.article);
-      expected.push(...(unchangedLegacyCandy ? dates : allocateReceivedStock(line, dates)));
-    } else if (keep(line)) {
-      for (const row of posted.filter((move) => move.article === line.article && move.quantity > 0)) {
-        const available = byDate.get(row.at) ?? 0;
-        const quantity = Math.min(row.quantity, available);
-        if (quantity <= 1e-7) continue;
-        expected.push({ ...row, quantity });
-        byDate.set(row.at, available - quantity);
-      }
-    }
+  const reserve = (row: PurchaseStock) => {
+    expected.push(row);
+    availableByDate.set(row.at, (availableByDate.get(row.at) ?? 0) - row.quantity);
+  };
+  for (const line of items.filter((item) => originalArticles.has(item.article))) {
+    const dates = byArticle.get(line.article) ?? [];
+    // Old candy purchases used bags on the order and base units in the receipt ledger.
+    const unchangedLegacyCandy = unchanged(line) && candies(state).some((candy) => candy.id === line.article);
+    for (const row of unchangedLegacyCandy ? dates : allocateReceivedStock(line, dates)) reserve(row);
   }
-  for (const line of items.filter((item) => !originalArticles.has(item.article) && !keep(item))) {
-    const dates = [...byDate]
-      .sort(([a], [b]) => a.localeCompare(b))
-      .map(([at, quantity]) => ({ at, quantity }));
-    for (const row of allocateReceivedStock(line, dates)) {
-      expected.push(row);
-      byDate.set(row.at, byDate.get(row.at)! - row.quantity);
+  const replacements = items.filter((item) => !originalArticles.has(item.article));
+  const retained = new Map<string, number>();
+  for (const line of replacements.filter(unchanged)) {
+    let remaining = line.quantity;
+    for (const row of posted.filter((move) => move.article === line.article && move.quantity > 0)) {
+      const available = availableByDate.get(row.at) ?? 0;
+      const quantity = Math.min(row.quantity, remaining, receivedCapacity(line.article, available));
+      if (quantity <= 1e-7) continue;
+      reserve({ ...row, quantity });
+      remaining -= quantity;
     }
+    retained.set(line.article, line.quantity - remaining);
+  }
+  for (const line of replacements) {
+    const dates = [...availableByDate].map(([at, quantity]) => ({ at, quantity }));
+    const remaining = line.quantity - (retained.get(line.article) ?? 0);
+    for (const row of allocateReceivedStock({ ...line, quantity: remaining }, dates)) reserve(row);
   }
   return {
     changes: sumPurchaseStock([...expected, ...posted.map((row) => ({ ...row, quantity: -row.quantity }))]),
@@ -255,14 +253,16 @@ function receivedPurchaseChanges(
   };
 }
 
+function receivedCapacity(article: string, quantity: number) {
+  return Math.max(0, article.startsWith('liquid:') ? quantity : Math.floor(quantity));
+}
+
 function allocateReceivedStock(
   line: ShipmentLine,
   dates: { at: string; quantity: number }[],
 ): PurchaseStock[] {
   const fractional = line.article.startsWith('liquid:');
-  const capacity = dates.map(({ quantity }) =>
-    fractional ? Math.max(0, quantity) : Math.max(0, Math.floor(quantity)),
-  );
+  const capacity = dates.map(({ quantity }) => receivedCapacity(line.article, quantity));
   const weight = capacity.reduce((sum, quantity) => sum + quantity, 0);
   if (weight <= 1e-7) return [];
   const total = Math.min(line.quantity, weight);

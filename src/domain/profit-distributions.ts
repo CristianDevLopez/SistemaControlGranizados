@@ -323,15 +323,30 @@ export function applyProfitDistribution(
     const returnsFunds = line.profitShare.returnsFunds === true;
     const cancelledDelivery = cancelledProfitDelivery(state, line);
     const deliveryResolution = cancelledDelivery?.profitShare.claim?.resolution;
-    const reversesNettedReturn = !!deliveryResolution?.cancelled;
-    const oldDeliveryDestination = reversesNettedReturn
-      ? (deliveryResolution.destinationId ??
+    const reversalFrom = returnsFunds ? destination.id : 'partner';
+    let reversalTo = returnsFunds ? 'partner' : destination.id;
+    if (deliveryResolution?.cancelled && cancelledDelivery) {
+      // Finish the linked reversal at the original destination. A blocked drawer cannot be
+      // treated as a same-account cancellation because that would leave its balance short.
+      const recordedDestination =
+        deliveryResolution.destinationId ??
         state.transfers.find((item) => item.id === deliveryResolution.reversalId)?.to ??
-        state.transfers.find((item) => item.profitShare?.replacesAttemptId === cancelledDelivery?.id)?.from)
-      : undefined;
-    // A closed drawer keeps its original posting. When the return was included in the delivery's
-    // net reversal, only a transfer between available accounts can still be needed.
-    const reconciliationDestination = profitSource(state, oldDeliveryDestination)?.id ?? destination.id;
+        state.transfers.find((item) => item.profitShare?.replacesAttemptId === cancelledDelivery.id)?.from;
+      const reconciliation = profitSource(state, recordedDestination);
+      const shift = state.shifts.find((item) => 'cash:' + item.id === recordedDestination);
+      const auditActive =
+        shift?.status === 'open' &&
+        (!!state.settings[0].auditId ||
+          shift.v5GlobalStatus === 'counting' ||
+          shift.v5GlobalStatus === 'review');
+      assert(
+        reconciliation,
+        auditActive
+          ? 'Completa el arqueo de la caja de destino para anular la devolución. El reclamo sigue pendiente.'
+          : 'La caja o cuenta de destino del reverso no está disponible. El reclamo sigue pendiente.',
+      );
+      reversalTo = reconciliation.id;
+    }
     const linked = returnsFunds
       ? []
       : state.transfers.filter(
@@ -343,12 +358,6 @@ export function applyProfitDistribution(
     const net =
       line.amount - linked.filter((row) => row.executedAt).reduce((sum, row) => sum + row.amount, 0);
     assert(net >= 0, 'Las devoluciones superan el saldo de la entrega.');
-    const reversalFrom = returnsFunds ? destination.id : 'partner';
-    const reversalTo = reversesNettedReturn
-      ? reconciliationDestination
-      : returnsFunds
-        ? 'partner'
-        : destination.id;
     const reversalId =
       net && reversalFrom !== reversalTo ? eventId(command, 'profit-claim-reversal') : undefined;
     if (reversalId) {
@@ -379,7 +388,8 @@ export function applyProfitDistribution(
       notes: note.trim(),
       reversalId,
       destinationId: destination.id,
-      ...(reversesNettedReturn && cancelledDelivery && { reconcilesDeliveryId: cancelledDelivery.id }),
+      ...(deliveryResolution?.cancelled &&
+        cancelledDelivery && { reconcilesDeliveryId: cancelledDelivery.id }),
     };
     for (const pending of linked.filter((row) => !row.executedAt)) {
       pending.status = 'cancelled';

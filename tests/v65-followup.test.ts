@@ -641,6 +641,89 @@ test.each([3, 10])(
   },
 );
 
+test.each([
+  { batches: [3, 7], kept: [1, 5] },
+  { batches: [2, 3, 5], kept: [1, 1, 4] },
+])(
+  'A-18 y A-20 reclasifican cuatro paquetes de las tandas $batches y conservan seis',
+  ({ batches, kept }) => {
+    let state = fixture();
+    state.settings[0].v4Enabled = true;
+    const original = 'package:' + state.sizes[0].id;
+    const replacement = 'package:' + state.sizes[1].id;
+    state = run(
+      state,
+      'create_shipment',
+      {
+        from: 'Medellín',
+        supplier: 'Tienda ficticia',
+        paidWith: 'treasury',
+        locationId: ids.location,
+        items: [{ article: original, quantity: 10, unitCost: 1000 }],
+      },
+      admin,
+    ).state;
+    const shipmentId = state.shipments[0].id;
+    const dates = batches.map((_, index) => `2026-10-23T${17 + index}:00:00.000Z`);
+    for (const [index, good] of batches.entries())
+      state = atCommand(
+        state,
+        'v4',
+        {
+          action: 'receive',
+          shipmentId,
+          lines: { [original]: { good, missing: 'later' } },
+        },
+        admin,
+        dates[index],
+      ).state;
+    const receipts = structuredClone(state.receipts);
+    const losses = structuredClone(state.requests.filter((row) => row.merma));
+    const now = '2026-10-23T21:00:00.000Z';
+    const change = atCommand(
+      state,
+      'v4',
+      {
+        action: 'correct_expense',
+        operation: 'edit',
+        version: 0,
+        expenseId: state.expenses[0].id,
+        reason: 'Seis paquetes eran del tamaño original y cuatro de otro',
+        items: [
+          { article: original, quantity: 6, unitCost: 1000 },
+          { article: replacement, quantity: 4, unitCost: 1000 },
+        ],
+      },
+      admin,
+      now,
+    );
+    const approval = cmd(
+      'resolve_change',
+      {
+        requestId: change.result.referenceId,
+        approve: true,
+        inventoryTiming: 'original',
+        expenseCountEffects: [],
+      },
+      other,
+      { at: now },
+    );
+    state = applyCommand(change.state, approval, other, now).state;
+    expect(stockBalances(state)).toMatchObject({ [original]: 6, [replacement]: 4 });
+    const after = (article: string, at: string) =>
+      state.stock
+        .filter((row) => row.article === article && row.at === at)
+        .reduce((total, row) => total + row.quantity, 0);
+    expect(dates.map((at) => after(original, at))).toEqual(kept);
+    expect(dates.map((at, index) => after(replacement, at))).toEqual(
+      batches.map((quantity, index) => quantity - kept[index]),
+    );
+    expect(state.receipts).toEqual(receipts);
+    expect(state.requests.filter((row) => row.merma)).toEqual(losses);
+    expect(applyCommand(state, approval, other, now).state.stock).toEqual(state.stock);
+  },
+);
+
 test('A-03 y A-04 resuelven primero la apertura y conservan 21 paquetes y 17 vasos', () => {
   let state = fixture();
   state.settings[0].v4Enabled = true;
