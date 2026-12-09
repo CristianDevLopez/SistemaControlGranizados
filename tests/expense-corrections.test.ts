@@ -205,9 +205,16 @@ describe('correcciones aprobadas de compras y gastos', () => {
       const edit = correction(purchased.expenses[0], 'edit', {
         items: [{ article, quantity: 2, unitCost: 5000 }],
       });
-      expect(() =>
-        run(purchased, 'v4', { ...edit, items: [{ article, quantity: 2, unitCost: 4000 }] }, admin),
-      ).toThrow(/monto del gasto/);
+      expect(
+        planExpenseCorrection(
+          purchased,
+          {
+            ...edit,
+            items: [{ article, quantity: 2, unitCost: 4000 }],
+          },
+          NOW,
+        ).nextPurchase?.items[0],
+      ).toMatchObject({ article, quantity: 2, unitCost: 5000 });
       const later = '2026-10-23T18:00:00.000Z';
       const propose = applyCommand(purchased, cmd('v4', edit, admin, { at: later }), admin, later);
       const plan = planExpenseCorrection(propose.state, edit, later);

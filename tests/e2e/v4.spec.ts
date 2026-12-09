@@ -1,6 +1,8 @@
 import { expect, test, type Page, type APIRequestContext } from '@playwright/test';
 import { admin, other, cashier, cmd, ids } from '../support/fixture.ts';
+import { signInCashierOffline, signInCashierWithPin } from '../support/offline-terminal.ts';
 import { physicalArticles, visibleClosingArticles, visibleClosingPreview } from '../../src/domain/engine.ts';
+import { locationBalance } from '../../src/domain/engine.ts';
 import type { CommandType, State } from '../../src/domain/types.ts';
 const gateway = 'http://127.0.0.1:5180/dexter';
 const headers = {
@@ -46,6 +48,133 @@ async function nav(page: Page, name: string) {
 }
 test.beforeEach(async ({ request }) => {
   await request.post('http://127.0.0.1:5180/reset', { data: { v4: true } });
+});
+
+test('A-01 localiza y marca desde Para mí la transferencia de un cierre automático', async ({
+  page,
+  request,
+}) => {
+  await execute(request, 'review_shift', {
+    action: 'set_closing_count_mode',
+    shiftId: ids.shift,
+    mode: 'cash',
+  });
+  const initial = (await snapshot(request)).state as State;
+  const size = initial.sizes[0];
+  await execute(request, 'create_shipment', {
+    from: 'Tarazá',
+    alreadyHere: true,
+    supplier: 'Tienda ficticia',
+    items: [{ article: 'package:' + size.id, quantity: 1, unitCost: 10500 }],
+  });
+  await execute(request, 'open_package', { quantities: { [size.id]: 1 } }, cashier);
+  const order = await execute(
+    request,
+    'create_order',
+    {
+      lines: [{ flavorId: initial.flavors[0].id, sizeId: initial.sizes[0].id, quantity: 1 }],
+    },
+    cashier,
+  );
+  await execute(
+    request,
+    'pay',
+    {
+      orderId: order.referenceId,
+      method: 'transfer',
+      accountId: ids.location,
+      reference: 'NEQUI-PRUEBA',
+    },
+    cashier,
+  );
+  const paid = (await snapshot(request)).state as State;
+  const shift = paid.shifts.find((row) => row.id === ids.shift)!;
+  const preview = visibleClosingPreview(paid, shift);
+  const transferAmount = paid.payments.find((item) => item.orderId === order.referenceId)!.amount;
+  const closing = await execute(
+    request,
+    'submit_blind_count',
+    {
+      kind: 'closing',
+      shiftId: ids.shift,
+      attempt: 1,
+      blind: true,
+      closingCountMode: 'cash',
+      cash: preview.expectedCash,
+      items: preview.expectedItems,
+    },
+    cashier,
+  );
+  await execute(
+    request,
+    'submit_closing',
+    {
+      shiftId: ids.shift,
+      countId: closing.referenceId,
+      retained: 20000,
+      sent: 0,
+      verified: true,
+      cashTotal: 0,
+      transferTotal: transferAmount,
+    },
+    cashier,
+  );
+  expect((await snapshot(request)).state.shifts[0].closingReview.automatic).toBe(true);
+  await login(page);
+  const menu = page.getByRole('button', { name: 'Abrir menú', exact: true });
+  if (await menu.isVisible()) await menu.click();
+  await page
+    .getByRole('navigation')
+    .getByRole('button', { name: /^Revisiones/ })
+    .click();
+  const task = page.getByRole('button', { name: 'Verificar transferencias del turno' });
+  await expect(task).toBeVisible();
+  await task.click();
+  const turn = page.getByRole('dialog', { name: 'Revisión del cierre' });
+  await turn.getByRole('button', { name: 'No llegó', exact: true }).click();
+  await expect(turn.getByText(/Transferencia no recibida/)).toBeVisible();
+  const last = (await snapshot(request)).state as State;
+  expect(locationBalance(last, ids.location)).toBe(0);
+  expect(last.requests.filter((item) => item.merma?.paymentId)).toHaveLength(1);
+});
+
+test('A-35 muestra Turnos en la navegación administrativa', async ({ page }) => {
+  await login(page);
+  await nav(page, 'Turnos');
+  await expect(page.getByRole('heading', { name: /Turnos/ }).first()).toBeVisible();
+});
+
+test('A-28 el aviso de vasos cambia con la venta, la apertura y la recarga sin conexión', async ({
+  page,
+  request,
+}) => {
+  test.setTimeout(60000);
+  const state = (await snapshot(request)).state as State;
+  const size = state.sizes[0];
+  await execute(request, 'create_shipment', {
+    from: 'Tarazá',
+    alreadyHere: true,
+    supplier: 'Saldo ficticio',
+    items: [{ article: 'cup:' + size.id, quantity: 1, unitCost: 200 }],
+  });
+  await page.goto('/');
+  await signInCashierWithPin(page);
+  await page.evaluate(() => navigator.serviceWorker.ready.then(() => true));
+  await page.reload();
+  await expect(page.getByRole('heading', { name: 'Hagamos un gran día.' })).toBeVisible();
+  const warning = page.getByText('¿Abriste un paquete nuevo de ' + size.name + '?', { exact: true });
+  await expect(warning).toHaveCount(0);
+  await page.context().setOffline(true);
+  await expect(page.getByText('Sin conexión.', { exact: false }).first()).toBeVisible();
+  await page.getByRole('button').filter({ hasText: 'Sabor de prueba con licor' }).click();
+  await page.getByRole('button', { name: 'Cobrar y entregar', exact: true }).click();
+  await expect(warning).toBeVisible();
+  await page.getByRole('button', { name: 'Abrí 1 paquete de ' + size.name, exact: true }).click();
+  await expect(warning).toHaveCount(0);
+  await page.reload();
+  await signInCashierOffline(page);
+  await expect(warning).toHaveCount(0);
+  await page.context().setOffline(false);
 });
 
 for (const adjust of [true, false]) {
@@ -199,7 +328,7 @@ test('V65-17 corrige dos hallazgos del turno con una sola aprobación desde Para
   await wizard.getByLabel('¿Se puede recuperar?').selectOption('no');
   await wizard.getByLabel('Nota de lo ocurrido').fill('Se abrió un paquete y faltó un vaso.');
   await expect(wizard.getByRole('columnheader', { name: 'Inventario de hoy' })).toBeVisible();
-  await expect(wizard.getByText(/vasos servidos con licor/)).toBeVisible();
+  await expect(wizard.getByText(/vaso servido con licor/)).toBeVisible();
   await wizard.getByRole('button', { name: 'Enviar para aprobación' }).click();
   await expect(wizard).toHaveCount(0);
   await expect(closing.getByText(/Pendiente de otro administrador/)).toBeVisible();
@@ -362,6 +491,12 @@ test('el empleado ve las cantidades anunciadas y confirma solo lo que llegó bue
     notes: 'Costo privado',
   });
   await login(page, 'caja@test.invalid');
+  await nav(page, 'Mostrador');
+  await expect(page.getByText(/Viene mercancía/)).toBeVisible();
+  await page.context().setOffline(true);
+  await expect(page.getByRole('button', { name: 'Necesita internet', exact: true })).toBeDisabled();
+  await expect(page.getByText(/Viene mercancía/)).toBeVisible();
+  await page.context().setOffline(false);
   await nav(page, 'Compras y gastos');
   const panel = page
     .locator('.panel')

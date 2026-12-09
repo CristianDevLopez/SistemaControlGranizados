@@ -93,11 +93,9 @@ export function V4Stock({ onCorrect, group }: { onCorrect: () => void; group?: s
             {rows.map((a) => {
               const supply = isConsumableSupply(state, a.id);
               const coverage =
-                supply && showSupplyCoverage
-                  ? supplyCoverage(globalCounts, a.id, balances[a.id] ?? 0, today)
-                  : undefined;
-              const lastCount = state.counts
-                .filter((c) => Object.hasOwn(c.items, a.id))
+                supply && showSupplyCoverage ? supplyCoverage(state, globalCounts, a.id) : undefined;
+              const lastCount = (supply ? globalCounts : state.counts)
+                .filter((c) => Object.hasOwn(c.items, a.id) && !c.supplyObservations?.[a.id]?.pending)
                 .sort((left, right) =>
                   (right.cutoffAt ?? right.at).localeCompare(left.cutoffAt ?? left.at),
                 )[0];
@@ -118,7 +116,7 @@ export function V4Stock({ onCorrect, group }: { onCorrect: () => void; group?: s
                   <td>
                     {lastCount ? (
                       <>
-                        {lastCount.items[a.id]}
+                        {lastCount.supplyObservations?.[a.id]?.corrected ?? lastCount.items[a.id]}
                         <small>{date(lastCount.cutoffAt ?? lastCount.at)}</small>
                       </>
                     ) : (
@@ -135,12 +133,15 @@ export function V4Stock({ onCorrect, group }: { onCorrect: () => void; group?: s
                           ? '—'
                           : coverage.weekly.toLocaleString('es-CO', { maximumFractionDigits: 2 })}
                       </td>
-                      <td>
+                      <td className={coverage?.until && coverage.until < today ? 'form-error' : undefined}>
                         {coverage?.until
                           ? new Date(coverage.until).toLocaleDateString('es-CO', {
                               timeZone: 'America/Bogota',
                             })
                           : '—'}
+                        {coverage?.until && coverage.until < today && (
+                          <small>Ya debió acabarse: revisar</small>
+                        )}
                       </td>
                     </>
                   )}

@@ -88,6 +88,58 @@ it('la resolución conserva el mensaje y su respuesta para evitar reenviarlos', 
   expect(await store.security('telegram_resolutions')).toEqual([]);
 });
 
+it('A-36 los avisos, ediciones y respuestas de Telegram omiten nombres y menciones', async () => {
+  const id = crypto.randomUUID();
+  const received = {
+    id,
+    at: NOW,
+    channel: 'mermas',
+    type: 'recepcion_resuelta',
+    text: 'Recepción revisada por Persona Ficticia @cuenta_ficticia',
+  };
+  const closing = {
+    ...received,
+    id: crypto.randomUUID(),
+    type: 'cierre',
+    text: 'Cierre enviado · Persona Ficticia · con diferencias.',
+  };
+  const calls: { method: string; text: string }[] = [];
+  vi.spyOn(store, 'security').mockImplementation(async (action) => {
+    if (action === 'telegram_settings')
+      return {
+        v4Enabled: true,
+        v4: {
+          telegram: { enabled: true, groups: [{ id: 'admins', chatId: '-123' }], rules: {} },
+        },
+      };
+    if (action === 'notifications_claim') return [received, closing];
+    if (action === 'telegram_resolutions')
+      return [
+        {
+          ...received,
+          chatId: '-123',
+          messageId: 10,
+          resolved: { by: 'Persona Ficticia', at: NOW },
+        },
+      ];
+    return { allowed: true };
+  });
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+    calls.push({ method: String(input).split('/').at(-1)!, text: JSON.parse(String(init?.body)).text });
+    return Response.json({ ok: true, result: { message_id: 20 } });
+  });
+  await dispatchNotifications(store, { TELEGRAM_BOT_TOKEN: 'token-ficticio' }, 'https://test.invalid');
+  expect(calls.map((call) => call.method)).toEqual([
+    'sendMessage',
+    'sendMessage',
+    'editMessageText',
+    'sendMessage',
+  ]);
+  expect(calls.map((call) => call.text).join(' ')).not.toMatch(/Persona Ficticia|@cuenta_ficticia/);
+  expect(calls[0].text).toContain('Recepción revisada');
+  expect(calls[1].text).toContain('Cierre enviado · con diferencias.');
+});
+
 it('cada nueva resolución tiene cinco intentos como máximo', async () => {
   const id = await seed();
   await store.security('notifications_claim');

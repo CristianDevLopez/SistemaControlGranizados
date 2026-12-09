@@ -95,6 +95,7 @@ export function Dashboard() {
       ['Gastos aprobados COP', data.expenses],
       ['Compras aprobadas COP', data.purchases],
       ['Pérdidas al costo COP', data.lossCost],
+      ['Ventas perdidas (precio de venta) COP', data.lostSales],
       ['Recuperación de pérdidas COP', data.lossRecovered],
       ['Pérdida neta COP', data.netLoss],
       ['Anulaciones', data.voided],
@@ -259,7 +260,8 @@ export function Dashboard() {
           {state.settings[0].v4Enabled && (
             <Panel title="Pérdidas del período al costo de compra">
               <div className="stats-grid">
-                <Stat label="Pérdidas" value={money(data.lossCost)} />
+                <Stat label="Pérdidas al costo" value={money(data.lossCost)} />
+                <Stat label="Ventas perdidas (precio de venta)" value={money(data.lostSales)} />
                 <Stat label="Recuperado" value={money(data.lossRecovered)} />
                 <Stat label="Pérdida neta" value={money(data.netLoss)} />
               </div>

@@ -5,8 +5,9 @@ import {
   expenseCorrectionCanApprove,
 } from './expense-correction.ts';
 import { auditCanReview } from './operational-audit.ts';
+import { canApproveTurnCorrection } from './turn-correction.ts';
 import { payrollReviewAllowed } from './payroll.ts';
-import { isProfitLine, profitLocation, profitSource } from './profit-distributions.ts';
+import { canResolveProfitClaim, isProfitLine, profitLocation, profitSource } from './profit-distributions.ts';
 import { requestLabels, shiftRequestLabel, type InboxEntry } from './requests.ts';
 import type { Actor, Profile, State } from './types.ts';
 
@@ -36,8 +37,13 @@ export function reviewInbox(state: State, actor: Actor, profiles: Profile[], ent
       const line = entry.item;
       if (isProfitLine(line)) {
         const title = line.profitShare.returnsFunds ? 'Devolución de utilidades' : 'Reparto de utilidades';
-        if (line.status === 'in_transit')
-          return task(entry, title, 'Confirmar la recepción', [line.recipientId]);
+        if (line.status === 'disputed')
+          return task(
+            entry,
+            title,
+            'Resolver el reclamo',
+            admins.filter((id) => canResolveProfitClaim(line, id)),
+          );
         if (line.profitShare.approvals.length < 2)
           return task(
             entry,
@@ -55,7 +61,16 @@ export function reviewInbox(state: State, actor: Actor, profiles: Profile[], ent
           line.profitShare.returnsFunds
             ? 'Registrar la devolución a ' + where
             : 'Registrar la entrega desde ' + where,
-          source?.custodianId ? [source.custodianId] : [],
+          line.profitShare.replacesAttemptId
+            ? [
+                ...new Set([
+                  ...state.locations.filter((item) => item.active).map((item) => item.custodianId),
+                  ...state.shifts.filter((item) => item.status === 'open').map((item) => item.cashierId),
+                ]),
+              ]
+            : source?.custodianId
+              ? [source.custodianId]
+              : [],
         );
       }
       return line.status === 'requested'
@@ -80,7 +95,7 @@ export function reviewInbox(state: State, actor: Actor, profiles: Profile[], ent
           entry,
           proposal.posterior ? 'Revisión posterior del turno' : 'Corrección del cierre',
           'Aprobar la propuesta y aplicar sus ajustes',
-          admins.filter((id) => id !== proposal.by && id !== shift.cashierId),
+          admins.filter((id) => canApproveTurnCorrection(state, shift, proposal, id)),
         );
       const waitsForCashier =
         shift.closingReview?.status === 'returned' ||
@@ -96,7 +111,13 @@ export function reviewInbox(state: State, actor: Actor, profiles: Profile[], ent
           : shift.status === 'requested'
             ? 'Autorizar la apertura del turno'
             : 'Revisar el conteo y resolver sus diferencias',
-        waitsForCashier ? [shift.cashierId] : admins.filter((id) => id !== shift.cashierId),
+        waitsForCashier
+          ? [shift.cashierId]
+          : admins.filter(
+              (id) =>
+                id !== shift.cashierId &&
+                (shift.openingAuthorization?.mode !== 'contingency' || id !== shift.openingAuthorization.by),
+            ),
       );
     }
     if (entry.source === 'payroll')
@@ -113,12 +134,22 @@ export function reviewInbox(state: State, actor: Actor, profiles: Profile[], ent
         'Revisar y aprobar el gasto',
         admins.filter((id) => id !== expenseCustodianId(state, entry.item)),
       );
+    if (entry.source === 'shipment')
+      return task(entry, 'Recibir mercancía', 'Registrar lo que llegó', admins);
     if (entry.source === 'sale_transfer')
-      return task(entry, 'Transferencia de una venta', 'Confirmar que el pago llegó', admins);
+      return task(
+        entry,
+        'Transferencias del turno',
+        'Confirmar que los pagos llegaron',
+        admins,
+        'sale-transfers:' + entry.shift.id,
+      );
     if (entry.source === 'inventory_count')
       return task(entry, 'Conteo de inventario', 'Revisar el conteo y cerrar la diferencia', admins);
 
     const request = entry.item;
+    if (request.supplySurplus)
+      return task(entry, request.notes, 'Confirmar, corregir o pedir un recuento', admins);
     const change = request.change;
     if (change) {
       let reviewers = admins.filter(

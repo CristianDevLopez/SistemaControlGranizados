@@ -4,7 +4,7 @@ import { recordBusinessDate, shiftBusinessDate } from './operating-day.ts';
 import { goalOccurrences } from './goals.ts';
 import { saleCups, saleHour } from './today.ts';
 import type { Order, State } from './types.ts';
-import { currentMerma } from './mermas.ts';
+import { currentMerma, lostSaleValue } from './mermas.ts';
 import { currentPayments, isSale, paymentTotals, salePayments } from './payment-methods.ts';
 import { additionsTotal } from './additions.ts';
 import { hasAlcohol, lineFlavorIds, orderedFlavors } from './flavors.ts';
@@ -97,6 +97,7 @@ export function dashboardData(state: State, filter: DashboardFilter) {
     (r) => currentMerma(state, r) && matchesShift(r.merma!.shiftId) && inRange(dated(r)),
   );
   const lossCost = losses.reduce((n, r) => n + r.merma!.quantity * r.merma!.unitCost, 0);
+  const lostSales = losses.reduce((sum, loss) => sum + lostSaleValue(loss), 0);
   const lossRecovered = losses.reduce(
     (n, r) => n + r.merma!.recoveries.reduce((sum, x) => sum + x.amount, 0),
     0,
@@ -275,6 +276,7 @@ export function dashboardData(state: State, filter: DashboardFilter) {
     expenses,
     purchases,
     lossCost,
+    lostSales,
     lossRecovered,
     netLoss: lossCost - lossRecovered,
     lossCostsMissing: losses.some((r) => r.merma!.costMissing),

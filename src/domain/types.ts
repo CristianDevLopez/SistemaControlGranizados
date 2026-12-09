@@ -41,6 +41,7 @@ export interface Size {
   rank: number;
 }
 export interface Settings {
+  profitClaimsPublishedAt?: string;
   payroll?: import('./payroll.ts').Payroll;
   purchase?: import('./purchase-plan.ts').PurchaseSettings;
   operatingCutoffs?: import('./operating-day.ts').OperatingCutoff[];
@@ -227,6 +228,7 @@ export interface Delivery {
   eventId: ID;
 }
 export interface StockMovement {
+  adjustmentId?: ID;
   openingId?: ID;
   recordedAt?: string;
   soldPortions?: number;
@@ -264,7 +266,7 @@ export interface Shift {
   businessDate?: string;
   cashReturnAllowance?: number;
   v5GlobalCountIds?: ID[];
-  v5GlobalStatus?: 'counting' | 'review' | 'approved';
+  v5GlobalStatus?: 'due' | 'counting' | 'review' | 'approved';
   v5GlobalRequestId?: ID;
   handoffDifferences?: Record<ID, number>;
   cashCorrections?: {
@@ -273,6 +275,7 @@ export interface Shift {
     by: ID;
     orderId?: ID;
     expenseId?: ID;
+    label?: string;
     expected: number;
     difference: number;
   }[];
@@ -300,6 +303,7 @@ export interface Shift {
     notes?: string;
     inventoryAdjustments?: Record<string, number>;
   };
+  openingInventoryReview?: { by: ID; at: string; notes?: string; items: Record<string, number> };
   base: number;
   openingSkipped: boolean;
   openingCountId?: ID;
@@ -344,7 +348,12 @@ export interface Shift {
     inventoryAdjustments?: Record<string, number>;
     employeeCharge?: number;
     inventoryVerification?: { status: 'pending' | 'verified'; countId?: ID };
-    openingChecks?: { countId: ID; differences: Record<string, number>; cash?: number }[];
+    openingChecks?: {
+      countId: ID;
+      differences: Record<string, number>;
+      cash?: number;
+      lossLinks?: { requestId: ID; quantity: number }[];
+    }[];
     handoffDifferences?: Record<ID, number>;
     recoveries?: { id: ID; amount: number; paidOn: string; at: string; by: ID }[];
   };
@@ -452,6 +461,7 @@ export interface ShipmentLine {
   article: string;
   quantity: number;
   unitCost: number;
+  lineAmount?: number;
 }
 export interface Shipment {
   businessDate?: string;
@@ -470,6 +480,9 @@ export interface Shipment {
   notes: string;
 }
 export interface Receipt {
+  deviceId?: ID;
+  recordedAt?: string;
+  immediate?: boolean;
   v4?: boolean;
   missing?: Record<string, 'later' | 'lost'>;
   photos?: Record<string, ID[]>;
@@ -565,7 +578,16 @@ export interface Transfer {
     correctsId?: ID;
     returnsFunds?: boolean;
     deliveryNote?: string;
+    claimFrom?: string;
+    claim?: {
+      by: ID;
+      at: string;
+      notes: string;
+      resolution?: { by: ID; at: string; cancelled: boolean; notes: string; reversalId?: ID };
+    };
+    replacesAttemptId?: ID;
   };
+  profitReversal?: { transferId: ID; returnsFunds: boolean };
 }
 export type PromoEffect = 'fixed' | 'upgrade' | 'nxm' | 'free';
 export interface Promotion {
@@ -619,6 +641,7 @@ export interface Coupon {
   benefit?: Promotion;
 }
 export interface Request {
+  supplySurplus?: { article: string; quantity: number; recountAt?: string; corrected?: number };
   openingVoid?: { kind: OpeningKind; openingId: ID; reason: string; notes?: string };
   businessDate?: string;
   reportedLoss?: import('./reported-loss.ts').ReportedLoss;
@@ -778,6 +801,7 @@ export interface OpeningVoid {
   countId?: ID;
 }
 export interface Package {
+  recordedAt?: string;
   openingVoidChecked?: boolean;
   openingEffect?: OpeningEffect;
   openingVoid?: OpeningVoid;
@@ -831,6 +855,7 @@ export interface Outage {
   until?: string;
 }
 export interface State {
+  merchandiseArrivals?: { id: ID; at: string; items: Record<string, number> }[];
   ownPayrollSchedule?: import('./payroll.ts').OwnPayrollSchedule;
   transferDestinations?: { id: ID; name: string; custodian?: string; needsEvidence: boolean }[];
   ownTurnSummary?: {
@@ -841,6 +866,7 @@ export interface State {
     cards?: { id: string; name: string; amount: number; count: number; confirmed: number }[];
     expectedCash?: number;
     expenses: number;
+    pendingCashExpenses?: { count: number; amount: number };
     handoffs: {
       id: ID;
       locationId: ID;

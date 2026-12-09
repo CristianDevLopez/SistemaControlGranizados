@@ -291,8 +291,9 @@ it('la apertura se puede registrar localmente sin exponer saldos de vasos ni esp
   expect(redactState(fixture(), cashier).cupsNeedingPackage).toContain(fixture().sizes[0].id);
   expect(view.cupsNeedingPackage).not.toContain(fixture().sizes[0].id);
   expect(redactState(view, cashier).cupsNeedingPackage).toEqual(view.cupsNeedingPackage);
-  expect(cupBalances(view)[cup]).toBeUndefined();
-  expect(redactState(view, cashier).cupBalances).toBeUndefined();
+  expect(cupBalances(view)[cup]).toBe(cupBalances(state)[cup]);
+  expect(redactState(view, cashier).cupBalances).toEqual(view.cupBalances);
+  expect(Object.keys(view.cupBalances ?? {}).every((key) => key.startsWith('cup:'))).toBe(true);
   const local = run(view, 'open_package', { sizeId: fixture().sizes[0].id, confirmEmpty: true }).state;
   expect(local.packages).toHaveLength(2);
   expect(redactState(local, cashier).stock).toEqual([]);

@@ -9,13 +9,14 @@ import type { Shipment } from '../domain/types.ts';
 import { EvidenceButton } from './EvidenceButton.tsx';
 import { ExpenseApproval } from './ExpenseApproval.tsx';
 import { ExpenseCorrectionActions, ExpenseSplitDetails } from './ExpenseCorrections.tsx';
-import { purchaseForExpense } from '../domain/expense-correction.ts';
+import { purchaseForExpense, purchaseLineAmount } from '../domain/expense-correction.ts';
 import { recordBusinessDate } from '../domain/operating-day.ts';
 import { isPayrollCategory, payrollAccruals } from '../domain/payroll.ts';
 import { financialMonth, paymentOrigin } from '../domain/financial-month.ts';
 import { canLinkLogistics, expenseParts } from '../domain/expense-parts.ts';
 import { LogisticsPanel } from './LogisticsPanel.tsx';
 import { PurchaseForm, purchaseCategoryField } from './PurchaseForm.tsx';
+import { ReceiveMerchandise } from './Merchandise.tsx';
 import {
   Badge,
   Empty,
@@ -165,8 +166,8 @@ export function Purchasing({ initial }: { initial?: { month: string; origin: str
   ];
   const approve = async (expenseId: string, value: boolean) => {
     try {
-      await app.run('approve_expense', { expenseId, approve: value });
-      app.toast(value ? 'Gasto aprobado.' : 'Gasto rechazado.');
+      const result = await app.run('approve_expense', { expenseId, approve: value });
+      app.toast(value ? 'Gasto aprobado.' : result.message);
     } catch (e) {
       setError((e as Error).message);
     }
@@ -214,7 +215,23 @@ export function Purchasing({ initial }: { initial?: { month: string; origin: str
         },
       );
   }
-  if (state.settings[0].v4Enabled && !admin) return <V4Reception />;
+  if (state.settings[0].v4Enabled && !admin)
+    return (
+      <div className="page-stack">
+        {isShiftCashier({ ...actor, online: app.online }, active) && canWork(actor, state, 'expenses') && (
+          <button
+            type="button"
+            className="button primary"
+            disabled={!app.online}
+            onClick={() => setShipment(true)}
+          >
+            Compra en Tarazá
+          </button>
+        )}
+        {hasPermission(actor, 'inventory') && <V4Reception />}
+        {shipment && <ShipmentDialog cashierPurchase onClose={() => setShipment(false)} />}
+      </div>
+    );
   return (
     <div className="page-stack">
       <div className="page-toolbar">
@@ -496,6 +513,15 @@ export function Purchasing({ initial }: { initial?: { month: string; origin: str
                                 : 'Compra · Mercancía e insumos'}
                             </small>
                           )}
+                          {purchase && ['in_transit', 'partial'].includes(purchase.status) && (
+                            <div>
+                              <small>
+                                La aprobación registra el pago. La mercancía entra cuando se registre la
+                                recepción.
+                              </small>
+                              <ReceiveMerchandise shipment={purchase} label="Recibir ahora" />
+                            </div>
+                          )}
                           {e.splits?.length ? (
                             matching.map((part) => (
                               <small key={part.classification.name}>
@@ -566,7 +592,7 @@ export function Purchasing({ initial }: { initial?: { month: string; origin: str
                         <small>{date(purchase.at)}</small>
                       </td>
                       <td>
-                        {money(purchase.items.reduce((sum, line) => sum + line.quantity * line.unitCost, 0))}
+                        {money(purchase.items.reduce((sum, line) => sum + purchaseLineAmount(line), 0))}
                       </td>
                       <td>Pago sin registrar</td>
                       <td>{stateNames[purchase.status]}</td>
@@ -643,9 +669,16 @@ function ExpenseFilter({
   );
 }
 
-function ShipmentDialog({ onClose }: { onClose: () => void }) {
+function ShipmentDialog({
+  onClose,
+  cashierPurchase = false,
+}: {
+  onClose: () => void;
+  cashierPurchase?: boolean;
+}) {
   const app = useApp();
   const [paidWith, setPaidWith] = useState('');
+  const [from, setFrom] = useState('Medellín');
   const { actor, state } = app.data!;
   const cashAvailable =
     isShiftCashier(
@@ -655,31 +688,42 @@ function ShipmentDialog({ onClose }: { onClose: () => void }) {
     canWork(actor, state, 'expenses') &&
     !state.settings[0].auditId;
   return (
-    <Modal title="Registrar compra y envío" onClose={onClose}>
+    <Modal title={cashierPurchase ? 'Compra en Tarazá' : 'Registrar compra y envío'} onClose={onClose}>
       <PurchaseForm
         fields={[
           { name: 'supplier', label: 'Proveedor', required: true },
           ...(state.settings[0].v4Enabled ? [purchaseCategoryField(state)] : []),
-          {
-            name: 'from',
-            label: 'Origen de la compra',
-            type: 'select',
-            required: true,
-            value: 'Medellín',
-            options: [
-              { value: 'Medellín', label: 'Medellín · crea envío' },
-              { value: 'Tarazá', label: 'Tarazá · recepción local' },
-            ],
-          },
-          {
-            name: 'paidWith',
-            label: 'Pagado con (opcional)',
-            type: 'select',
-            options: [
-              { value: 'treasury', label: 'Cuenta administrativa o caja principal' },
-              ...(cashAvailable ? [{ value: 'cash', label: 'Caja del turno' }] : []),
-            ],
-          },
+          ...(!cashierPurchase
+            ? [
+                {
+                  name: 'from',
+                  label: 'Origen de la compra',
+                  type: 'select' as const,
+                  required: true,
+                  value: 'Medellín',
+                  options: [
+                    { value: 'Medellín', label: 'Medellín · crea envío' },
+                    { value: 'Tarazá', label: 'Tarazá · recepción local' },
+                  ],
+                },
+              ]
+            : []),
+          ...(!cashierPurchase && from === 'Tarazá' && state.settings[0].v4Enabled
+            ? [{ name: 'alreadyHere', label: 'Ya está en el local', type: 'checkbox' as const, value: true }]
+            : []),
+          ...(!cashierPurchase
+            ? [
+                {
+                  name: 'paidWith',
+                  label: 'Pagado con (opcional)',
+                  type: 'select' as const,
+                  options: [
+                    { value: 'treasury', label: 'Cuenta administrativa o caja principal' },
+                    ...(cashAvailable ? [{ value: 'cash', label: 'Caja del turno' }] : []),
+                  ],
+                },
+              ]
+            : []),
           ...(paidWith === 'treasury'
             ? [
                 {
@@ -694,14 +738,29 @@ function ShipmentDialog({ onClose }: { onClose: () => void }) {
               ]
             : []),
           { name: 'evidenceId', label: 'Soporte de compra', type: 'photo' },
-          { name: 'notes', label: 'Notas', type: 'textarea' },
+          {
+            name: 'notes',
+            label: cashierPurchase ? 'Nota (obligatoria si no hay foto)' : 'Notas',
+            type: 'textarea',
+          },
         ]}
         onCancel={onClose}
-        onValuesChange={(values) => setPaidWith(values.paidWith)}
+        onValuesChange={(values) => {
+          setPaidWith(values.paidWith);
+          setFrom(values.from);
+        }}
         onSubmit={async (v, items) => {
-          await app.run('create_shipment', { ...v, items });
+          const result = await app.run(
+            'create_shipment',
+            {
+              ...v,
+              ...(cashierPurchase && { from: 'Tarazá', alreadyHere: true, paidWith: 'cash' }),
+              items,
+            },
+            { onlineOnly: true },
+          );
           onClose();
-          app.toast('Compra y envío registrados. La recepción se cuenta por separado.');
+          app.toast(result.message);
         }}
       />
     </Modal>

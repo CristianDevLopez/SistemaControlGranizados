@@ -7,7 +7,7 @@ import {
   visibleClosingPreview,
 } from '../src/domain/engine.ts';
 import type { State } from '../src/domain/types.ts';
-import { admin, cashier, cmd, fixture, ids, NOW, order, run } from './support/fixture.ts';
+import { admin, cashier, cmd, fixture, ids, NOW, order, other, run } from './support/fixture.ts';
 
 function items(state: State) {
   const balances = stockBalances(state);
@@ -218,11 +218,12 @@ it('preserva el permiso inicial desde otro equipo y permite la apertura de conti
       action: 'review_contingency',
       notes: 'Caja contada al volver la conexión',
     },
-    admin,
+    other,
   );
   expect(reviewed.state.shifts[0].openingAuthorization).toMatchObject({
-    mode: 'admin',
+    mode: 'contingency',
     reason: 'contingency',
     by: admin.id,
   });
+  expect(reviewed.state.shifts[0].blindOpening?.review?.by).toBe(other.id);
 });

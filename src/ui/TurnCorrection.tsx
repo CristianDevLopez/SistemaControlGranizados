@@ -1,13 +1,13 @@
 import { useState } from 'react';
 import { articles } from '../domain/engine.ts';
 import { closingCupPackageHints, closingHints } from '../domain/closing-hints.ts';
-import { canCorrectTurn, previewTurnCorrection } from '../domain/turn-correction.ts';
-import { purchaseAdjustedCount } from '../domain/expense-correction.ts';
-import type { Command, Shift } from '../domain/types.ts';
+import { canCorrectTurn, nextOpeningReview, previewTurnCorrection } from '../domain/turn-correction.ts';
+import { DomainError, type Command, type Shift } from '../domain/types.ts';
+import { mermaDate } from '../domain/mermas.ts';
 import type { ClosingProposal } from '../domain/v4-types.ts';
 import { parseMoney } from '../lib/money.ts';
 import { useApp } from '../lib/store.tsx';
-import { FieldsForm, Modal, localDateTime, money, utc, type Field } from './components.tsx';
+import { FieldsForm, Modal, date, localDateTime, money, utc, type Field } from './components.tsx';
 
 const kinds = [
   { value: 'opening_add', label: 'Se abrió algo sin registrar' },
@@ -45,6 +45,12 @@ export function TurnCorrectionSummary({ proposal }: { proposal: ClosingProposal 
   names.set('cash', 'Efectivo');
   return (
     <div>
+      <strong>Qué pasa al aprobar</strong>
+      {summary.matchedOpenings?.map((item) => (
+        <p key={item.lossId}>
+          Se cruza con la pérdida del turno · {names.get(item.article) ?? item.article} · {item.quantity}
+        </p>
+      ))}
       {summary.inventory.length > 0 && (
         <div className="table-wrap">
           <table>
@@ -91,7 +97,8 @@ export function TurnCorrectionSummary({ proposal }: { proposal: ClosingProposal 
       {summary.losses.map((loss) => (
         <p key={loss.article}>
           {names.get(loss.article) ?? 'Artículo archivado'} · {numbers.format(loss.quantity)}{' '}
-          {loss.article.startsWith('cup:') && 'vasos servidos con licor · '}
+          {loss.article.startsWith('cup:') &&
+            (loss.quantity === 1 ? 'vaso servido con licor · ' : 'vasos servidos con licor · ')}
           costo {money(loss.cost)} · venta {money(loss.saleValue)} ·{' '}
           {loss.closed ? 'Pérdida cerrada' : 'Pérdida abierta'}
         </p>
@@ -113,16 +120,30 @@ function TurnCorrection({
   const { state, actor } = app.data!;
   const count = state.counts.find((item) => item.id === shift.closingCountId)!;
   const closingAt = localDateTime(new Date(shift.closedAt ?? count.at));
-  const cupHints = closingCupPackageHints(state, shift, purchaseAdjustedCount(state, count));
+  const cupHints = closingCupPackageHints(state, shift, count);
   const openingPreset = (hint: (typeof cupHints)[number]) => ({
     kind: 'opening_add',
     article: 'package:' + hint.sizeId,
     quantity: hint.packages,
     at: closingAt,
+    packageHint: true,
   });
+  const hintRows = (hint: (typeof cupHints)[number]) => [
+    newRow(openingPreset(hint)),
+    ...(hint.residualCups < 0
+      ? [
+          newRow({
+            kind: 'shortage',
+            article: 'cup:' + hint.sizeId,
+            quantity: -hint.residualCups,
+            recoverable: 'yes',
+          }),
+        ]
+      : []),
+  ];
   const [rows, setRows] = useState<Row[]>(() => {
     const hint = cupHints.find((item) => item.sizeId === hintSizeId);
-    return [newRow(hint ? openingPreset(hint) : undefined)];
+    return hint ? hintRows(hint) : [newRow()];
   });
   const [values, setValues] = useState<Record<string, unknown>>({});
   const [id] = useState(() => crypto.randomUUID());
@@ -164,6 +185,7 @@ function TurnCorrection({
       verified: read(row, 'verified', current),
       recoverable: read(row, 'recoverable', current),
       mermaId: read(row, 'mermaId', current),
+      packageHint: row.preset?.packageHint === true,
     };
   };
   const payload = (current: Record<string, unknown>, preview = false) => ({
@@ -176,6 +198,7 @@ function TurnCorrection({
   });
   let proposal: ClosingProposal | undefined;
   let previewError = '';
+  let pendingOpening: Shift | undefined;
   if (rows.every((row) => read(row, 'kind'))) {
     try {
       const at = new Date().toISOString();
@@ -193,6 +216,8 @@ function TurnCorrection({
       proposal = previewTurnCorrection({ state, command, actor, at });
     } catch (error) {
       previewError = (error as Error).message;
+      if (error instanceof DomainError && error.code === 'OPENING_REVIEW_REQUIRED')
+        pendingOpening = nextOpeningReview(state, shift);
     }
   }
   const fields: Field[] = rows.flatMap((row) => {
@@ -322,7 +347,15 @@ function TurnCorrection({
             name: 'mermaId',
             label: 'Cruzar con una pérdida abierta (opcional)',
             type: 'select',
-            options: openLosses.map((item) => ({ value: item.id, label: item.notes })),
+            options: openLosses.map((item) => ({
+              value: item.id,
+              label:
+                date(mermaDate(state, item)) +
+                ' · ' +
+                (item.merma!.quantity -
+                  item.merma!.recoveries.reduce((sum, item) => sum + item.quantity, 0)) +
+                ' pendiente',
+            })),
           });
       }
     }
@@ -335,7 +368,12 @@ function TurnCorrection({
       {cupHints.map((hint) => (
         <p className="notice info" key={hint.sizeId}>
           {hint.label}{' '}
-          <button className="text-button" onClick={() => seed(openingPreset(hint))}>
+          <button
+            className="text-button"
+            onClick={() =>
+              setRows((current) => [...current.filter((row) => read(row, 'kind')), ...hintRows(hint)])
+            }
+          >
             Usar esta
           </button>
         </p>
@@ -366,6 +404,7 @@ function TurnCorrection({
         ]}
         onValuesChange={setValues}
         submit="Enviar para aprobación"
+        submitDisabled={!!pendingOpening}
         onSubmit={async (current) => {
           const result = await app.run('v4', payload(current), { onlineOnly: true });
           app.toast(result.message);
@@ -392,6 +431,11 @@ function TurnCorrection({
         </div>
         {proposal && <TurnCorrectionSummary proposal={proposal} />}
         {previewError && <p className="notice warning">{previewError}</p>}
+        {pendingOpening && (
+          <a href={'#review?registro=' + pendingOpening.id} onClick={onClose}>
+            Ir al conteo
+          </a>
+        )}
       </FieldsForm>
     </Modal>
   );

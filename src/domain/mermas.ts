@@ -1,5 +1,6 @@
 import { businessDay } from './business-date.ts';
 import type { Request, State } from './types.ts';
+import type { Merma } from './v4-types.ts';
 
 export const lossTrackingFrom = (state: State) => state.settings[0].v4?.lossTrackingFrom;
 
@@ -12,6 +13,8 @@ export function inLossPeriod(state: State, at: string) {
 export function mermaDate(state: State, request: Request): string {
   const m = request.merma;
   if (!m) return request.at;
+  const payment = m.paymentId && state.payments.find((item) => item.id === m.paymentId);
+  if (payment) return payment.at;
   const count = state.counts.find((c) => c.id === m.sourceId);
   const original = count?.revisesId ? state.counts.find((c) => c.id === count.revisesId) : count;
   const shiftCount =
@@ -40,4 +43,29 @@ export function currentMerma(state: State, request: Request) {
     (!shipmentId || !state.shipments.some((row) => row.id === shipmentId && row.status === 'voided')) &&
     inLossPeriod(state, request.merma.posterior ? request.at : mermaDate(state, request))
   );
+}
+
+export function lostSaleValue(request: Request) {
+  const loss = request.merma;
+  return !loss || loss.article === 'cash' || loss.emptyCup ? 0 : loss.saleValue * loss.quantity;
+}
+
+export function canReclassifyServedLoss(loss: Merma) {
+  return (
+    loss.article.startsWith('cup:') &&
+    (loss.emptyCup || !Object.keys(loss.components ?? {}).length || loss.saleValue <= 0)
+  );
+}
+
+export function turnLosses(state: State, shiftId: string, article: string) {
+  return state.requests.filter((request) => {
+    const loss = request.merma;
+    return (
+      loss && !loss.superseded && loss.shiftId === shiftId && loss.article === article && !loss.paymentId
+    );
+  });
+}
+
+export function recognizedTurnLoss(state: State, shiftId: string, article: string) {
+  return turnLosses(state, shiftId, article).reduce((total, request) => total + request.merma!.quantity, 0);
 }

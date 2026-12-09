@@ -38,7 +38,7 @@ import {
 } from './v5-inventory.ts';
 import { v4Move, v4Note, v4Notify, type V4Context } from './v4-runtime.ts';
 import { isConsumableSupply } from './supplies.ts';
-import { recordSupplyObservations } from './supply-consumption.ts';
+import { recordSupplyObservations, supplyAuditAdjustment } from './supply-consumption.ts';
 
 export const auditScopeLabels: Record<AuditScope, string> = {
   default: 'Predeterminado',
@@ -65,6 +65,14 @@ export function customAuditArticles(state: State) {
         ...globalArticles(state).filter(
           ({ id }) => id.startsWith('candy_pack:') || isConsumableSupply(state, id),
         ),
+        { id: 'tank:all', name: 'Niveles de tanques · Todos los sabores', unit: 'oz' },
+        ...state.flavors
+          .filter((flavor) => flavor.active)
+          .map((flavor) => ({
+            id: 'tank:' + flavor.id,
+            name: 'Niveles de tanques · ' + flavor.name,
+            unit: 'oz',
+          })),
       ].map((article) => [article.id, article]),
     ).values(),
   ];
@@ -197,13 +205,21 @@ export function startOperationalAudit(
   const id = eventId(command, 'audit-cut');
   const cutoffAt = receivedAt;
   const catalog = new Map(articles(state).map((article) => [article.id, article]));
-  const tanks = plan.scope === 'global' ? machines(state) : undefined;
-  const openBags =
-    plan.scope === 'global'
-      ? state.flavors.filter((flavor) => flavor.active).map(({ id, name }) => ({ id, name }))
-      : undefined;
+  const allTanks = plan.scope === 'global' || plan.items.includes('tank:all');
+  const tankFlavors = new Set(
+    state.flavors
+      .filter((flavor) => flavor.active && (allTanks || plan.items.includes('tank:' + flavor.id)))
+      .map((flavor) => flavor.id),
+  );
+  const tanks = tankFlavors.size
+    ? machines(state).filter((tank) => tankFlavors.has(tank.flavorId))
+    : undefined;
+  const openBags = tankFlavors.size
+    ? state.flavors.filter((flavor) => tankFlavors.has(flavor.id)).map(({ id, name }) => ({ id, name }))
+    : undefined;
+  const countItems = plan.items.filter((key) => !key.startsWith('tank:'));
   const keys = [
-    ...plan.items,
+    ...countItems,
     ...(tanks ?? []).map((tank) => 'liquid:' + tank.flavorId),
     ...(openBags ?? []).map((flavor) => 'liquid:' + flavor.id),
   ];
@@ -238,7 +254,7 @@ export function startOperationalAudit(
     openingVoidEventIds: [
       ...new Set(state.stock.filter((move) => move.openingId).map((move) => move.eventId)),
     ],
-    countFields: plan.items.map((key) => catalog.get(key) ?? { id: key, name: key, unit: 'unidades' }),
+    countFields: countItems.map((key) => catalog.get(key) ?? { id: key, name: key, unit: 'unidades' }),
     tanks,
     openBags,
     bagOunces: openBags && settings.bagOunces,
@@ -353,6 +369,8 @@ export function submitOperationalAudit(ctx: V4Context) {
     ...(audit.scope === 'global' && {
       global: true,
       globalBatchId: audit.attempts?.[0] ?? eventId(command, 'count'),
+    }),
+    ...((audit.tanks?.length || audit.openBags?.length) && {
       machineLevels,
       machineCapacities,
       openBagLevels,
@@ -420,7 +438,13 @@ export function reviewOperationalAudit(ctx: V4Context, count: Count, request: St
       const previous = count.global
         ? (count.auditBookItems?.[key] ?? 0) + (reconciled[key] ?? 0)
         : (expected[key] ?? 0);
-      v4Move(ctx, key, value - previous, 'audit_adjustment', count.id);
+      v4Move(
+        ctx,
+        key,
+        supplyAuditAdjustment(ctx, count, key, value - previous),
+        'audit_adjustment',
+        count.id,
+      );
     }
     if (p.reference === true) setInventoryReference(ctx, count);
   }

@@ -9,6 +9,7 @@ import {
   hasExpenseInventoryChange,
   isExpenseCorrection,
   planExpenseCorrection,
+  purchaseLineAmount,
 } from './expense-correction.ts';
 import { v4Notify, type V4Context } from './v4-runtime.ts';
 import {
@@ -36,7 +37,7 @@ type Run = (
   command: Command,
   actor: Actor,
   receivedAt: string,
-  correction?: Pick<V4Context, 'expenseInventoryTiming' | 'expenseCountEffects'>,
+  correction?: Pick<V4Context, 'expenseInventoryTiming' | 'expenseCountEffects' | 'expenseUndoAdjustment'>,
 ) => Operation;
 type Values = Pick<ChangeRecord, 'label' | 'before' | 'after' | 'access' | 'expenseCorrection'>;
 
@@ -575,6 +576,7 @@ export function applyChangeApproval(
     const applied = run(state, execution, actor, receivedAt, {
       expenseInventoryTiming: expenseTiming,
       expenseCountEffects: command.payload.expenseCountEffects,
+      expenseUndoAdjustment: command.payload.undoAdjustment !== false,
     });
     const appliedValues = changeValues(state, applied, execution, { ...actor, id: proposal.by }, access);
     const unchanged = change.inventoryDelta
@@ -691,8 +693,7 @@ export function applyChangeApproval(
     const plan = planExpenseCorrection(state, command.payload, receivedAt);
     const category = plan.expense?.category ?? 'Mercancía e insumos';
     const amount =
-      plan.expense?.amount ??
-      plan.purchase!.items.reduce((sum, line) => sum + line.quantity * line.unitCost, 0);
+      plan.expense?.amount ?? plan.purchase!.items.reduce((sum, line) => sum + purchaseLineAmount(line), 0);
     const value = new Intl.NumberFormat('es-CO').format(amount);
     v4Notify(
       { state: proposal, command, actor, at: receivedAt },

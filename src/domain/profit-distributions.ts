@@ -30,7 +30,40 @@ export function profitAmount(transfer: Transfer) {
 
 export function profitSettlements(transfers: Transfer[]) {
   return transfers.filter(
-    (line) => line.type === 'profit' && (!!line.executedAt || line.status === 'confirmed'),
+    (line) =>
+      line.type === 'profit' &&
+      line.status !== 'cancelled' &&
+      (!!line.executedAt || line.status === 'confirmed') &&
+      !(
+        line.profitShare?.returnsFunds &&
+        transfers.some(
+          (delivery) => delivery.id === line.profitShare?.correctsId && delivery.status === 'cancelled',
+        )
+      ),
+  );
+}
+
+export function canClaimProfit(state: State, line: ProfitLine, partner: string, at: string) {
+  if (
+    line.recipientId !== partner ||
+    !line.executedAt ||
+    line.profitShare.claim ||
+    !['confirmed', 'in_transit'].includes(line.status)
+  )
+    return false;
+  const from =
+    line.profitShare.claimFrom ??
+    (line.status === 'in_transit' ? state.settings[0].profitClaimsPublishedAt : undefined);
+  return !!from && at >= from && Date.parse(at) < Date.parse(from) + 7 * 86400000;
+}
+
+export function canResolveProfitClaim(line: ProfitLine, adminId: string) {
+  return (
+    line.status === 'disputed' &&
+    !!line.profitShare.claim &&
+    !line.profitShare.claim.resolution &&
+    line.executedBy !== adminId &&
+    line.profitShare.claim.by !== adminId
   );
 }
 
@@ -120,7 +153,8 @@ export function applyProfitDistribution(
             line.id === command.payload.correctsId &&
             isProfitLine(line) &&
             !line.profitShare.returnsFunds &&
-            line.executedAt,
+            line.executedAt &&
+            line.status !== 'cancelled',
         )
       : undefined;
     assert(
@@ -227,13 +261,121 @@ export function applyProfitDistribution(
     (item): item is ProfitLine => item.id === transferId && isProfitLine(item),
   );
   assert(line, 'La parte del reparto no existe.');
+  if (action === 'claim') {
+    assert(
+      canClaimProfit(state, line, actor.id, at),
+      'El plazo de reclamo terminó o el movimiento ya fue revisado.',
+    );
+    assert(
+      typeof note === 'string' && note.trim() && note.length <= 1000,
+      'Escribe una nota para el reclamo.',
+    );
+    line.status = 'disputed';
+    line.profitShare.claim = { by: actor.id, at, notes: note.trim() };
+    return { ref: line.id, message: 'Reclamo enviado para revisión.' };
+  }
+  if (action === 'resolve_claim') {
+    assert(
+      canResolveProfitClaim(line, actor.id),
+      'El reclamo debe resolverlo otro administrador.',
+      'FORBIDDEN',
+    );
+    const claim = line.profitShare.claim!;
+    const cancelled = command.payload.cancelled;
+    assert(typeof cancelled === 'boolean', 'Selecciona si se entregó o si se anula.');
+    assert(
+      typeof note === 'string' && note.trim() && note.length <= 1000,
+      'Escribe una nota para resolver el reclamo.',
+    );
+    if (!cancelled) {
+      line.status = 'confirmed';
+      claim.resolution = { by: actor.id, at, cancelled, notes: note.trim() };
+      return { ref: line.id, message: 'Movimiento confirmado por otro administrador.' };
+    }
+    const destination = profitSource(state, command.payload.destination);
+    assert(destination, 'Selecciona la caja abierta o cuenta activa donde se registra el reverso.');
+    const returnsFunds = line.profitShare.returnsFunds === true;
+    const linked = returnsFunds
+      ? []
+      : state.transfers.filter(
+          (row) =>
+            row.profitShare?.returnsFunds &&
+            row.profitShare.correctsId === line.id &&
+            row.status !== 'cancelled',
+        );
+    assert(
+      !linked.some((row) => row.status === 'disputed'),
+      'Resuelve primero la devolución que tiene un reclamo.',
+    );
+    const net =
+      line.amount - linked.filter((row) => row.executedAt).reduce((sum, row) => sum + row.amount, 0);
+    assert(net >= 0, 'Las devoluciones superan el saldo de la entrega.');
+    const reversalId = net ? eventId(command, 'profit-claim-reversal') : undefined;
+    if (reversalId) {
+      state.transfers.push({
+        id: reversalId,
+        from: returnsFunds ? destination.id : 'partner',
+        to: returnsFunds ? 'partner' : destination.id,
+        amount: net,
+        notes: returnsFunds ? 'Devolución anulada' : 'Entrega anulada',
+        type: 'transfer',
+        status: 'confirmed',
+        by: actor.id,
+        recipientId: line.recipientId,
+        executedBy: actor.id,
+        confirmedBy: actor.id,
+        executedAt: at,
+        confirmedAt: at,
+        at,
+        votes: [],
+        profitReversal: { transferId: line.id, returnsFunds },
+      });
+    }
+    line.status = 'cancelled';
+    claim.resolution = { by: actor.id, at, cancelled, notes: note.trim(), reversalId };
+    for (const pending of linked.filter((row) => !row.executedAt)) {
+      pending.status = 'cancelled';
+      pending.cancellation = { by: actor.id, at, notes: 'La entrega original fue anulada.' };
+    }
+    state.transfers.push({
+      id: eventId(command, 'profit-retry'),
+      from: line.from,
+      to: line.to,
+      amount: line.amount,
+      notes: line.notes,
+      type: 'profit',
+      status: 'requested',
+      by: line.by,
+      recipientId: line.recipientId,
+      at,
+      votes: [],
+      profitShare: {
+        requestId: line.profitShare.requestId,
+        period: line.profitShare.period,
+        approvals: structuredClone(line.profitShare.approvals),
+        correctsId: line.profitShare.correctsId,
+        returnsFunds: line.profitShare.returnsFunds,
+        replacesAttemptId: line.id,
+      },
+    });
+    return {
+      ref: line.id,
+      message: returnsFunds
+        ? 'Devolución anulada. Queda por devolver.'
+        : 'Entrega anulada. Queda por entregar.',
+    };
+  }
   if (action === 'deliver') {
     assert(
       line.status === 'requested' && line.profitShare.approvals.length === 2,
       'La parte debe estar pendiente y tener dos aprobaciones.',
     );
-    const source = profitSource(state, profitLocation(line));
+    const source = profitSource(state, command.payload.source ?? profitLocation(line));
     assert(source, 'La cuenta o caja ya no está disponible.');
+    assert(
+      source.id === profitLocation(line) || !!line.profitShare.replacesAttemptId,
+      'Conserva la cuenta o caja aprobada.',
+    );
     assert(
       source.custodianId === actor.id &&
         (source.shift
@@ -261,25 +403,22 @@ export function applyProfitDistribution(
     if (typeof note === 'string' && note.trim()) line.profitShare.deliveryNote = note.trim();
     line.executedAt = at;
     line.executedBy = actor.id;
+    if (line.profitShare.returnsFunds) line.to = source.id;
+    else line.from = source.id;
     if (source.shift && !line.profitShare.returnsFunds) line.executionShiftId = source.shift.id;
-    line.status = 'in_transit';
-    if (line.recipientId !== actor.id)
-      return {
-        ref: line.id,
-        message: line.profitShare.returnsFunds
-          ? 'Devolución registrada.'
-          : 'Entrega registrada. El socio debe confirmar.',
-      };
+    line.profitShare.claimFrom = at;
   } else {
+    assert(line.recipientId === actor.id, 'Solo el socio de esta parte puede confirmar.', 'FORBIDDEN');
+    if (action === 'confirm' && line.status === 'confirmed' && line.recipientId === actor.id)
+      return { ref: line.id, message: 'El movimiento ya está listo.' };
     assert(
       action === 'confirm' && line.status === 'in_transit',
       'La parte no está pendiente de confirmación.',
     );
-    assert(line.recipientId === actor.id, 'Solo el socio de esta parte puede confirmar.', 'FORBIDDEN');
   }
   line.status = 'confirmed';
   line.receivedAmount = line.amount;
   line.confirmedBy = actor.id;
   line.confirmedAt = at;
-  return { ref: line.id, message: 'Movimiento confirmado.' };
+  return { ref: line.id, message: line.profitShare.returnsFunds ? 'Devuelta · Listo' : 'Entregada · Listo' };
 }

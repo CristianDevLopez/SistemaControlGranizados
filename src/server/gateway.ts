@@ -1235,6 +1235,7 @@ export function createGateway(options: GatewayOptions) {
             if (actor.role !== 'admin') {
               assert(
                 staffCommands.has(command.type) ||
+                  (command.type === 'create_shipment' && command.payload.alreadyHere === true) ||
                   (command.type === 'profit_distribution' && command.payload.action === 'deliver') ||
                   (command.type === 'start_audit' && command.payload.activateScheduled === true) ||
                   (command.type === 'v4' &&

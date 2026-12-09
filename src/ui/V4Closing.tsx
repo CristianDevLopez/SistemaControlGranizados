@@ -4,6 +4,10 @@ import { EvidenceButton } from './EvidenceButton.tsx';
 import { candyAdditions } from '../domain/additions.ts';
 import { candies } from '../domain/v4-catalog.ts';
 import { useState } from 'react';
+import { ClosingCashExpenses } from './ExpenseApproval.tsx';
+import { ClosingMerchandise } from './Merchandise.tsx';
+import { inventoryCountedAfter } from '../domain/turn-correction.ts';
+import { pendingCashExpenses } from '../domain/engine.ts';
 import { articles } from '../domain/engine.ts';
 import { closingProposal } from '../domain/v4-closing.ts';
 import { servedCupLoss } from '../domain/v4-runtime.ts';
@@ -26,7 +30,7 @@ export function V4Closing({
     { state, actor, profiles } = app.data!,
     shift = state.shifts.find((s) => s.id === count.shiftId)!;
   const employee = state.counts.find((c) => c.id === shift.closingCountId) ?? count;
-  const packageHints = closingCupPackageHints(state, shift, purchaseAdjustedCount(state, employee));
+  const packageHints = closingCupPackageHints(state, shift, employee);
   const [corrections, setCorrections] = useState<Record<string, unknown>[]>(() =>
       packageHints
         .filter((hint) => initialPackageHints.includes(hint.sizeId))
@@ -46,6 +50,7 @@ export function V4Closing({
   const [previewId] = useState(() => crypto.randomUUID());
   const latest = shift.v4Reviews?.at(-1);
   const submitted = shift.status === 'closed' && !shift.closingArchive;
+  const pendingExpenses = pendingCashExpenses(state, shift.id).length > 0;
   const names = new Map(articles(state).map((a) => [a.id, a.name]));
   const payload = {
     action: 'closing_proposal',
@@ -176,6 +181,8 @@ export function V4Closing({
   return (
     <div className="fields-form">
       <ShiftAuthorization shift={shift} />
+      {submitted && shift.closingReview?.status !== 'approved' && <ClosingMerchandise count={employee} />}
+      {submitted && shift.closingReview?.status !== 'approved' && <ClosingCashExpenses shiftId={shift.id} />}
       {error && (
         <p className="form-error" role="alert">
           {error}
@@ -582,7 +589,7 @@ export function V4Closing({
           <div className="button-row">
             <button
               className="button primary"
-              disabled={busy || !notes.trim() || !!previewError}
+              disabled={busy || pendingExpenses || !notes.trim() || !!previewError}
               onClick={() => void submit(true)}
             >
               {unchangedMatch ? 'Confirmar' : 'Confirmar y ajustar inventario'}
@@ -590,7 +597,7 @@ export function V4Closing({
             {!unchangedMatch && (
               <button
                 className="button secondary"
-                disabled={busy || !notes.trim() || !!previewError}
+                disabled={busy || pendingExpenses || !notes.trim() || !!previewError}
                 onClick={() => void submit(false)}
               >
                 Confirmar sin ajustar inventario
@@ -690,11 +697,29 @@ export function V4Closing({
               {names.get(id) ?? 'Efectivo'} · {n}
             </p>
           ))}
-          <p>
-            {latest.adjustToday
-              ? 'El ajuste de inventario se aplicará con fecha de aprobación.'
-              : 'Los hallazgos se concilian en Mermas.'}
-          </p>
+          <strong>Qué pasa al aprobar</strong>
+          {Object.entries(latest.findings ?? {}).flatMap(([article, delta]) => {
+            const cutoff = shift.closedAt ?? latest.count.at;
+            const served = servedCupLoss(state, latest.count, article, -delta, cutoff);
+            return [
+              ...(latest.adjustToday && article !== 'cash' && !inventoryCountedAfter(state, article, cutoff)
+                ? [
+                    <p key={article}>
+                      Inventario · {names.get(article) ?? article} · {delta}
+                    </p>,
+                  ]
+                : []),
+              ...Object.entries(served?.components ?? {}).map(([component, amount]) => (
+                <p key={article + component}>
+                  {names.get(component) ?? component} ·{' '}
+                  {inventoryCountedAfter(state, component, cutoff) ||
+                  (latest.count.machineLevels && component.startsWith('liquid:'))
+                    ? 'Medido en un conteo'
+                    : `Sale ${amount.toLocaleString('es-CO', { maximumFractionDigits: 2 })}`}
+                </p>
+              )),
+            ];
+          })}
         </div>
       )}
       {pending && (

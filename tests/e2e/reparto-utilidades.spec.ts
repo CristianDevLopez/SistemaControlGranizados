@@ -47,7 +47,7 @@ async function approve(page: Page) {
   await expect(dialog(page)).toHaveCount(0);
 }
 
-test('reparte noviembre, registra comprobantes, confirma por socio y exporta el período', async ({
+test('reparte noviembre, registra comprobantes, resuelve un reclamo y exporta el período', async ({
   page,
   browser,
   request,
@@ -116,11 +116,11 @@ test('reparte noviembre, registra comprobantes, confirma por socio y exporta el 
       .getByRole('navigation')
       .getByRole('button', { name: /^Revisiones/ })
       .click();
-    await expect(profitTable(page)).toHaveCount(0);
     await page
       .getByLabel('Categorías de revisión')
       .getByRole('button', { name: /^Utilidades ·/ })
       .click();
+    await page.getByLabel('Estado de la solicitud').selectOption('all');
     await expect(partner(page, 'Administrador de prueba')).toContainText(
       'Aprobado. Falta que Administrador de prueba registre la entrega desde Gallo banco.',
     );
@@ -132,18 +132,20 @@ test('reparte noviembre, registra comprobantes, confirma por socio y exporta el 
       else await dialog(page).locator('input[type=file]').setInputFiles('public/dexter.jpg');
       await dialog(page).getByRole('button', { name: 'Registrar entrega' }).click();
       await expect(dialog(page)).toHaveCount(0);
-      await expect(row).toContainText(person === 'Administrador de prueba' ? 'Recibida' : 'Entregada');
+      await expect(row).toContainText('Entregada · Listo');
     }
     await daniel.reload();
     await openMoney(daniel);
     await expect(partner(daniel, 'Otro administrador')).toContainText(/800[.\s]000/);
-    await partner(daniel, 'Otro administrador').getByRole('button', { name: 'Confirmar recepción' }).click();
-    await dialog(daniel).getByRole('button', { name: 'Confirmar recepción' }).click();
+    await partner(daniel, 'Otro administrador').getByRole('button', { name: 'No me llegó' }).click();
+    await dialog(daniel).getByLabel('Motivo').fill('El abono no aparece');
+    await dialog(daniel).getByRole('button', { name: 'No me llegó' }).click();
     await expect(dialog(daniel)).toHaveCount(0);
     const jhoan = await third.newPage();
     await openMoney(jhoan, 'third@test.invalid');
-    await partner(jhoan, 'Tercer administrador').getByRole('button', { name: 'Confirmar recepción' }).click();
-    await dialog(jhoan).getByRole('button', { name: 'Confirmar recepción' }).click();
+    await partner(jhoan, 'Otro administrador').getByRole('button', { name: 'Sí se entregó' }).click();
+    await dialog(jhoan).getByLabel('Motivo').fill('Entrega verificada');
+    await dialog(jhoan).getByRole('button', { name: 'Sí se entregó' }).click();
     await expect(dialog(jhoan)).toHaveCount(0);
     const after = await snapshot(request);
     const movements = after.state.transfers.filter((line) => line.profitShare);

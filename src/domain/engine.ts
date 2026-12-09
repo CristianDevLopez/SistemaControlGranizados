@@ -7,7 +7,7 @@ import {
 } from './operating-day.ts';
 import { applyProfitDistribution } from './profit-distributions.ts';
 import { applyPayroll, isPayrollCategory } from './payroll.ts';
-import { isPurchaseStock } from './expense-correction.ts';
+import { compensatePurchaseStock, isPurchaseStock, purchaseContributions } from './expense-correction.ts';
 import { prepareReportedLoss } from './reported-loss.ts';
 import { tankReading } from './tank-levels.ts';
 import { addDays, businessDay, periodStart } from './business-date.ts';
@@ -29,8 +29,8 @@ import {
   openCandyPackage,
 } from './v5-inventory.ts';
 import { isConsumableSupply, supplies } from './supplies.ts';
-import { applyV4, finishV4, activateScheduledCatalog } from './v4-runtime.ts';
-import { candies, expenseCategories, verificationText } from './v4-catalog.ts';
+import { addMerma, applyV4, finishV4, activateScheduledCatalog, receivePurchase } from './v4-runtime.ts';
+import { candies, componentCost, expenseCategories, verificationText } from './v4-catalog.ts';
 import { COOLER_SIZE_ID, initialState } from './initial.ts';
 import { employeeView } from './employee-view.ts';
 import { currentPayments, isSale, paymentMethod, paymentTotals, salePayments } from './payment-methods.ts';
@@ -45,12 +45,19 @@ import {
   isOrderAssistant,
   hasPermission,
   isShiftCashier,
+  openingBlocksClosing,
   shiftBlocksSales,
 } from './access.ts';
 import { lineTotal, quoteOrder } from './pricing.ts';
 import { orderedFlavors, hasAlcohol, liquidPortions, sameFlavors } from './flavors.ts';
 import { archivedShiftReview, archivedRequest, rehearsalShift } from './closing-archive.ts';
-import { cupPackageHints, previousShiftForOpening } from './closing-hints.ts';
+import {
+  openingCountWithPackages,
+  openingCupPackageHints,
+  openingReviewCount,
+  previousShiftForOpening,
+} from './closing-hints.ts';
+import { turnLosses } from './mermas.ts';
 import { applyChangeApproval, type ApprovalAccess } from './change-approval.ts';
 import {
   DomainError,
@@ -764,6 +771,77 @@ export function cashExpected(state: State, shiftId: string, at?: string): number
       .reduce((n, x) => n + x.amount, 0)
   );
 }
+
+export function pendingCashExpenses(state: State, shiftId: string) {
+  return state.expenses.filter(
+    (item) => item.shiftId === shiftId && item.source === 'cash' && item.status === 'pending',
+  );
+}
+
+function pendingCashTotal(state: State, shiftId: string, cutoff?: string) {
+  return pendingCashExpenses(state, shiftId)
+    .filter((item) => !cutoff || (item.cashAt ?? item.at) <= cutoff)
+    .reduce((sum, item) => sum + item.amount, 0);
+}
+
+export function closingExpectedCash(state: State, shift: Shift, count: Count) {
+  const cutoff = count.cutoffAt ?? count.at;
+  const handoff = state.transfers.find((item) => item.id === shift.closingFlow?.versions.at(-1)?.transferId);
+  const sent = handoff?.executedAt && handoff.executedAt <= cutoff ? handoff.amount : 0;
+  return cashExpected(state, shift.id, cutoff) - pendingCashTotal(state, shift.id, cutoff) + sent;
+}
+
+export function recordCashExpenseCorrection(
+  ctx: Parameters<typeof addMerma>[0],
+  expense: Expense,
+  returnedToExpected: number,
+  label: string,
+) {
+  const { state, command, actor, at } = ctx;
+  const shift = state.shifts.find((item) => item.id === expense.shiftId);
+  if (expense.source !== 'cash' || shift?.closingReview?.status !== 'approved') return 0;
+  const count = state.counts.find(
+    (item) => item.id === (shift.closingReview?.countId ?? shift.closingCountId),
+  );
+  if (count?.cash === undefined || (expense.cashAt ?? expense.at) > (count.cutoffAt ?? count.at)) return 0;
+  const expected = closingExpectedCash(state, shift, count);
+  const difference = count.cash - expected;
+  const adjustments = state.requests
+    .filter(
+      (item) =>
+        item.merma?.shiftId === shift.id &&
+        item.merma.reason &&
+        !item.merma.paymentId &&
+        !item.merma.superseded,
+    )
+    .reduce((sum, item) => sum + item.merma!.quantity, 0);
+  const recognized = Math.max(
+    Math.max(0, -(count.difference ?? 0)) + adjustments,
+    -difference - returnedToExpected,
+  );
+  const shortage = Math.max(0, -difference - recognized);
+  (shift.cashCorrections ??= []).push({
+    at,
+    eventId: command.id,
+    by: actor.id,
+    expenseId: expense.id,
+    expected,
+    difference,
+    label,
+  });
+  if (shortage)
+    addMerma(ctx, {
+      type: 'Efectivo',
+      article: 'cash',
+      quantity: shortage,
+      unitCost: 1,
+      saleValue: 0,
+      shiftId: shift.id,
+      sourceId: expense.id,
+      reason: label,
+    });
+  return shortage;
+}
 export function reviewedClosingCashInDrawer(state: State, shift: Shift): number | undefined {
   const version = shift.closingFlow?.versions.at(-1);
   const review = shift.closingReview;
@@ -844,7 +922,10 @@ export function locationBalance(
           x.accountId === locationId &&
           inPeriod(x) &&
           !state.shifts.some(
-            (shift) => shift.id === x.shiftId && shift.operationsReview?.verifiedTransfers?.[x.id]?.missing,
+            (shift) =>
+              shift.id === x.shiftId &&
+              (shift.operationsReview?.verifiedTransfers?.[x.id]?.missing ||
+                (!!x.reversesId && shift.operationsReview?.verifiedTransfers?.[x.reversesId]?.missing)),
           ),
       )
       .reduce((sum, x) => sum + x.amount, 0) +
@@ -1003,7 +1084,10 @@ function applyCommandCore(
   command: Command,
   actor: Actor,
   receivedAt: string,
-  correction?: Pick<import('./v4-runtime.ts').V4Context, 'expenseInventoryTiming' | 'expenseCountEffects'>,
+  correction?: Pick<
+    import('./v4-runtime.ts').V4Context,
+    'expenseInventoryTiming' | 'expenseCountEffects' | 'expenseUndoAdjustment'
+  >,
   employeePreview = false,
   access?: ApprovalAccess,
 ): { state: State; result: Result } {
@@ -1705,6 +1789,7 @@ function applyCommandCore(
         assert(!settings.auditRequest?.scope, 'Completa el arqueo antes de cerrar.', 'AUDIT_ACTIVE');
         const scheduled = settings.nextClosingAudit;
         const shift = state.shifts.find((s) => s.id === p.shiftId && s.status === 'open');
+        if (shift) assert(!openingBlocksClosing(shift), 'Completa la apertura antes de cerrar.');
         if (scheduled?.scope && shift && !shift.v4ClosingStarted && !shift.closingCountId) {
           cashier(actor, state, shift.id);
           assert(
@@ -2290,6 +2375,7 @@ function applyCommandCore(
       const kind = p.kind;
       assert(kind === 'opening' || kind === 'closing', 'Tipo de conteo inválido.');
       const shift = cashier(actor, state, p.shiftId);
+      if (kind === 'closing') assert(!openingBlocksClosing(shift), 'Completa la apertura antes de cerrar.');
       assert(
         !settings.auditId,
         'Completa el arqueo solicitado antes de continuar.',
@@ -2394,7 +2480,7 @@ function applyCommandCore(
           ? shift.blindOpening?.selection?.cash === false
             ? undefined
             : shift.base
-          : cashExpected(state, shift.id),
+          : cashExpected(state, shift.id) - pendingCashTotal(state, shift.id),
         attempt,
       );
       if (shift.blindOpening?.depth) {
@@ -2452,7 +2538,7 @@ function applyCommandCore(
           shift.closedAt = command.at;
           shift.status = 'closed';
           shift.closingReview =
-            status === 'review'
+            status === 'review' || pendingCashExpenses(state, shift.id).length > 0
               ? { status: 'pending' }
               : { status: 'approved', countId: count.id, automatic: true, at: command.at };
           shift.retained = count.cash;
@@ -2467,7 +2553,13 @@ function applyCommandCore(
           'mermas',
           kind === 'closing'
             ? `Cierre enviado · ${outstanding ? 'con diferencias' : 'sin diferencias'} · conteo ${attempt}.`
-            : `Apertura por autorizar · ${shift.blindOpening?.reviewReason === 'second' ? 'coincidió al segundo conteo' : 'con diferencias'}.`,
+            : `Apertura por autorizar · ${
+                shift.blindOpening?.reviewReason === 'audit'
+                  ? 'arqueo de apertura'
+                  : shift.blindOpening?.reviewReason === 'second'
+                    ? 'coincidió al segundo conteo'
+                    : 'con diferencias'
+              }.`,
         );
       break;
     }
@@ -2484,6 +2576,12 @@ function applyCommandCore(
           'Selecciona cómo se resuelve la diferencia.',
         );
       const opening = required(shift.blindOpening, 'Apertura en revisión');
+      const contingency = shift.openingAuthorization?.mode === 'contingency';
+      assert(
+        !contingency || actor.id !== (shift.offlineAuthorizedBy ?? shift.openingAuthorization?.by),
+        'Otro administrador debe revisar la apertura de contingencia.',
+        'FORBIDDEN',
+      );
       assert(!opening.scheduledAuditReviewId, 'Aprueba o rechaza el arqueo desde Revisiones.');
       assert(
         opening.status === 'review' || opening.status === 'authorized',
@@ -2497,9 +2595,7 @@ function applyCommandCore(
       const notes = p.notes == null || p.notes === '' ? undefined : text(p.notes, 'Nota', 1500);
       if (action !== 'request_audit') assert(notes, 'Escribe una nota para autorizar la apertura.');
       if (action === 'approve_count') {
-        const originalCount = state.counts.find(
-          (c) => c.id === (opening.auditCountIds?.at(-1) ?? shift.openingCountId),
-        );
+        const originalCount = openingReviewCount(state, shift);
         if (originalCount && countHasDifferences(originalCount))
           assert(
             ['previous_shortage', 'count_error'].includes(p.resolution) && notes,
@@ -2510,10 +2606,7 @@ function applyCommandCore(
             ['open', 'closed', 'provisional'].includes(shift.status),
           'La apertura ya fue revisada.',
         );
-        const count = required(
-          state.counts.find((item) => item.id === (opening.auditCountIds?.at(-1) ?? shift.openingCountId)),
-          'Conteo de apertura',
-        );
+        const count = required(openingReviewCount(state, shift), 'Conteo de apertura');
         assert(
           !shift.operationsReview?.countResolutions?.[count.id] || opening.reviewReason !== 'audit',
           'El inventario del arqueo ya fue aprobado. Autoriza la apertura con una nota.',
@@ -2528,7 +2621,9 @@ function applyCommandCore(
           if (value != null) correctionCount.items[key] = quantity(value, key, 1000000, true);
         }
         const sealedDeltas = reconcileSealedBags({ state, command, actor, at: receivedAt }, correctionCount);
-        const balances = count.expectedItems ?? stockBalances(state, count.cutoffAt ?? count.at);
+        const balances =
+          openingCountWithPackages(state, shift, count).expectedItems ??
+          stockBalances(state, count.cutoffAt ?? count.at);
         const attributed: Record<string, number> = {};
         const uncovered: Record<string, { difference: number; lastFullCountAt?: string }> = {};
         const inventoryAdjustments: Record<string, number> = {};
@@ -2553,8 +2648,7 @@ function applyCommandCore(
               notes,
             'La apertura de paquete debe corresponder al turno anterior y llevar una nota.',
           );
-          const first = state.counts.find((item) => item.id === opening.countIds?.[0]);
-          const hints = cupPackageHints(state, count, first);
+          const hints = openingCupPackageHints(state, shift, count);
           for (const id of p.openPackageHints) {
             const hint = hints.find((candidate) => candidate.sizeId === id);
             assert(hint, 'La pista de paquetes ya no coincide con el conteo.');
@@ -2569,6 +2663,7 @@ function applyCommandCore(
                 units,
                 by: actor.id,
                 openedAt: previous.closedAt,
+                recordedAt: receivedAt,
                 shiftId: previous.id,
               });
               movement(pack, -1, 'closing_opening', openingId, 'package', receivedAt);
@@ -2608,6 +2703,41 @@ function applyCommandCore(
               difference: adjustment,
               lastFullCountAt: lastFullCount?.cutoffAt ?? lastFullCount?.at,
             };
+        }
+        assert(
+          !p.reconcileTo || p.resolution !== 'count_error' || !Object.keys(p.reconcileTo).length,
+          'El cruce de sobrantes solo está disponible al atribuir diferencias.',
+        );
+        const lossLinks: { requestId: ID; quantity: number }[] = [];
+        if (p.resolution === 'previous_shortage' && previous) {
+          for (const [article, delta] of Object.entries({
+            ...attributed,
+            ...Object.fromEntries(Object.entries(uncovered).map(([id, item]) => [id, item.difference])),
+          })) {
+            if (delta >= 0) continue;
+            let quantity = -delta;
+            for (const request of turnLosses(state, previous.id, article)) {
+              const covered = Math.min(quantity, request.merma!.quantity);
+              if (!covered) break;
+              lossLinks.push({ requestId: request.id, quantity: covered });
+              quantity -= covered;
+            }
+            if (!quantity) continue;
+            const unitCost = componentCost(state, article, previous.closedAt ?? count.at);
+            addMerma(
+              { state, command, actor, at: receivedAt },
+              {
+                type: 'Cierre',
+                article,
+                quantity,
+                unitCost: unitCost ?? 0,
+                costMissing: unitCost === null,
+                saleValue: 0,
+                shiftId: previous.id,
+                sourceId: count.id,
+              },
+            );
+          }
         }
         if (p.reconcileTo && p.resolution !== 'count_error')
           for (const [article, mermaId] of Object.entries(p.reconcileTo)) {
@@ -2669,6 +2799,7 @@ function applyCommandCore(
             countId: count.id,
             differences: attributed,
             cash: p.resolution === 'count_error' ? 0 : count.difference,
+            ...(lossLinks.length && { lossLinks }),
           });
           if (previous.id === shift.reconcileClosingId)
             previous.closingReview.inventoryVerification = { status: 'verified', countId: verifiedCount.id };
@@ -2676,10 +2807,10 @@ function applyCommandCore(
         if (Object.keys(uncovered).length) {
           (shift.operationsReview ??= {}).openingDifferences = { countId: count.id, items: uncovered };
         }
-        if (count.cash !== undefined)
+        if (count.cash !== undefined && !contingency)
           shift.base = p.cash == null ? count.cash : money(p.cash, 'Efectivo corregido', true);
         shift.openedAt ??= command.at;
-        shift.authorizedBy = actor.id;
+        shift.authorizedBy ??= actor.id;
         shift.openingAuthorization ??= {
           mode: 'admin',
           reason: opening.reviewReason ?? 'differences',
@@ -2688,7 +2819,7 @@ function applyCommandCore(
           notes,
         };
         if (Object.keys(inventoryAdjustments).length)
-          shift.openingAuthorization.inventoryAdjustments = inventoryAdjustments;
+          shift.openingInventoryReview = { by: actor.id, at: receivedAt, notes, items: inventoryAdjustments };
         opening.status = 'reviewed';
         opening.review = { by: actor.id, at: receivedAt, notes };
         if (count.kind === 'audit') {
@@ -2704,11 +2835,11 @@ function applyCommandCore(
       }
       if (action === 'authorize') {
         assert(shift.status === 'open' && opening.status === 'review', 'La apertura ya fue autorizada.');
-        const count = state.counts.find(
-          (item) => item.id === (opening.auditCountIds?.at(-1) ?? shift.openingCountId),
-        );
+        const count = openingReviewCount(state, shift);
         const outstanding =
-          count && countHasDifferences(count) && !shift.operationsReview?.countResolutions?.[count.id];
+          count &&
+          countHasDifferences(count) &&
+          (!shift.operationsReview?.countResolutions?.[count.id] || (opening.auditCountIds?.length ?? 0) > 1);
         opening.status = outstanding ? 'authorized' : 'reviewed';
         if (count?.cash !== undefined && !outstanding) shift.base = count.cash;
         shift.openedAt ??= command.at;
@@ -2728,7 +2859,10 @@ function applyCommandCore(
             : 'Apertura autorizada. Ya se puede vender.';
       } else if (action === 'request_audit') {
         assert(!shift.reconcileClosingId, 'El arqueo completo ya fue presentado. Aprueba el conteo.');
-        assert(shift.status === 'open' && opening.status === 'review', 'El turno ya fue habilitado.');
+        assert(
+          shift.status === 'open' && !opening.audit && (opening.status === 'review' || contingency),
+          'Ya hay un arqueo pendiente o el turno no está abierto.',
+        );
         const allowed = physicalArticles(state)
           .filter((item) => item.id !== 'nevera')
           .map((x) => x.id);
@@ -2742,22 +2876,15 @@ function applyCommandCore(
           'Selecciona los artículos o el efectivo para el arqueo.',
         );
         opening.audit = { id: makeId('opening-audit'), cash, items, by: actor.id, at: receivedAt };
-        opening.status = 'audit';
+        if (!contingency) opening.status = 'audit';
         message = 'Arqueo de apertura solicitado.';
       } else {
         assert(
           opening.status === 'authorized' && shift.openingAuthorization?.mode === 'contingency',
           'La apertura ya no está pendiente de revisión por contingencia.',
         );
+        assert(!opening.audit, 'Completa el arqueo de apertura antes de revisar la contingencia.');
         opening.status = 'reviewed';
-        shift.openingAuthorization = {
-          mode: 'admin',
-          reason: 'contingency',
-          at: receivedAt,
-          by: actor.id,
-          notes,
-        };
-        shift.authorizedBy = actor.id;
         for (const request of state.requests.filter(
           (item) =>
             item.type === 'difference' &&
@@ -2780,22 +2907,39 @@ function applyCommandCore(
       assert(actor.online, 'Conéctate para enviar el conteo.', 'ONLINE_REQUIRED');
       const shift = cashier(actor, state, p.shiftId);
       const opening = shift.blindOpening;
+      const contingency = shift.openingAuthorization?.mode === 'contingency';
       assert(
-        opening?.status === 'audit' && opening.audit?.id === p.auditId,
+        opening && (opening.status === 'audit' || contingency) && opening.audit?.id === p.auditId,
         'El arqueo cambió. Actualiza el turno.',
       );
       const audit = opening.audit!;
       const list = physicalArticles(state).filter((x) => x.id !== 'nevera' && audit.items.includes(x.id));
-      const count = recordBlindCount(shift, 'audit', list, audit.cash ? shift.base : undefined);
+      const balances = contingency ? stockBalances(state, audit.at) : undefined;
+      const count = recordBlindCount(
+        shift,
+        'audit',
+        list,
+        audit.cash ? (contingency ? cashExpected(state, shift.id, audit.at) : shift.base) : undefined,
+      );
+      if (balances) {
+        count.cutoffAt = audit.at;
+        count.expectedItems = Object.fromEntries(list.map(({ id }) => [id, balances[id] ?? 0]));
+        count.differences = Object.fromEntries(
+          list.map(({ id }) => [id, count.items[id] - count.expectedItems![id]]),
+        );
+      }
       count.auditId = audit.id;
       count.requestedAt = audit.at;
       count.requestedBy = audit.by;
       (opening.auditCountIds ??= []).push(count.id);
       opening.audit = undefined;
-      opening.status = 'review';
+      if (!contingency) opening.status = 'review';
       opening.reviewReason = 'audit';
       outcome = 'COUNT_REVIEW';
-      notify('mermas', 'Apertura por autorizar · arqueo de apertura.');
+      notify(
+        'mermas',
+        contingency ? 'Arqueo de apertura por revisar.' : 'Apertura por autorizar · arqueo de apertura.',
+      );
       break;
     }
     case 'count':
@@ -2871,7 +3015,8 @@ function applyCommandCore(
                 ? auditRequest.expectedCash
                 : openingAudit
                   ? shift.base
-                  : cashExpected(state, shift.id, command.at);
+                  : cashExpected(state, shift.id, command.at) -
+                    (kind === 'closing' ? pendingCashTotal(state, shift.id, command.at) : 0);
       if (command.configVersion !== settings.version) sourcePricing();
       const archived = state.parameters.find(
         (v) => v.version === command.configVersion && v.kind === 'catalog',
@@ -2999,7 +3144,7 @@ function applyCommandCore(
         notify(
           'mermas',
           kind === 'closing'
-            ? `Cierre enviado · ${actor.name} · ${countHasDifferences(count) ? 'con diferencias' : 'sin diferencias'}.`
+            ? `Cierre enviado · ${countHasDifferences(count) ? 'con diferencias' : 'sin diferencias'}.`
             : `Diferencias registradas en conteo de ${kind}.`,
         );
       break;
@@ -3055,6 +3200,7 @@ function applyCommandCore(
         state.shifts.find((s) => s.id === p.shiftId),
         'Turno',
       );
+      assert(!openingBlocksClosing(shift), 'Completa la apertura antes de cerrar.');
       assert(
         !shift.closingFlow?.returned && shift.closingReview?.status !== 'returned',
         'El cierre enviado se corrige desde la revisión administrativa.',
@@ -3177,7 +3323,12 @@ function applyCommandCore(
       shift.status = 'closed';
       shift.retained = retained;
       shift.remittance = sent;
-      const automatic = count.blindAttempt === 1 && !countHasDifferences(count) && flow.versions.length === 1;
+      const automatic =
+        count.blindAttempt === 1 &&
+        !countHasDifferences(count) &&
+        closingExpectedCash(state, shift, count) === count.cash &&
+        pendingCashExpenses(state, shift.id).length === 0 &&
+        flow.versions.length === 1;
       shift.closingReview = automatic
         ? { status: 'approved', countId: count.id, automatic: true, at: receivedAt }
         : { status: 'pending' };
@@ -3209,6 +3360,10 @@ function applyCommandCore(
       assert(['closed', 'provisional'].includes(shift.status), 'Primero presenta el cierre.');
       assert(!shift.closingArchive, 'Este cierre está archivado y no admite nuevos ajustes.');
       assert(shift.closingReview?.status !== 'approved', 'Este cierre ya fue aprobado.');
+      assert(
+        pendingCashExpenses(state, shift.id).length === 0,
+        'Resuelve los gastos en efectivo pendientes antes de aprobar el cierre.',
+      );
       const original = required(
         state.counts.find((c) => c.id === shift.closingCountId),
         'Cierre original',
@@ -3238,10 +3393,6 @@ function applyCommandCore(
               state.orders.some((order) => order.id === request.referenceId && order.shiftId === shift.id),
           ),
           'Resuelve las solicitudes de cambio de medio de pago antes de aprobar.',
-        );
-        assert(
-          payments.every((item) => verified?.[item.id]),
-          'Verifica todas las transferencias del turno.',
         );
         const cutoffAt = original.cutoffAt ?? original.at;
         const expected = closingPreview(state, shift.id, { ...original, at: cutoffAt });
@@ -3904,9 +4055,6 @@ function applyCommandCore(
       );
       const reviewingOldItem =
         (p.requestId && ['correct_payment', 'reject_payment_change'].includes(p.action)) ||
-        (p.action === 'verify_transfer' &&
-          shift.closingReview?.status !== 'approved' &&
-          !shift.operationsReview?.verifiedTransfers?.[p.paymentId]) ||
         p.action === 'resolve_count' ||
         (p.action === 'resolve_opening' && shift.closingReview?.status !== 'approved');
       assert(
@@ -3996,15 +4144,29 @@ function applyCommandCore(
         }
         case 'verify_transfer': {
           const payment = required(
-            payments.find((item) => item.id === p.paymentId && paymentMethod(item) === 'transfer'),
+            payments.find(
+              (item) => item.id === p.paymentId && paymentMethod(item) === 'transfer' && item.amount > 0,
+            ),
             'Transferencia',
           );
           const verified = (metadata.verifiedTransfers ??= {});
-          assert(
-            !shift.closingFlow || shift.closingReview?.status !== 'approved',
-            'El cierre ya fue aprobado.',
-          );
+          assert(!verified[payment.id], 'La transferencia ya fue verificada.');
           verified[payment.id] = { by: actor.id, at: receivedAt, missing: p.missing === true };
+          if (p.missing === true)
+            addMerma(
+              { state, command, actor, at: receivedAt },
+              {
+                type: 'Efectivo',
+                article: 'cash',
+                quantity: payment.amount,
+                unitCost: 1,
+                saleValue: 0,
+                shiftId: shift.id,
+                sourceId: payment.id,
+                paymentId: payment.id,
+                reason: 'Transferencia no recibida',
+              },
+            );
           message =
             p.missing === true ? 'Transferencia registrada como faltante.' : 'Transferencia verificada.';
           break;
@@ -4170,6 +4332,10 @@ function applyCommandCore(
               shift.closingReview?.status !== 'approved' &&
               !metadata.resolution,
             'El cierre no está pendiente de resolución.',
+          );
+          assert(
+            pendingCashExpenses(state, shift.id).length === 0,
+            'Resuelve los gastos en efectivo pendientes antes de aprobar el cierre.',
           );
           assert(
             p.outcome === 'shortage' || p.outcome === 'surplus' || p.outcome === 'matched',
@@ -4613,11 +4779,27 @@ function applyCommandCore(
       break;
     }
     case 'create_shipment': {
-      admin(actor);
+      const immediate = p.from === 'Tarazá' && p.alreadyHere === true;
+      const cashierPurchase = actor.role !== 'admin';
+      if (cashierPurchase) {
+        assert(
+          actor.online && hasPermission(actor, 'expenses') && immediate && p.paidWith === 'cash',
+          'La compra del cajero debe ser en Tarazá y pagarse con la caja del turno.',
+          'FORBIDDEN',
+        );
+        assert(
+          !settings.auditId && !settings.auditRequest,
+          'Termina el arqueo antes de registrar la compra.',
+        );
+      }
       assert(['Medellín', 'Tarazá'].includes(p.from), 'Origen inválido.');
       assert(Array.isArray(p.items) && p.items.length > 0 && p.items.length <= 100, 'Agrega mercancía.');
       const items: ShipmentLine[] = p.items.map((v: Record<string, unknown>) => {
         const article = text(v.article, 'Artículo', 100);
+        assert(
+          !cashierPurchase || /^(sealed_bag|package|candy_pack|supply):/.test(article),
+          'Usa bolsas selladas, paquetes cerrados o la unidad del insumo.',
+        );
         assert(
           articles(state).some((x) => x.id === article),
           'Artículo desconocido.',
@@ -4635,6 +4817,8 @@ function applyCommandCore(
       });
       assert(new Set(items.map((x) => x.article)).size === items.length, 'No repitas artículos en el envío.');
       const photo = p.evidenceId ? evidence(p.evidenceId) : undefined;
+      if (cashierPurchase)
+        assert(photo || String(p.notes ?? '').trim(), 'Agrega foto o una nota explicativa.');
       ref = makeId('shipment');
       state.shipments.push({
         id: ref,
@@ -4671,7 +4855,7 @@ function applyCommandCore(
           source,
           locationId: source === 'treasury' ? p.locationId : undefined,
           supplier: p.supplier,
-          notes: 'Compra vinculada al envío',
+          notes: String(p.notes || 'Compra vinculada al envío').slice(0, 1500),
           shiftId: source === 'cash' ? operating().id : undefined,
           status: 'pending',
           shipmentId: ref,
@@ -4688,6 +4872,15 @@ function applyCommandCore(
         state.shipments.at(-1)!.expenseId = exp.id;
         notify('gastos', `Compra registrada · $${amount}.`);
       }
+      if (immediate)
+        receivePurchase({ state, command, actor, at: receivedAt }, ref, {
+          effectiveAt: command.at,
+          immediate: true,
+          undoAdjustment: p.undoAdjustment !== false,
+        });
+      message = immediate
+        ? 'Compra registrada. La mercancía ya está en el inventario.'
+        : 'Compra y envío registrados.';
       break;
     }
     case 'receive_shipment': {
@@ -4835,6 +5028,7 @@ function applyCommandCore(
             sizeId,
             units,
             openedAt: at,
+            recordedAt: receivedAt,
             shiftId,
             by: actor.id,
             openingEffect: {
@@ -4989,6 +5183,34 @@ function applyCommandCore(
       expense.status = p.approve === true ? 'approved' : 'rejected';
       expense.approvedBy = actor.id;
       expense.decidedAt = receivedAt;
+      if (expense.status === 'rejected') {
+        const purchase = state.shipments.find(
+          (item) => item.id === expense.shipmentId && item.expenseId === expense.id,
+        );
+        const receipt =
+          purchase && state.receipts.find((item) => item.shipmentId === purchase.id && item.immediate);
+        if (purchase && receipt) {
+          const stock = purchaseContributions(state, purchase);
+          const changes = stock.map((row) => ({ article: row.article, quantity: -row.quantity, at: row.at }));
+          compensatePurchaseStock({ state, command, actor, at: receivedAt }, changes, purchase.id);
+          for (const [index, row] of changes.entries()) {
+            movement(row.article, row.quantity, 'purchase_reversal', purchase.id, String(index), row.at);
+            state.stock.at(-1)!.recordedAt = receivedAt;
+          }
+          purchase.status = 'voided';
+        }
+        const label =
+          expense.shipmentId || expense.shipmentIds?.length ? 'Compra rechazada' : 'Gasto rechazado';
+        const shortage = recordCashExpenseCorrection(
+          { state, command, actor, at: receivedAt },
+          expense,
+          expense.amount,
+          label,
+        );
+        message = shortage
+          ? `${label} · Faltante de $${shortage.toLocaleString('es-CO')} en Pérdidas y recuperaciones.`
+          : `${label}.`;
+      }
       if (expense.status === 'approved' && expense.source === 'personal')
         state.transfers.push({
           id: makeId('reimbursement'),

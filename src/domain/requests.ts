@@ -8,7 +8,7 @@ import {
   reviewCounts,
   shiftTransfers,
 } from './turn-review.ts';
-import type { Count, Expense, Payment, Request, Shift, State, Transfer } from './types.ts';
+import type { Count, Expense, Payment, Request, Shift, Shipment, State, Transfer } from './types.ts';
 
 export const requestCategories = {
   shifts: 'Caja',
@@ -53,6 +53,7 @@ export type InboxEntry = {
   | { source: 'shift'; item: Shift }
   | { source: 'transfer'; item: Transfer }
   | { source: 'expense'; item: Expense }
+  | { source: 'shipment'; item: Shipment }
   | { source: 'payroll'; item: PayrollLiquidation }
   | { source: 'sale_transfer'; item: Payment; shift: Shift }
   | { source: 'inventory_count'; item: Count; shift: Shift }
@@ -89,7 +90,8 @@ export function adminRequests(state: State) {
         category:
           item.type === 'courtesy_excess' || item.change?.kind === 'save_promotion'
             ? 'promotions'
-            : (item.type === 'difference' &&
+            : item.supplySurplus ||
+                (item.type === 'difference' &&
                   state.counts.some((c) => c.id === item.referenceId && (c.global || c.auditScope))) ||
                 item.change?.kind === 'correct_inventory' ||
                 item.change?.kind === 'open_package' ||
@@ -102,9 +104,8 @@ export function adminRequests(state: State) {
     if (item.closingArchive) continue;
     const historical = rehearsalShift(state, item);
     for (const payment of shiftTransfers(state, item)) {
-      const pending =
-        !item.operationsReview?.verifiedTransfers?.[payment.id] && item.closingReview?.status !== 'approved';
-      if (!pending && inRehearsalPeriod(state, payment.at)) continue;
+      const pending = !item.operationsReview?.verifiedTransfers?.[payment.id];
+      if (inRehearsalPeriod(state, payment.at)) continue;
       queue.push({
         source: 'sale_transfer',
         item: payment,
@@ -149,7 +150,7 @@ export function adminRequests(state: State) {
       });
   }
   for (const item of state.transfers) {
-    const pending = transferPending(item.status);
+    const pending = item.profitShare && item.status === 'in_transit' ? false : transferPending(item.status);
     if (pending || !inRehearsalPeriod(state, item.at))
       queue.push({
         source: 'transfer',
@@ -169,6 +170,10 @@ export function adminRequests(state: State) {
         pending,
         category: 'expenses',
       });
+  }
+  for (const item of state.shipments) {
+    if (item.status === 'in_transit' || item.status === 'partial')
+      queue.push({ source: 'shipment', item, at: item.at, pending: true, category: 'expenses' });
   }
   for (const item of payrollData(state).liquidations) {
     if (item.status === 'draft') continue;

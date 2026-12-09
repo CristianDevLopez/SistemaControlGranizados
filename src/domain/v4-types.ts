@@ -49,6 +49,8 @@ export interface Merma {
   shiftId?: ID;
   receiptId?: ID;
   orderId?: ID;
+  paymentId?: ID;
+  reason?: string;
   sourceId: ID;
   state: 'open' | 'partial' | 'reconciled' | 'lost';
   emptyCup?: boolean;
@@ -81,6 +83,7 @@ export interface ClosingProposal {
     }[];
     money: { account: string; before: number; after: number }[];
     losses: { article: string; quantity: number; cost: number; saleValue: number; closed: boolean }[];
+    matchedOpenings?: { article: string; quantity: number; lossId: ID }[];
   };
   appliedEmployeeCount?: boolean;
   posterior?: boolean;

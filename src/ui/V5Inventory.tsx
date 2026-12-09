@@ -1,4 +1,5 @@
 import { tankZones } from '../domain/tank-levels.ts';
+import { effectiveSupplyObservations } from '../domain/supply-consumption.ts';
 import { countExpectedAfterVoids } from '../domain/opening-void.ts';
 import { useState } from 'react';
 import { useApp } from '../lib/store.tsx';
@@ -142,8 +143,7 @@ type CountWithV6Inventory = {
   openBagLevels?: Record<string, number>;
   machineCapacities?: Record<string, number>;
 };
-function supplyObservation(count: import('../domain/types.ts').Count, id: string) {
-  const observation = count.supplyObservations?.[id];
+function supplyObservation(observation?: import('../domain/supply-consumption.ts').SupplyObservation) {
   if (!observation) return undefined;
   return observation.kind === 'surplus'
     ? 'Más de lo esperado · +' + observation.quantity
@@ -158,16 +158,23 @@ export function GlobalCountComparison({ countId }: { countId: string }) {
   const shift = state.shifts.find((s) => s.id === count.shiftId),
     first = state.counts.find((c) => c.id === (count.globalBatchId ?? shift?.v5GlobalCountIds?.[0])) ?? count;
   const second = count.blindAttempt === 2 ? count : undefined;
+  const supplyObservations = effectiveSupplyObservations(state, count);
+  const hasSurplus = Object.values(supplyObservations).some(
+    (observation) =>
+      observation.kind === 'surplus' && observation.pending !== false && observation.corrected === undefined,
+  );
   const matched = (c: typeof count) =>
     !c.difference && Object.values(c.differences ?? {}).every((n) => Math.abs(n) < 0.01);
   return (
     <div>
       <p>
-        {matched(first)
-          ? 'Cuadró en el primer conteo'
-          : second && matched(second)
-            ? 'Cuadró en el segundo conteo'
-            : 'No cuadró'}
+        {hasSurplus
+          ? 'Insumos con excedente por revisar'
+          : matched(first)
+            ? 'Cuadró en el primer conteo'
+            : second && matched(second)
+              ? 'Cuadró en el segundo conteo'
+              : 'No cuadró'}
       </p>
       <p>
         Primer conteo: {date(first.at)}
@@ -201,7 +208,7 @@ export function GlobalCountComparison({ countId }: { countId: string }) {
                   {second && n !== first.items[id] && <small>Cambio {n - first.items[id]}</small>}
                 </td>
                 <td>{count.expectedItems?.[id] ?? 0}</td>
-                <td>{supplyObservation(count, id) ?? count.differences?.[id] ?? 0}</td>
+                <td>{supplyObservation(supplyObservations[id]) ?? count.differences?.[id] ?? 0}</td>
               </tr>
             ))}
             {state.flavors
@@ -245,6 +252,7 @@ export function GlobalCountExpected({ countId }: { countId: string }) {
   const { state } = useApp().data!,
     count = state.counts.find((c) => c.id === countId);
   if (!count) return null;
+  const supplyObservations = effectiveSupplyObservations(state, count);
   const expected = countExpectedAfterVoids(state, count);
   const rows = [
     ...Object.entries(count.items).map(([id, value]) => ({
@@ -298,7 +306,7 @@ export function GlobalCountExpected({ countId }: { countId: string }) {
                   : r.expected.toLocaleString('es-CO', { maximumFractionDigits: 2 })}
               </td>
               <td>
-                {supplyObservation(count, r.id) ??
+                {supplyObservation(supplyObservations[r.id]) ??
                   (r.value - r.expected).toLocaleString('es-CO', { maximumFractionDigits: 2 })}
               </td>
             </tr>

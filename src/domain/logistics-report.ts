@@ -1,4 +1,5 @@
 import { expenseParts, logisticsKind } from './expense-parts.ts';
+import { purchaseLineAmount } from './expense-correction.ts';
 import { recordBusinessDate } from './operating-day.ts';
 import { logisticsRules, orderLogistics } from './purchase-logistics.ts';
 import type { State } from './types.ts';
@@ -25,7 +26,7 @@ export function logistics(state: State, month?: string) {
     .map((shipment) => {
       const replaced = shipment.directPurchase || shipment.inventoryReplaced;
       const receipts = replaced ? [] : (receiptsByShipment.get(shipment.id) ?? []);
-      const sent = shipment.items.reduce((sum, item) => sum + item.quantity * item.unitCost, 0);
+      const sent = shipment.items.reduce((sum, item) => sum + purchaseLineAmount(item), 0);
       let received = replaced ? sent : 0;
       let losses = 0;
       for (const { article, unitCost } of shipment.items) {

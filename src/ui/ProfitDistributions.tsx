@@ -1,5 +1,7 @@
 import { Fragment, useState } from 'react';
 import {
+  canClaimProfit,
+  canResolveProfitClaim,
   isProfitLine,
   previousProfitPeriod,
   profitAmount,
@@ -28,13 +30,19 @@ import {
 } from './components.tsx';
 import { EvidenceButton } from './EvidenceButton.tsx';
 
-type ProfitAction = { title: string; action: 'approve' | 'cancel' | 'deliver' | 'confirm'; line: ProfitLine };
+type ProfitAction = {
+  title: string;
+  action: 'approve' | 'cancel' | 'deliver' | 'claim' | 'resolve_claim';
+  line: ProfitLine;
+  cancelled?: boolean;
+};
 
 const titles = {
   approve: 'Aprobar reparto',
   cancel: 'Anular solicitud',
   deliver: 'Registrar entrega',
-  confirm: 'Confirmar recepción',
+  claim: 'No me llegó',
+  resolve_claim: 'Sí se entregó',
 };
 
 function profitTitle(line: ProfitLine) {
@@ -46,9 +54,9 @@ function profitTitle(line: ProfitLine) {
 }
 
 function shareStatus(line: ProfitLine) {
-  if (line.status === 'confirmed')
-    return line.profitShare.returnsFunds ? 'Devolución confirmada' : 'Recibida';
-  if (line.status === 'in_transit') return line.profitShare.returnsFunds ? 'Devuelta' : 'Entregada';
+  if (line.status === 'confirmed' || line.status === 'in_transit')
+    return line.profitShare.returnsFunds ? 'Devuelta · Listo' : 'Entregada · Listo';
+  if (line.status === 'disputed') return 'Por revisar';
   if (line.status === 'cancelled') return 'Anulada';
   return line.profitShare.returnsFunds ? 'Por devolver' : 'Por entregar';
 }
@@ -331,7 +339,7 @@ export function ProfitMovements({
           ? group.some(
               (line) =>
                 (!reviewIds || reviewIds.has(line.id)) &&
-                (reviewFilter === 'all' || ['requested', 'in_transit'].includes(line.status)),
+                (reviewFilter === 'all' || ['requested', 'disputed'].includes(line.status)),
             )
           : (!account ||
               (account === 'cash'
@@ -341,12 +349,63 @@ export function ProfitMovements({
               (line) =>
                 ((!!line.executedAt || !!line.cancellation || month !== current) &&
                   colombiaMonth(line.executedAt ?? line.cancellation?.at ?? line.at) === month) ||
-                (month === current && ['requested', 'in_transit'].includes(line.status)),
+                (month === current &&
+                  (['requested', 'disputed'].includes(line.status) ||
+                    canClaimProfit(state, line, actor.id, new Date().toISOString()))),
             ),
     )
     .sort((a, b) => b[0].at.localeCompare(a[0].at));
   const open = (action: keyof typeof titles, line: ProfitLine, title = titles[action]) =>
     setOperation({ action, title, line });
+  const currentShift = state.shifts.find((row) => row.status === 'open');
+  const paymentOptions = [
+    ...(currentShift ? ['cash:' + currentShift.id] : []),
+    ...state.locations.filter((item) => item.active).map((item) => item.id),
+  ].flatMap((id) => {
+    const source = profitSource(state, id);
+    return source ? [{ value: source.id, label: source.name, custodianId: source.custodianId }] : [];
+  });
+  const claimButtons = (line: ProfitLine) => (
+    <>
+      {canClaimProfit(state, line, actor.id, new Date().toISOString()) && (
+        <button
+          type="button"
+          className="button secondary small"
+          disabled={!app.online}
+          onClick={() => open('claim', line)}
+        >
+          No me llegó
+        </button>
+      )}
+      {canResolveProfitClaim(line, actor.id) && (
+        <>
+          <button
+            type="button"
+            className="button secondary small"
+            disabled={!app.online}
+            onClick={() => open('resolve_claim', line)}
+          >
+            {line.profitShare.returnsFunds ? 'Sí se devolvió' : 'Sí se entregó'}
+          </button>
+          <button
+            type="button"
+            className="button secondary small"
+            disabled={!app.online}
+            onClick={() =>
+              setOperation({
+                action: 'resolve_claim',
+                line,
+                cancelled: true,
+                title: line.profitShare.returnsFunds ? 'Anular devolución' : 'Anular entrega',
+              })
+            }
+          >
+            Anular
+          </button>
+        </>
+      )}
+    </>
+  );
   const trace = (line: ProfitLine) => (
     <div>
       {line.executedAt && (
@@ -355,10 +414,24 @@ export function ProfitMovements({
           {date(line.executedAt)}
         </small>
       )}
-      {line.confirmedAt && (
+      {line.confirmedAt && line.confirmedBy !== line.executedBy && (
         <small>
           Confirmó {name(line.confirmedBy!)} · {date(line.confirmedAt)}
         </small>
+      )}
+      {line.profitShare.claim && (
+        <p>
+          Reclamo de {name(line.profitShare.claim.by)} · {date(line.profitShare.claim.at)} ·{' '}
+          {line.profitShare.claim.notes}
+        </p>
+      )}
+      {line.profitShare.claim?.resolution && (
+        <p>
+          {line.profitShare.claim.resolution.cancelled ? 'Anulada' : 'Confirmada'} por{' '}
+          {name(line.profitShare.claim.resolution.by)}
+          {' · '}
+          {date(line.profitShare.claim.resolution.at)} · {line.profitShare.claim.resolution.notes}
+        </p>
       )}
       {line.cancellation && (
         <small>
@@ -399,12 +472,9 @@ export function ProfitMovements({
         const pending = group.some((line) => line.status === 'requested');
         const partial = group.some((line) => line.executedAt);
         const nextStep = (line: ProfitLine) => {
-          if (line.status === 'confirmed') return 'Listo.';
+          if (line.status === 'confirmed' || line.status === 'in_transit') return 'Listo.';
           if (line.status === 'cancelled') return 'Anulada.';
-          if (line.status === 'in_transit') {
-            const status = line.profitShare.returnsFunds ? 'Devuelto' : 'Entregado';
-            return status + '. Falta que ' + name(line.recipientId) + ' confirme.';
-          }
+          if (line.status === 'disputed') return 'Reclamo pendiente de otro administrador.';
           const remaining = 2 - approvals.length;
           if (remaining === 2) return 'Faltan 2 aprobaciones.';
           if (remaining === 1) return 'Falta 1 aprobación de otro admin.';
@@ -485,7 +555,9 @@ export function ProfitMovements({
                           <div className="table-actions">
                             {line.status === 'requested' &&
                               approvals.length === 2 &&
-                              place?.custodianId === actor.id && (
+                              (place?.custodianId === actor.id ||
+                                (!!line.profitShare.replacesAttemptId &&
+                                  paymentOptions.some((item) => item.custodianId === actor.id))) && (
                                 <button
                                   className="button small secondary"
                                   disabled={!app.online}
@@ -504,25 +576,7 @@ export function ProfitMovements({
                                     : 'Registrar entrega'}
                                 </button>
                               )}
-                            {line.status === 'in_transit' && line.recipientId === actor.id && (
-                              <button
-                                className="button small secondary"
-                                disabled={!app.online}
-                                onClick={() =>
-                                  open(
-                                    'confirm',
-                                    line,
-                                    line.profitShare.returnsFunds
-                                      ? 'Confirmar devolución'
-                                      : 'Confirmar recepción',
-                                  )
-                                }
-                              >
-                                {line.profitShare.returnsFunds
-                                  ? 'Confirmar devolución'
-                                  : 'Confirmar recepción'}
-                              </button>
-                            )}
+                            {claimButtons(line)}
                             {!transferId && (
                               <button className="button small secondary" onClick={() => setDetail(line)}>
                                 Ver detalle
@@ -552,7 +606,8 @@ export function ProfitMovements({
           {detail.notes && <p>{detail.notes}</p>}
           {votes(detail)}
           {trace(detail)}
-          {detail.executedAt && !detail.profitShare.returnsFunds && (
+          {claimButtons(detail)}
+          {detail.status === 'confirmed' && detail.executedAt && !detail.profitShare.returnsFunds && (
             <button
               className="button secondary"
               disabled={!app.online}
@@ -613,7 +668,7 @@ export function ProfitMovements({
               <p>Total ya repartido {money(settled.reduce((sum, line) => sum + profitAmount(line), 0))}</p>
             </>
           )}
-          {['deliver', 'confirm'].includes(operation.action) && (
+          {['deliver', 'claim', 'resolve_claim'].includes(operation.action) && (
             <p>
               {name(selected.recipientId)} · {money(selected.amount)}
             </p>
@@ -622,9 +677,37 @@ export function ProfitMovements({
             key={operation.action}
             fields={
               operation.action === 'deliver'
-                ? deliveryFields
-                : operation.action === 'cancel'
-                  ? [{ name: 'note', label: 'Motivo', type: 'textarea', required: true }]
+                ? [
+                    ...(selected.profitShare.replacesAttemptId
+                      ? [
+                          {
+                            name: 'source',
+                            label: 'Caja o cuenta del nuevo movimiento',
+                            type: 'select' as const,
+                            required: true,
+                            options: paymentOptions.filter((item) => item.custodianId === actor.id),
+                          },
+                        ]
+                      : []),
+                    ...deliveryFields,
+                  ]
+                : operation.action === 'cancel' ||
+                    operation.action === 'claim' ||
+                    operation.action === 'resolve_claim'
+                  ? [
+                      ...(operation.cancelled
+                        ? [
+                            {
+                              name: 'destination',
+                              label: 'Caja o cuenta donde se registra el reverso',
+                              type: 'select' as const,
+                              required: true,
+                              options: paymentOptions,
+                            },
+                          ]
+                        : []),
+                      { name: 'note', label: 'Motivo', type: 'textarea', required: true },
+                    ]
                   : []
             }
             submit={operation.title}
@@ -632,6 +715,7 @@ export function ProfitMovements({
             onSubmit={async (values) => {
               await run(operation.action, {
                 ...values,
+                ...(operation.action === 'resolve_claim' && { cancelled: operation.cancelled === true }),
                 requestId: selected.profitShare.requestId,
                 transferId: selected.id,
               });

@@ -240,6 +240,7 @@ function AuditSetupDialog({
       {
         name: 'items',
         label: 'Artículos para contar',
+        hint: 'Niveles de tanques: lee con la máquina apagada. Lo mejor es pedirlos para la próxima apertura.',
         type: 'multiselect',
         value: schedule?.items,
         options: customAuditArticles(state).map(({ id, name }) => ({ value: id, label: name })),
@@ -324,6 +325,7 @@ export function OperationalCountDialog({ request, onClose }: { request: AuditReq
       <p>
         {auditMomentLabels[request.moment!]} · {auditScopeLabels[request.scope!]}
       </p>
+      {tanks.length > 0 && <p>Lee los tanques con la máquina apagada.</p>}
       <FieldsForm
         key={attempt}
         fields={[

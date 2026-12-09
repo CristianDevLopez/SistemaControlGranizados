@@ -79,16 +79,17 @@ export function commandPermission(type: CommandType): Permission | undefined {
 
 export function shiftBlocksSales(shift: Shift | undefined): boolean {
   if (shift?.v5GlobalStatus === 'counting' || shift?.v5GlobalStatus === 'review') return true;
-  const opening = shift?.blindOpening?.status;
   return (
     shift?.v4ClosingStarted === true ||
-    opening === 'pending' ||
-    opening === 'recount' ||
-    opening === 'review' ||
-    opening === 'audit' ||
+    (!!shift && openingBlocksClosing(shift)) ||
     shift?.blindClosing?.status === 'ready' ||
     shift?.blindClosing?.status === 'recount'
   );
+}
+
+export function openingBlocksClosing(shift: Shift) {
+  const opening = shift.blindOpening?.status;
+  return ['pending', 'recount', 'review', 'audit'].includes(opening ?? '');
 }
 
 export function isShiftCashier(actor: Actor, shift: Shift | undefined): boolean {

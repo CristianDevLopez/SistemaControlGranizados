@@ -1,5 +1,5 @@
 import { TurnCorrectionButton } from './TurnCorrection.tsx';
-import { closingCupPackageHints, cupPackageHints, previousShiftForOpening } from '../domain/closing-hints.ts';
+import { closingCupPackageHints, openingCupPackageHints } from '../domain/closing-hints.ts';
 import { legacyOpeningNeedsReview } from '../domain/turn-review.ts';
 import { isProfitLine } from '../domain/profit-distributions.ts';
 import { ProfitMovements } from './ProfitDistributions.tsx';
@@ -14,7 +14,7 @@ import { GlobalCountComparison, GlobalCountExpected } from './V5Inventory.tsx';
 import { auditCanReview } from '../domain/operational-audit.ts';
 import { compareRecordedOrder } from '../domain/sync-reconciliation.ts';
 import { syncOrderId } from '../domain/engine.ts';
-import { businessDay } from '../domain/business-date.ts';
+import { addDays, businessDay } from '../domain/business-date.ts';
 import { countHasDifferences } from '../domain/engine.ts';
 import { V4Mermas } from './V4Mermas.tsx';
 import { useState } from 'react';
@@ -44,17 +44,23 @@ import { TurnReview } from './TurnReview.tsx';
 import { Money } from './Money.tsx';
 import { EvidenceButton } from './EvidenceButton.tsx';
 import { ExpenseApproval } from './ExpenseApproval.tsx';
+import { ReceiveMerchandise, remainingMerchandise } from './Merchandise.tsx';
+import { purchaseInventoryText } from './PurchaseForm.tsx';
+import { purchaseForExpense } from '../domain/expense-correction.ts';
 import { openingItemsField } from './CashAudit.tsx';
 export function Control(props: { onHistory: () => void; initialCategory?: keyof typeof requestCategories }) {
   const app = useApp();
   const [tab, setTab] = useState('reviews');
-  const [from, setFrom] = useState(operatingDay(app.data!.state.settings[0]).slice(0, 7) + '-01');
-  const [to, setTo] = useState(operatingDay(app.data!.state.settings[0]));
+  const lastCompleteMonth = addDays(operatingDay(app.data!.state.settings[0]).slice(0, 7) + '-01', -1).slice(
+    0,
+    7,
+  );
+  const [month, setMonth] = useState(lastCompleteMonth);
   const firstCounts = app.data!.state.counts.filter(
     (count) =>
       count.blindAttempt === 1 &&
-      recordBusinessDate(app.data!.state, count) >= from &&
-      recordBusinessDate(app.data!.state, count) <= to,
+      month <= lastCompleteMonth &&
+      recordBusinessDate(app.data!.state, count).slice(0, 7) === month,
   );
 
   const receivedCounts = app.data!.state.counts.filter(
@@ -103,24 +109,13 @@ export function Control(props: { onHistory: () => void; initialCategory?: keyof 
       <Panel title="Coincidencia en el primer conteo">
         <p>{OPERATING_DAY_LABEL}</p>
         <div className="form-grid">
-          <label className="field" htmlFor="control-from">
-            Desde
+          <label className="field">
+            Mes completo
             <input
-              id="control-from"
-              aria-label="Desde"
-              type="date"
-              value={from}
-              onChange={(e) => setFrom(e.target.value)}
-            />
-          </label>
-          <label className="field" htmlFor="control-to">
-            Hasta
-            <input
-              id="control-to"
-              aria-label="Hasta"
-              type="date"
-              value={to}
-              onChange={(e) => setTo(e.target.value)}
+              type="month"
+              max={lastCompleteMonth}
+              value={month}
+              onChange={(e) => setMonth(e.target.value)}
             />
           </label>
         </div>
@@ -363,6 +358,83 @@ function LegacyControl({
                 {group.map((entry) => {
                   if (entry.source === 'request') {
                     const request = entry.item;
+                    if (request.supplySurplus) {
+                      const surplus = request.supplySurplus;
+                      const article = articles(state).find((item) => item.id === surplus.article);
+                      return (
+                        <RequestCard
+                          key={request.id}
+                          pending={entry.pending}
+                          at={entry.at}
+                          status={request.status}
+                          title="Revisar insumo con más de lo esperado"
+                        >
+                          <p>
+                            {article?.name ?? surplus.article} · +{surplus.quantity} {article?.unit}
+                          </p>
+                          {surplus.recountAt && <p>Recuento pedido para la próxima apertura.</p>}
+                          {entry.pending && (
+                            <div className="button-row">
+                              <button
+                                className="button secondary"
+                                disabled={!app.online}
+                                onClick={() =>
+                                  void perform('v4', {
+                                    action: 'resolve_supply_surplus',
+                                    requestId: request.id,
+                                    decision: 'accept',
+                                  })
+                                }
+                              >
+                                Está bien
+                              </button>
+                              <button
+                                className="button secondary"
+                                disabled={!app.online}
+                                onClick={() =>
+                                  setAction({
+                                    title: 'Corregir el conteo',
+                                    command: 'v4',
+                                    payload: {
+                                      action: 'resolve_supply_surplus',
+                                      requestId: request.id,
+                                      decision: 'correct',
+                                    },
+                                    fields: [
+                                      {
+                                        name: 'counted',
+                                        label: 'Cantidad contada',
+                                        type: 'number',
+                                        min: 0,
+                                        required: true,
+                                      },
+                                      { name: 'notes', label: 'Nota', type: 'textarea', required: true },
+                                    ],
+                                  })
+                                }
+                              >
+                                Corregir el conteo
+                              </button>
+                              {!surplus.recountAt && (
+                                <button
+                                  className="button secondary"
+                                  disabled={!app.online}
+                                  onClick={() =>
+                                    void perform('v4', {
+                                      action: 'resolve_supply_surplus',
+                                      requestId: request.id,
+                                      decision: 'recount',
+                                    })
+                                  }
+                                >
+                                  Pedir conteo
+                                </button>
+                              )}
+                            </div>
+                          )}
+                        </RequestCard>
+                      );
+                    }
                     if (request.openingVoid) return <OpeningVoidReview key={request.id} request={request} />;
                     if (request.change) return <ChangeRequestCard key={request.id} request={request} />;
                     const auditCount =
@@ -644,6 +716,31 @@ function LegacyControl({
                   }
                   if (entry.source === 'sale_transfer') {
                     const payment = entry.item;
+                    if (isMine) {
+                      const pending = entries.filter(
+                        (item) =>
+                          item.source === 'sale_transfer' && item.shift.id === entry.shift.id && item.pending,
+                      );
+                      const count = pending.length;
+                      const amount = pending.reduce(
+                        (sum, item) => sum + (item.source === 'sale_transfer' ? item.item.amount : 0),
+                        0,
+                      );
+                      const at = entry.shift.openedAt ?? entry.shift.requestedAt;
+                      return (
+                        <RequestCard
+                          key={entry.shift.id + ':transferencias'}
+                          pending
+                          at={at}
+                          status="pending"
+                          title={`${count} ${count === 1 ? 'transferencia pendiente' : 'transferencias pendientes'} · ${money(amount)}`}
+                        >
+                          <button className="button small primary" onClick={() => setShiftId(entry.shift.id)}>
+                            Verificar transferencias del turno
+                          </button>
+                        </RequestCard>
+                      );
+                    }
                     const decision = entry.shift.operationsReview?.verifiedTransfers?.[payment.id];
                     const account = state.locations.find((item) => item.id === payment.accountId);
                     return (
@@ -720,17 +817,14 @@ function LegacyControl({
                     const shift = entry.item;
                     const requested = shift.status === 'requested';
                     const closingCount = state.counts.find((count) => count.id === shift.closingCountId);
-                    const openingCount = state.counts.find((count) => count.id === shift.openingCountId);
                     const showClosingHint = !!closingCount && shift.status === 'closed';
                     const hint =
                       actor.id === shift.cashierId || !entry.pending
                         ? undefined
                         : showClosingHint
                           ? closingCupPackageHints(state, shift, closingCount)[0]
-                          : openingCount &&
-                              ['review', 'authorized'].includes(shift.blindOpening?.status ?? '') &&
-                              previousShiftForOpening(state, shift)
-                            ? cupPackageHints(state, openingCount)[0]
+                          : ['review', 'authorized'].includes(shift.blindOpening?.status ?? '')
+                            ? openingCupPackageHints(state, shift)[0]
                             : undefined;
                     return (
                       <RequestCard
@@ -813,7 +907,22 @@ function LegacyControl({
                   if (entry.source === 'payroll') {
                     return <PayrollApproval key={entry.item.id} liquidation={entry.item} />;
                   }
+                  if (entry.source === 'shipment') {
+                    return (
+                      <RequestCard
+                        key={entry.item.id}
+                        pending
+                        at={entry.at}
+                        status="pending"
+                        title="Recibir mercancía de la compra"
+                      >
+                        <p>{purchaseInventoryText(state, remainingMerchandise(state, entry.item))}</p>
+                        <ReceiveMerchandise shipment={entry.item} />
+                      </RequestCard>
+                    );
+                  }
                   if (entry.source === 'expense') {
+                    const purchase = purchaseForExpense(state, entry.item);
                     const expense = entry.item;
                     return (
                       <RequestCard
@@ -831,7 +940,16 @@ function LegacyControl({
                           <p>{state.locations.find((account) => account.id === expense.locationId)?.name}</p>
                         )}
                         {expense.notes && <p>{expense.notes}</p>}
+                        {purchase && ['in_transit', 'partial'].includes(purchase.status) && (
+                          <p>
+                            La aprobación registra el pago. La mercancía entra cuando se registre la
+                            recepción.
+                          </p>
+                        )}
                         <div className="button-row">
+                          {purchase && ['in_transit', 'partial'].includes(purchase.status) && (
+                            <ReceiveMerchandise shipment={purchase} label="Recibir ahora" />
+                          )}
                           {expense.evidenceId && <EvidenceButton id={expense.evidenceId} />}
                           <ExpenseApproval
                             expense={expense}
