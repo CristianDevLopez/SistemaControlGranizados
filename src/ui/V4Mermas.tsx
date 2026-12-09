@@ -2,6 +2,7 @@ import { operatingDay, recordBusinessDate, OPERATING_DAY_LABEL } from '../domain
 import { PerformanceReport } from './PerformanceReport.tsx';
 import { useState } from 'react';
 import { articles } from '../domain/engine.ts';
+import { receiptLineReview } from '../domain/receipt-review.ts';
 import { businessDay, periodStart } from '../domain/business-date.ts';
 import {
   canReclassifyServedLoss,
@@ -454,7 +455,7 @@ export function V4Mermas() {
             .filter((r) => r.v4 && inLossPeriod(state, r.at))
             .flatMap((r) =>
               Object.keys(r.items)
-                .filter((article) => !r.reviewed?.[article])
+                .filter((article) => !receiptLineReview(state, r, article))
                 .map((article) => (
                   <div className="list-row" key={r.id + article}>
                     <div>

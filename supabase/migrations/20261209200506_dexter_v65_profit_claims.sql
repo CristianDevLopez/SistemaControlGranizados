@@ -81,7 +81,7 @@ declare
             'expense_purchase', 'purchase_reversal', 'purchase_count_compensation',
             'supply_count_resolution', 'supply_count_resolution_offset'
           ) or (
-            coalesce(movements.data->>'reason','') = 'receipt'
+            coalesce(movements.data->>'reason','') in ('receipt', 'receipt_correction')
             and (movements.data->>'recordedAt')::timestamptz > (movements.data->>'at')::timestamptz
           ))$new$;
 begin

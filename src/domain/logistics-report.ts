@@ -2,6 +2,7 @@ import { expenseParts, logisticsKind } from './expense-parts.ts';
 import { purchaseContributions, purchaseLineAmount } from './expense-correction.ts';
 import { recordBusinessDate } from './operating-day.ts';
 import { logisticsRules, orderLogistics } from './purchase-logistics.ts';
+import { receiptLineReview } from './receipt-review.ts';
 import type { State } from './types.ts';
 
 export const logisticsLabels = {
@@ -52,7 +53,7 @@ export function logistics(state: State, month?: string) {
             const total = receipt.items[article] ?? 0;
             const bad = Math.max(
               0,
-              (receipt.damaged[article] ?? 0) - (receipt.reviewed?.[article]?.good ?? 0),
+              (receipt.damaged[article] ?? 0) - (receiptLineReview(state, receipt, article)?.good ?? 0),
             );
             const lost =
               receipt.missing?.[article] === 'lost'

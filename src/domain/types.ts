@@ -745,6 +745,7 @@ export interface ParameterVersion {
   version: number;
 }
 export interface Audit {
+  receiptReview?: { receiptId: ID; article: string; good: number; notes: string };
   purchaseDownloads?: { supplier: string; day: string; count: number }[];
   auditSchedule?: {
     moment: 'surprise' | 'next_opening' | 'next_closing';

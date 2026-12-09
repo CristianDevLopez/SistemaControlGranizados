@@ -5,6 +5,7 @@ import { isSale, salePayments } from '../domain/payment-methods.ts';
 import { componentCost } from '../domain/v4-catalog.ts';
 import { logistics } from '../domain/logistics-report.ts';
 import { expenseParts } from '../domain/expense-parts.ts';
+import { receiptLineReview } from '../domain/receipt-review.ts';
 import { purchaseLineAmount } from '../domain/expense-correction.ts';
 import { payrollAccruals } from '../domain/payroll.ts';
 import { payrollExportRows } from './payroll-files.ts';
@@ -310,7 +311,7 @@ export function v4ExportRows(state: State, range?: ExportRange) {
         llegaron_bien: n - (r.damaged[article] ?? 0),
         danados: r.damaged[article] ?? 0,
         faltante: r.missing?.[article],
-        revisado: r.reviewed?.[article],
+        revisado: receiptLineReview(state, r, article),
         fecha_colombia: colombiaDate(r.at),
         fecha_utc: r.at,
       })),

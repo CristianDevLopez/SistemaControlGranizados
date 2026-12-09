@@ -17,6 +17,7 @@ import { candies, expenseCategories } from './v4-catalog.ts';
 import { canLinkLogistics, expenseParts } from './expense-parts.ts';
 import { correctPayrollDays, isPayrollCategory, payrollLineTotal } from './payroll.ts';
 import { v4Move, v4Note, type V4Context } from './v4-runtime.ts';
+import { receiptLineReview } from './receipt-review.ts';
 
 export const expenseCorrectionLabels = {
   edit: 'Editar',
@@ -160,7 +161,7 @@ export function isHistoricalPurchaseMovement(row: StockMovement) {
   return (
     isPurchaseStock(row.reason) ||
     row.reason === 'purchase_count_compensation' ||
-    (row.reason === 'receipt' && !!row.recordedAt && row.recordedAt > row.at)
+    (['receipt', 'receipt_correction'].includes(row.reason) && !!row.recordedAt && row.recordedAt > row.at)
   );
 }
 
@@ -194,9 +195,10 @@ export function canEditPurchaseItems(state: State, purchase: Shipment) {
     purchase.status === 'received' &&
     receipts.length > 0 &&
     receipts.every((receipt) =>
-      Object.entries(receipt.damaged).every(
-        ([article, damaged]) =>
-          (!damaged && receipt.missing?.[article] !== 'lost') || !!receipt.reviewed?.[article],
+      Object.keys(receipt.items).every(
+        (article) =>
+          (!receipt.damaged[article] && receipt.missing?.[article] !== 'lost') ||
+          !!receiptLineReview(state, receipt, article),
       ),
     )
   );
@@ -355,7 +357,7 @@ export function planExpenseCorrection(state: State, target: Record<string, unkno
           Object.keys(receipt.items).every(
             (article) =>
               (!(receipt.damaged[article] > 0) && receipt.missing?.[article] !== 'lost') ||
-              receipt.reviewed?.[article],
+              receiptLineReview(state, receipt, article),
           ),
         ),
       'Resuelve las novedades de recepción antes de anular el envío.',

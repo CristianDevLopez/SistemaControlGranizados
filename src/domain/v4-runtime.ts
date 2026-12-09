@@ -31,6 +31,7 @@ import { isPayrollCategory } from './payroll.ts';
 import { resolveSupplySurplus } from './supply-consumption.ts';
 import { inventoryCountedAfter } from './turn-correction.ts';
 import { canReclassifyServedLoss, mermaDate } from './mermas.ts';
+import { receiptLineReview } from './receipt-review.ts';
 
 export type V4Context = {
   state: State;
@@ -265,6 +266,20 @@ export function finishV4(before: State, state: State, command: Command, actor: A
   )
     return;
   const ctx = { state, command, actor, at };
+  if (command.type === 'v4' && command.payload.action === 'review_receipt') {
+    const audit = state.audit.find((item) => item.eventId === command.id);
+    if (audit) {
+      const { receiptId, article, good, notes } = command.payload;
+      audit.referenceId = String(receiptId);
+      audit.detail = 'Recepción revisada · ' + v4Note(notes);
+      audit.receiptReview = {
+        receiptId: String(receiptId),
+        article: String(article),
+        good: Number(good ?? 0),
+        notes: v4Note(notes),
+      };
+    }
+  }
   if (!staged?.turnCorrection) applyV4OrderCandy(before, ctx);
   for (const request of state.requests.filter(
     (r) =>
@@ -1244,11 +1259,14 @@ function reviewReceipt(ctx: V4Context) {
   const article = String(p.article),
     bad = receipt.damaged[article] ?? 0;
   assert(Object.hasOwn(receipt.items, article), 'Artículo no recibido.');
-  assert(!receipt.reviewed?.[article], 'Esta línea ya se revisó.');
+  assert(!receiptLineReview(state, receipt, article), 'Esta línea ya se revisó.');
   const good = quantity(p.good ?? 0, 'Dañados corregidos a buenos', bad, true),
     notes = v4Note(p.notes);
   const factor = candies(state).find((c) => c.id === article)?.perBag ?? 1;
-  v4Move(ctx, article, good * factor, 'receipt_correction', receipt.id);
+  if (good) {
+    v4Move({ ...ctx, at: receipt.at }, article, good * factor, 'receipt_correction', receipt.id);
+    state.stock.at(-1)!.recordedAt = at;
+  }
   const shipment = state.shipments.find((s) => s.id === receipt.shipmentId)!;
   const lost =
     receipt.missing?.[article] === 'lost'
@@ -1264,7 +1282,6 @@ function reviewReceipt(ctx: V4Context) {
       receiptId: receipt.id,
       sourceId: receipt.id,
     });
-  (receipt.reviewed ??= {})[article] = { by: actor.id, at, good, notes };
   v4Notify(ctx, 'recepcion_resuelta', 'Recepción revisada', receipt.id);
   for (const n of state.notifications.filter((n) => n.referenceId === receipt.id))
     n.resolved = { by: actor.name, at };

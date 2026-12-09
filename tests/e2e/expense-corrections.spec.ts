@@ -137,6 +137,12 @@ test('A-18 y A-20 corrige mercancía recibida por tandas con un faltante definit
     },
     other,
   );
+  const reviewed = (await snapshot(request)).state;
+  expect(reviewed.receipts).toEqual(receipts);
+  expect(reviewed.audit.find((row) => row.receiptReview?.receiptId === receipts.at(-1)!.id)).toMatchObject({
+    by: other.id,
+    receiptReview: { article: old, good: 0, notes: 'Faltante definitivo' },
+  });
 
   await login(page);
   await navigate(page, 'Compras y gastos');
