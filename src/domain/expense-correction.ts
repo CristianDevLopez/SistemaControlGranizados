@@ -225,13 +225,34 @@ function receivedPurchaseChanges(
     retained.set(row.article, (retained.get(row.article) ?? 0) + row.quantity);
     availableByDate.set(row.at, (availableByDate.get(row.at) ?? 0) - row.quantity);
   };
+  const increases = (line: ShipmentLine) => line.quantity > (existing.get(line.article) ?? 0);
+  const reclassifiesPackages = items.some((line) => line.article.startsWith('package:') && increases(line));
   for (const line of items.filter((item) => originalArticles.has(item.article))) {
     const dates = byArticle.get(line.article) ?? [];
+    const receivedQuantity = dates.reduce((sum, row) => sum + row.quantity, 0);
+    if (
+      reclassifiesPackages &&
+      line.article.startsWith('package:') &&
+      line.quantity < (existing.get(line.article) ?? 0) &&
+      line.quantity < receivedQuantity
+    ) {
+      // Round the units being reclassified, not those staying in their original size.
+      const removedByDate = new Map(
+        allocateReceivedStock({ ...line, quantity: receivedQuantity - line.quantity }, dates).map((row) => [
+          row.at,
+          row.quantity,
+        ]),
+      );
+      for (const row of dates) {
+        const quantity = row.quantity - (removedByDate.get(row.at) ?? 0);
+        if (quantity > 1e-7) reserve({ ...row, quantity });
+      }
+      continue;
+    }
     // Old candy purchases used bags on the order and base units in the receipt ledger.
     const unchangedLegacyCandy = unchanged(line) && candies(state).some((candy) => candy.id === line.article);
     for (const row of unchangedLegacyCandy ? dates : allocateReceivedStock(line, dates)) reserve(row);
   }
-  const increases = (line: ShipmentLine) => line.quantity > (existing.get(line.article) ?? 0);
   for (const line of items.filter((item) => !increases(item))) {
     let remaining = line.quantity - (retained.get(line.article) ?? 0);
     if (remaining <= 1e-7) continue;

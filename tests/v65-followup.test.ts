@@ -642,8 +642,8 @@ test.each([3, 10])(
 );
 
 test.each([
-  { batches: [3, 7], kept: [1, 5] },
-  { batches: [2, 3, 5], kept: [1, 1, 4] },
+  { batches: [3, 7], kept: [2, 4] },
+  { batches: [2, 3, 5], kept: [2, 2, 2] },
 ])(
   'A-18 y A-20 reclasifican cuatro paquetes de las tandas $batches y conservan seis',
   ({ batches, kept }) => {
@@ -796,13 +796,12 @@ test.each([false, true])('A-18 reclasifica hacia un tamaño ya recibido, orden i
   state = applyCommand(change.state, approval, other, later).state;
   expect(stockBalances(state)).toMatchObject({ [original]: 6, [replacement]: 6 });
   expect(state.receipts).toEqual(receipts);
-  for (const [at, quantity] of [
-    [after, 5],
-    [later, 7],
-  ] as const)
-    expect(state.stock.filter((row) => row.at === at).reduce((sum, row) => sum + row.quantity, 0)).toBe(
-      quantity,
-    );
+  const byDate = (article: string, at: string) =>
+    state.stock
+      .filter((row) => row.article === article && row.at === at)
+      .reduce((sum, row) => sum + row.quantity, 0);
+  expect([byDate(original, after), byDate(original, later)]).toEqual([2, 4]);
+  expect([byDate(replacement, after), byDate(replacement, later)]).toEqual([3, 3]);
   expect(applyCommand(state, approval, other, later).state).toEqual(state);
 });
 
