@@ -359,6 +359,7 @@ test('A-28 el aviso de vasos cambia con la venta, la apertura y la recarga sin c
   const expected = { orders: 1, payments: 1, packages: 1, cups: before.settings[0].cupPackageUnits };
   await expect.poll(synced, { timeout: 25000 }).toEqual(expected);
   await page.reload();
+  await expect(page.getByRole('heading', { name: 'Hagamos un gran día.' })).toBeVisible();
   await expect(warning).toHaveCount(0);
   await expect.poll(synced).toEqual(expected);
 });
