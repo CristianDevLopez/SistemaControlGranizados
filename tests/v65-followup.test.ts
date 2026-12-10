@@ -1314,3 +1314,87 @@ test.each([0, 1])(
     expect(state.shifts[0].closingReview?.inventoryVerification?.status).toBe('verified');
   },
 );
+
+test.each([
+  { quantities: [6, 4, 1], keptB: [1, 3], receivedC: [0, 0] },
+  { quantities: [7, 4, 0], keptB: [1, 3], receivedC: [0, 0] },
+  { quantities: [6, 3, 1], keptB: [1, 2], receivedC: [0, 1] },
+])('A-18/A-20 conservan el reparto aprobado en una segunda edición: $quantities', (scenario) => {
+  let state = fixture();
+  state.settings[0].v4Enabled = true;
+  const [a, b, c] = state.sizes.map((size) => 'package:' + size.id);
+  const line = (article: string, quantity: number) => ({ article, quantity, unitCost: 1000 });
+  state = run(
+    state,
+    'create_shipment',
+    {
+      from: 'Medellín',
+      supplier: 'Tienda ficticia',
+      paidWith: 'treasury',
+      locationId: ids.location,
+      items: [line(a, 10)],
+    },
+    admin,
+  ).state;
+  const shipmentId = state.shipments[0].id;
+  for (const [at, good] of [
+    [after, 3],
+    [later, 7],
+  ] as const)
+    state = atCommand(
+      state,
+      'v4',
+      { action: 'receive', shipmentId, lines: { [a]: { good, missing: 'later' } } },
+      admin,
+      at,
+    ).state;
+  const receipts = structuredClone(state.receipts);
+  const approve = (items: ReturnType<typeof line>[], version: number, at: string) => {
+    const request = atCommand(
+      state,
+      'v4',
+      {
+        action: 'correct_expense',
+        expenseId: state.expenses[0].id,
+        operation: 'edit',
+        version,
+        reason: 'Corrección de paquetes de prueba',
+        items,
+      },
+      admin,
+      at,
+    );
+    const approval = cmd(
+      'resolve_change',
+      {
+        requestId: request.result.referenceId,
+        approve: true,
+        inventoryTiming: 'original',
+        expenseCountEffects: [],
+      },
+      other,
+      { at },
+    );
+    state = applyCommand(request.state, approval, other, at).state;
+    expect(applyCommand(state, approval, other, at).state.stock).toEqual(state.stock);
+  };
+  const byDate = (article: string) =>
+    [after, later].map((at) =>
+      state.stock
+        .filter((row) => row.article === article && row.at === at)
+        .reduce((sum, row) => sum + row.quantity, 0),
+    );
+  approve([line(a, 6), line(b, 4)], 0, '2026-10-23T19:00:00.000Z');
+  expect(byDate(a)).toEqual([2, 4]);
+  expect(byDate(b)).toEqual([1, 3]);
+  const articles = [a, b, c];
+  approve(
+    scenario.quantities.flatMap((quantity, index) => (quantity ? [line(articles[index], quantity)] : [])),
+    1,
+    '2026-10-23T20:00:00.000Z',
+  );
+  expect(byDate(a)).toEqual([2, 4]);
+  expect(byDate(b)).toEqual(scenario.keptB);
+  expect(byDate(c)).toEqual(scenario.receivedC);
+  expect(state.receipts).toEqual(receipts);
+});

@@ -227,8 +227,19 @@ function receivedPurchaseChanges(
   };
   const increases = (line: ShipmentLine) => line.quantity > (existing.get(line.article) ?? 0);
   const reclassifiesPackages = items.some((line) => line.article.startsWith('package:') && increases(line));
-  for (const line of items.filter((item) => originalArticles.has(item.article))) {
-    const dates = byArticle.get(line.article) ?? [];
+  // Keep approved allocations for unchanged order lines, including reclassified stock.
+  // A changed or newly added line must not take units already assigned to those lines.
+  const fixedArticles = new Set(items.filter(unchanged).map((line) => line.article));
+  for (const row of posted) {
+    if (!fixedArticles.has(row.article) || row.quantity <= 1e-7) continue;
+    const quantity = Math.min(row.quantity, receivedCapacity(row.article, availableByDate.get(row.at) ?? 0));
+    if (quantity > 1e-7) reserve({ ...row, quantity });
+  }
+  for (const line of items.filter((item) => originalArticles.has(item.article) && !unchanged(item))) {
+    const dates = (byArticle.get(line.article) ?? []).map((row) => ({
+      ...row,
+      quantity: Math.min(row.quantity, receivedCapacity(line.article, availableByDate.get(row.at) ?? 0)),
+    }));
     const receivedQuantity = dates.reduce((sum, row) => sum + row.quantity, 0);
     if (
       reclassifiesPackages &&
@@ -249,11 +260,9 @@ function receivedPurchaseChanges(
       }
       continue;
     }
-    // Old candy purchases used bags on the order and base units in the receipt ledger.
-    const unchangedLegacyCandy = unchanged(line) && candies(state).some((candy) => candy.id === line.article);
-    for (const row of unchangedLegacyCandy ? dates : allocateReceivedStock(line, dates)) reserve(row);
+    for (const row of allocateReceivedStock(line, dates)) reserve(row);
   }
-  for (const line of items.filter((item) => !increases(item))) {
+  for (const line of items.filter((item) => !increases(item) && !unchanged(item))) {
     let remaining = line.quantity - (retained.get(line.article) ?? 0);
     if (remaining <= 1e-7) continue;
     const reservedAt = new Map(
