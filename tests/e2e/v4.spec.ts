@@ -2,7 +2,7 @@ import { expect, test, type Page, type APIRequestContext } from '@playwright/tes
 import { admin, other, cashier, cmd, ids } from '../support/fixture.ts';
 import { signInCashierOffline, signInCashierWithPin } from '../support/offline-terminal.ts';
 import { physicalArticles, visibleClosingArticles, visibleClosingPreview } from '../../src/domain/engine.ts';
-import { locationBalance } from '../../src/domain/engine.ts';
+import { cupBalances, locationBalance } from '../../src/domain/engine.ts';
 import type { CommandType, State } from '../../src/domain/types.ts';
 const gateway = 'http://127.0.0.1:5180/dexter';
 const headers = {
@@ -319,7 +319,7 @@ test('A-28 el aviso de vasos cambia con la venta, la apertura y la recarga sin c
   page,
   request,
 }) => {
-  test.setTimeout(60000);
+  test.setTimeout(90000);
   const state = (await snapshot(request)).state as State;
   const size = state.sizes[0];
   await execute(request, 'create_shipment', {
@@ -328,6 +328,7 @@ test('A-28 el aviso de vasos cambia con la venta, la apertura y la recarga sin c
     supplier: 'Saldo ficticio',
     items: [{ article: 'cup:' + size.id, quantity: 1, unitCost: 200 }],
   });
+  const before = (await snapshot(request)).state as State;
   await page.goto('/');
   await signInCashierWithPin(page);
   await page.evaluate(() => navigator.serviceWorker.ready.then(() => true));
@@ -346,6 +347,20 @@ test('A-28 el aviso de vasos cambia con la venta, la apertura y la recarga sin c
   await signInCashierOffline(page);
   await expect(warning).toHaveCount(0);
   await page.context().setOffline(false);
+  const synced = async () => {
+    const current = (await snapshot(request)).state as State;
+    return {
+      orders: current.orders.length - before.orders.length,
+      payments: current.payments.length - before.payments.length,
+      packages: current.packages.length - before.packages.length,
+      cups: cupBalances(current)['cup:' + size.id] ?? 0,
+    };
+  };
+  const expected = { orders: 1, payments: 1, packages: 1, cups: before.settings[0].cupPackageUnits };
+  await expect.poll(synced, { timeout: 25000 }).toEqual(expected);
+  await page.reload();
+  await expect(warning).toHaveCount(0);
+  await expect.poll(synced).toEqual(expected);
 });
 
 for (const adjust of [true, false]) {
