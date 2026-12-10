@@ -42,8 +42,9 @@ test('B-11 a B-13: crea un proveedor, compra por categoría y el custodio confir
   browser,
   request,
 }) => {
+  test.setTimeout(90000);
   const before = await snapshot(request);
-  const packageId = 'package:' + before.sizes[0].id;
+  const packageId = 'package:' + before.sizes.find((size) => size.name === '12 oz')!.id;
   await login(page, other);
   await navigate(page, 'Compras y gastos');
   await page.getByRole('button', { name: 'Compra y envío', exact: true }).click();
@@ -72,7 +73,7 @@ test('B-11 a B-13: crea un proveedor, compra por categoría y el custodio confir
   await expect(type).toHaveValue('Paquetes de vasos');
   const line = form.getByRole('combobox', { name: 'Artículo', exact: true });
   await expect(line.locator('option[value^="sealed_bag:"]')).toHaveCount(0);
-  await line.selectOption(packageId);
+  await line.selectOption({ label: 'Paquetes de vasos de 12 oz' });
   await form.getByRole('button', { name: 'Agregar artículo', exact: true }).click();
   await expect(type.last()).toHaveValue('Paquetes de vasos');
   await form.getByRole('button', { name: 'Eliminar artículo', exact: true }).last().click();

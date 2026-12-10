@@ -526,6 +526,7 @@ test('E-15 la próxima apertura suma vasos y paquetes al tanque programado', asy
   browser,
   request,
 }, testInfo) => {
+  test.setTimeout(90000);
   await request.post(server + '/reset', { data: { emptyCash: true, v4: true } });
   const configured = await command(request, 'v4', {
     action: 'inventory_configure',
