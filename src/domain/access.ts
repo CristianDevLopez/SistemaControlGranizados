@@ -9,6 +9,7 @@ export const expenseCustodianMessage =
   'El costo debe revisarlo un administrador distinto del custodio del pago.';
 
 export function expenseCustodianId(state: State, expense: Expense): string {
+  if (expense.payment?.custodianId) return expense.payment.custodianId;
   if (expense.source === 'treasury')
     return state.locations.find((account) => account.id === expense.locationId)?.custodianId ?? expense.by;
   if (expense.source === 'cash')

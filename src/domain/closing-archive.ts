@@ -22,6 +22,13 @@ export function shiftReviewPending(shift: Shift) {
   );
 }
 
+export function hasPosteriorClosingReview(shift: Shift) {
+  return (
+    shift.closingReview?.posteriorReview === true ||
+    !!shift.v4Reviews?.some((review) => review.posterior && review.status !== 'rejected')
+  );
+}
+
 export function archivedShiftReview(state: State, shift: Shift) {
   return !!shift.closingArchive || (!shiftReviewPending(shift) && rehearsalShift(state, shift));
 }

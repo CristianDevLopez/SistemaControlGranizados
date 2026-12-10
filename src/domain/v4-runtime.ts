@@ -30,8 +30,10 @@ import {
 import { isPayrollCategory } from './payroll.ts';
 import { resolveSupplySurplus } from './supply-consumption.ts';
 import { inventoryCountedAfter } from './turn-correction.ts';
+import { lossCostBreakdown, revalueCurrentMonthLosses, totalLossCost } from './loss-valuation.ts';
+import { countAlreadyAdjusted, surplusChoices } from './loss-surplus.ts';
 import { canReclassifyServedLoss, mermaDate } from './mermas.ts';
-import { receiptLineReview } from './receipt-review.ts';
+import { cleanReceiptReview, receiptIssues, receiptLineReview } from './receipt-review.ts';
 
 export type V4Context = {
   state: State;
@@ -40,6 +42,7 @@ export type V4Context = {
   at: string;
   /** Internal second-admin execution of a previously staged closing proposal. */
   approvedClosing?: boolean;
+  openingSurplus?: { id: string; article: string; quantity: number };
   expenseInventoryTiming?: ExpenseInventoryTiming;
   expenseCountEffects?: unknown;
   expenseUndoAdjustment?: boolean;
@@ -89,9 +92,48 @@ export function v4Notify(ctx: V4Context, type: string, text: string, referenceId
     attempts: 0,
   });
 }
-export function addMerma(ctx: V4Context, data: Omit<Merma, 'state' | 'recoveries' | 'history'>) {
+export function addMerma(
+  ctx: V4Context,
+  data: Omit<Merma, 'state' | 'recoveries' | 'history'>,
+  lossNote?: string,
+) {
   const id = eventId(ctx.command, 'merma:' + data.sourceId + ':' + data.article);
-  if (ctx.state.requests.some((r) => r.id === id)) return;
+  const recorded = ctx.state.requests.find((r) => r.id === id);
+  if (recorded) return recorded.merma;
+  const costBreakdown =
+    data.costBreakdown ??
+    (data.receiptId
+      ? {
+          [data.article]: {
+            quantity: data.quantity,
+            unitCost: data.unitCost,
+            source: data.unitCost > 0 ? ('real' as const) : ('missing' as const),
+          },
+        }
+      : !data.orderId && !data.paymentId
+        ? lossCostBreakdown(
+            ctx.state,
+            { [data.article]: data.quantity, ...data.components },
+            data.accountingAt ?? ctx.at,
+          )
+        : undefined);
+  const merma: Merma = {
+    ...data,
+    ...(costBreakdown && {
+      costBreakdown,
+      unitCost: totalLossCost(costBreakdown) / data.quantity,
+      costMissing: Object.values(costBreakdown).some((item) => item.source === 'missing'),
+    }),
+    state: lossNote === undefined ? 'open' : 'lost',
+    recoveries: [],
+    history: [
+      {
+        by: ctx.actor.id,
+        at: ctx.at,
+        notes: lossNote === undefined ? 'Registrada' : `Cerrada como pérdida · ${lossNote}`,
+      },
+    ],
+  };
   ctx.state.requests.push({
     id,
     type: 'difference',
@@ -99,14 +141,20 @@ export function addMerma(ctx: V4Context, data: Omit<Merma, 'state' | 'recoveries
     at: ctx.at,
     status: 'approved',
     notes: 'Merma de ' + data.type,
-    merma: {
-      ...data,
-      state: 'open',
-      recoveries: [],
-      history: [{ by: ctx.actor.id, at: ctx.at, notes: 'Registrada' }],
-    },
+    merma,
   });
+  return merma;
 }
+function updateCashLoss(ctx: V4Context, loss: Merma, quantity: number, notes: string) {
+  loss.quantity = quantity;
+  const cashCost = loss.costBreakdown?.cash;
+  if (cashCost) cashCost.quantity = quantity;
+  loss.superseded = quantity === 0;
+  loss.state =
+    quantity <= loss.recoveries.reduce((sum, row) => sum + row.quantity, 0) ? 'reconciled' : 'open';
+  loss.history.push({ by: ctx.actor.id, at: ctx.at, notes });
+}
+
 export function servedCupLoss(state: State, count: Count, article: string, cups: number, at = count.at) {
   const size = state.sizes.find((s) => article === 'cup:' + s.id);
   if (!size || cups <= 0) return undefined;
@@ -117,25 +165,47 @@ export function servedCupLoss(state: State, count: Count, article: string, cups:
     ...flavors.map((f) => ['liquid:' + f.id, ouncesPerFlavor * cups]),
     ...Object.entries(recipe).map(([id, n]) => [id, n * cups]),
   ]);
-  const costs = [
-    componentCost(state, article, at),
-    ...Object.entries(components).map(([id, amount]) => {
-      const cost = componentCost(state, id, at);
-      return cost === null ? null : (cost * amount) / cups;
-    }),
-  ];
+  const costBreakdown = lossCostBreakdown(state, { [article]: cups, ...components }, at);
   return {
     size,
     ouncesPerFlavor,
     flavorCount: flavors.length,
     hasCandy: Object.values(recipe).some((amount) => amount > 0),
     components,
-    costMissing: costs.some((cost) => cost === null),
-    unitCost: costs.reduce<number>((total, cost) => total + (cost ?? 0), 0),
+    costMissing: Object.values(costBreakdown).some((cost) => cost.source === 'missing'),
+    unitCost: totalLossCost(costBreakdown) / cups,
+    costBreakdown,
     saleValue: size.alcoholPrice ?? size.plainPrice ?? 0,
+    saleBasis: `Precio de ${size.name} ${size.alcoholPrice != null ? 'con licor' : 'sin licor'}`,
   };
 }
-export function countMermas(ctx: V4Context, count: Count, sourceId: string, closingVerification = false) {
+export function unmeasuredServedComponents(
+  state: State,
+  count: Count,
+  components: Record<string, number>,
+  cutoff: string,
+) {
+  return Object.fromEntries(
+    Object.entries(components).filter(([article]) => {
+      if (inventoryCountedAfter(state, article, cutoff, false)) return false;
+      if (!article.startsWith('liquid:')) return !Object.hasOwn(count.items, article);
+      if (count.tankReadings?.length)
+        return !count.tankReadings.some((reading) => 'liquid:' + reading.flavorId === article);
+      return (
+        !count.machineLevels ||
+        (!Object.hasOwn(count.items, article) &&
+          Object.keys(count.items).some((id) => id.startsWith('liquid:')))
+      );
+    }),
+  );
+}
+export function countMermas(
+  ctx: V4Context,
+  count: Count,
+  sourceId: string,
+  closingVerification = false,
+  recoverable: Record<string, boolean> = {},
+) {
   const differences = { ...count.differences, ...(count.difference ? { cash: count.difference } : {}) };
   for (const [article, delta] of Object.entries(differences)) {
     if (delta >= 0) continue;
@@ -149,7 +219,8 @@ export function countMermas(ctx: V4Context, count: Count, sourceId: string, clos
         ? coverTurnShortage(ctx.state, count.shiftId, article, -delta).uncovered
         : -delta;
     if (!shortage) continue;
-    const loss = servedCupLoss(ctx.state, count, article, shortage);
+    const accountingAt = count.cutoffAt ?? count.at;
+    const loss = servedCupLoss(ctx.state, count, article, shortage, accountingAt);
     const components = loss?.components ?? {};
     const deductedComponents = Object.fromEntries(
       Object.entries(components).filter(([key]) => !count.machineLevels || !key.startsWith('liquid:')),
@@ -157,18 +228,23 @@ export function countMermas(ctx: V4Context, count: Count, sourceId: string, clos
     for (const [key, value] of Object.entries(deductedComponents))
       v4Move(ctx, key, -value, 'merma_served', sourceId, article);
     const cost = loss?.unitCost ?? (article === 'cash' ? 1 : componentCost(ctx.state, article, count.at));
-    addMerma(ctx, {
-      type: article === 'cash' ? 'Efectivo' : 'Cierre',
-      article,
-      quantity: shortage,
-      costMissing: loss?.costMissing ?? cost === null,
-      unitCost: cost ?? 0,
-      saleValue: article === 'cash' ? 1 : (loss?.saleValue ?? 0),
-      shiftId: count.shiftId,
-      sourceId,
-      components,
-      ...(loss && { deductedComponents }),
-    });
+    addMerma(
+      ctx,
+      {
+        type: article === 'cash' ? 'Efectivo' : 'Cierre',
+        article,
+        quantity: shortage,
+        costMissing: loss?.costMissing ?? cost === null,
+        unitCost: cost ?? 0,
+        saleValue: article === 'cash' ? 1 : (loss?.saleValue ?? 0),
+        shiftId: count.shiftId,
+        sourceId,
+        components,
+        accountingAt,
+        ...(loss && { deductedComponents, costBreakdown: loss.costBreakdown, saleBasis: loss.saleBasis }),
+      },
+      recoverable[article] === false ? count.notes : undefined,
+    );
   }
 }
 function orderCandy(state: State, order?: Order) {
@@ -281,6 +357,14 @@ export function finishV4(before: State, state: State, command: Command, actor: A
     }
   }
   if (!staged?.turnCorrection) applyV4OrderCandy(before, ctx);
+  if (
+    JSON.stringify(before.shipments) !== JSON.stringify(state.shipments) ||
+    JSON.stringify(before.expenses.map((expense) => expense.status)) !==
+      JSON.stringify(state.expenses.map((expense) => expense.status)) ||
+    JSON.stringify(before.settings[0].v5?.presentations) !==
+      JSON.stringify(state.settings[0].v5?.presentations)
+  )
+    revalueCurrentMonthLosses(before, state, at, actor.id);
   for (const request of state.requests.filter(
     (r) =>
       r.reportedLoss &&
@@ -289,17 +373,23 @@ export function finishV4(before: State, state: State, command: Command, actor: A
   )) {
     const loss = request.reportedLoss!;
     for (const [article, n] of Object.entries(loss.components))
-      addMerma(ctx, {
-        type: 'Reportadas',
-        article,
-        quantity: n,
-        unitCost: loss.unitCosts[article] ?? 0,
-        costMissing: loss.costMissing,
-        saleValue: 0,
-        sourceId: request.id,
-        reportedLossId: request.id,
-        shiftId: request.referenceId,
-      });
+      addMerma(
+        ctx,
+        {
+          type: 'Reportadas',
+          article,
+          quantity: n,
+          unitCost: loss.unitCosts[article] ?? 0,
+          costMissing: loss.costMissing,
+          saleValue: article === loss.saleArticle ? (loss.saleValue ?? 0) : 0,
+          ...(article === loss.saleArticle && { saleBasis: loss.saleBasis }),
+          accountingAt: loss.occurredAt ?? loss.until,
+          sourceId: request.id,
+          reportedLossId: request.id,
+          shiftId: request.referenceId,
+        },
+        command.payload.recoverable === true ? undefined : loss.notes || loss.reason,
+      );
   }
   for (const order of state.orders.filter(
     (o) =>
@@ -327,12 +417,12 @@ export function finishV4(before: State, state: State, command: Command, actor: A
         !r.merma.superseded &&
         r.merma.sourceId === shift.v4Reviews?.at(-1)?.id,
     )) {
-      const loss = request.merma!;
-      loss.quantity = Math.max(0, -difference);
-      loss.superseded = loss.quantity === 0;
-      loss.state =
-        loss.quantity <= loss.recoveries.reduce((sum, r) => sum + r.quantity, 0) ? 'reconciled' : 'open';
-      loss.history.push({ by: actor.id, at, notes: 'Recalculada por anulación del pedido ' + order.number });
+      updateCashLoss(
+        ctx,
+        request.merma!,
+        Math.max(0, -difference),
+        'Recalculada por anulación del pedido ' + order.number,
+      );
     }
   }
   for (const shift of state.shifts) {
@@ -356,7 +446,7 @@ export function finishV4(before: State, state: State, command: Command, actor: A
           : (opening.differences?.[article] ?? delta),
       ]),
     );
-    countMermas(ctx, verified, proposal.id, true);
+    countMermas(ctx, verified, proposal.id, true, proposal.recoverable);
   }
   for (const transfer of state.transfers) {
     const old = before.transfers.find((t) => t.id === transfer.id);
@@ -372,15 +462,12 @@ export function finishV4(before: State, state: State, command: Command, actor: A
       (r) => r.merma?.sourceId === transfer.id && r.merma.article === 'cash',
     );
     if (existing?.merma) {
-      existing.merma.quantity = shortage;
-      existing.merma.superseded = shortage === 0;
-      existing.merma.state =
-        shortage <= existing.merma.recoveries.reduce((sum, r) => sum + r.quantity, 0) ? 'reconciled' : 'open';
-      existing.merma.history.push({
-        by: actor.id,
-        at,
-        notes: transfer.receiptCorrection?.notes ?? 'Recepción actualizada',
-      });
+      updateCashLoss(
+        ctx,
+        existing.merma,
+        shortage,
+        transfer.receiptCorrection?.notes ?? 'Recepción actualizada',
+      );
     } else if (shortage > 0)
       addMerma(ctx, {
         type: 'Efectivo',
@@ -464,15 +551,21 @@ export function finishV4(before: State, state: State, command: Command, actor: A
       request.article &&
       request.quantity
     )
-      addMerma(ctx, {
-        type: 'Daños',
-        article: request.article,
-        quantity: request.quantity,
-        unitCost: componentCost(state, request.article, at) ?? 0,
-        costMissing: componentCost(state, request.article, at) === null,
-        saleValue: 0,
-        sourceId: request.id,
-      });
+      addMerma(
+        ctx,
+        {
+          type: 'Daños',
+          article: request.article,
+          quantity: request.quantity,
+          unitCost: componentCost(state, request.article, at) ?? 0,
+          costMissing: componentCost(state, request.article, at) === null,
+          saleValue: 0,
+          sourceId: request.id,
+          accountingAt: request.at,
+          shiftId: request.referenceId,
+        },
+        command.payload.recoverable === true ? undefined : request.notes,
+      );
   }
   for (const order of state.orders.filter(
     (o) =>
@@ -787,6 +880,14 @@ export function applyV4(ctx: V4Context): {
       count && shipment && shipment.at <= (count.cutoffAt ?? count.at),
       'La compra debe ser anterior al conteo.',
     );
+    const cutoff = count.cutoffAt ?? count.at;
+    const cutoffTime = Date.parse(cutoff);
+    const earliest = Date.parse(shipment.at);
+    const selected = p.effectiveAt == null ? Math.max(earliest, cutoffTime - 1) : Date.parse(p.effectiveAt);
+    assert(
+      Number.isFinite(selected) && selected >= earliest && selected <= cutoffTime,
+      'Elige una fecha y hora entre la compra y el conteo.',
+    );
     const remaining = remainingShipmentQuantity(state, shipment, p.article);
     const current = purchaseAdjustedCount(state, count);
     assert(
@@ -794,11 +895,11 @@ export function applyV4(ctx: V4Context): {
       'El sobrante ya no coincide con el envío.',
     );
     receivePurchase(ctx, shipment.id, {
-      effectiveAt: shipment.at,
+      effectiveAt: new Date(selected).toISOString(),
       lines: { [p.article]: { good: remaining, missing: 'later' } },
-      undoAdjustment: p.undoAdjustment !== false,
+      undoAdjustment: p.undoAdjustment === true,
     });
-    return { message: 'Recepción registrada a la hora de la compra. Se recalculó el cierre.' };
+    return { message: 'Recepción registrada antes del conteo. Se recalculó el cierre.' };
   }
   assert(actor.role === 'admin', 'Esta operación requiere un administrador.', 'FORBIDDEN');
   if (p.action === 'resolve_supply_surplus') return resolveSupplySurplus(ctx);
@@ -1074,8 +1175,7 @@ export function applyV4(ctx: V4Context): {
     case 'closing_proposal':
       return closingProposal(ctx) ?? { message: 'Cambio guardado.' };
     case 'closing_resolve':
-      resolveClosing(ctx);
-      break;
+      return resolveClosing(ctx) ?? { message: 'Cambio guardado.' };
     case 'candy_count':
       candyCount(ctx);
       break;
@@ -1092,6 +1192,7 @@ export function remainingShipmentQuantity(
   shipment: State['shipments'][number],
   article: string,
 ) {
+  if (shipment.pendingAfterCorrection) return shipment.pendingAfterCorrection[article] ?? 0;
   const prior = state.receipts
     .filter((row) => row.shipmentId === shipment.id)
     .reduce(
@@ -1237,13 +1338,23 @@ export function receivePurchase(
   )
     ? 'received'
     : 'partial';
-  const hasIssues = Object.values(damaged).some((n) => n > 0) || Object.values(missing).includes('lost');
-  v4Notify(
-    ctx,
-    hasIssues ? 'recepcion_diferencias' : 'recepcion_completa',
-    hasIssues ? 'Mercancía recibida con novedades' : 'Mercancía recibida completa',
-    id,
-  );
+  if (shipment.pendingAfterCorrection)
+    shipment.pendingAfterCorrection = Object.fromEntries(
+      Object.entries(expected).flatMap(([article, quantity]) => {
+        const remaining = quantity - items[article];
+        return remaining > 1e-7 && missing[article] !== 'lost' ? [[article, remaining]] : [];
+      }),
+    );
+  const receipt = state.receipts.at(-1)!;
+  const hasIssues = receiptIssues(receipt).length > 0;
+  if (!hasIssues) receipt.autoReviewed = { at, notes: cleanReceiptReview };
+  if (hasIssues || !options.immediate)
+    v4Notify(
+      ctx,
+      hasIssues ? 'recepcion_diferencias' : 'recepcion_completa',
+      hasIssues ? 'Mercancía recibida con novedades' : 'Mercancía recibida completa',
+      id,
+    );
 }
 function reviewReceipt(ctx: V4Context) {
   const { state, actor, at } = ctx,
@@ -1258,7 +1369,7 @@ function reviewReceipt(ctx: V4Context) {
   assert(receipt.by !== actor.id, 'Otro administrador debe revisar tu recepción.', 'FORBIDDEN');
   const article = String(p.article),
     bad = receipt.damaged[article] ?? 0;
-  assert(Object.hasOwn(receipt.items, article), 'Artículo no recibido.');
+  assert(receiptIssues(receipt).includes(article), 'El artículo no tiene una novedad para revisar.');
   assert(!receiptLineReview(state, receipt, article), 'Esta línea ya se revisó.');
   const good = quantity(p.good ?? 0, 'Dañados corregidos a buenos', bad, true),
     notes = v4Note(p.notes);
@@ -1282,9 +1393,11 @@ function reviewReceipt(ctx: V4Context) {
       receiptId: receipt.id,
       sourceId: receipt.id,
     });
-  v4Notify(ctx, 'recepcion_resuelta', 'Recepción revisada', receipt.id);
-  for (const n of state.notifications.filter((n) => n.referenceId === receipt.id))
-    n.resolved = { by: actor.name, at };
+  if (receiptIssues(receipt).every((id) => id === article || receiptLineReview(state, receipt, id))) {
+    for (const n of state.notifications.filter((n) => n.referenceId === receipt.id))
+      n.resolved = { by: actor.id, at };
+    v4Notify(ctx, 'recepcion_resuelta', 'Recepción revisada', receipt.id);
+  }
 }
 function reconcile(ctx: V4Context) {
   const { state, command, actor, at } = ctx,
@@ -1293,12 +1406,48 @@ function reconcile(ctx: V4Context) {
   assert(request?.merma, 'Merma no disponible.');
   assert(currentMerma(state, request), 'Esta merma pertenece al historial anterior al reinicio.');
   const m = request.merma,
-    notes = v4Note(p.notes);
-  if (p.kind === 'loss' || p.kind === 'reopen') {
-    m.state = p.kind === 'loss' ? 'lost' : 'open';
+    notes = v4Note(p.kind === 'discard_surplus' && !p.notes ? 'No es la misma pérdida' : p.notes);
+  if (p.kind === 'discard_surplus' || p.kind === 'undo_correction') {
+    const choice = surplusChoices(state, request).find((option) => option.count.id === p.surplusCountId);
+    assert(choice, 'El sobrante ya no está disponible.');
+    if (p.kind === 'undo_correction') {
+      assert(
+        choice.adjustment?.id === p.adjustmentId && choice.adjustment,
+        'La corrección de inventario ya no está disponible.',
+      );
+      v4Move(
+        ctx,
+        m.article,
+        -choice.adjustment.quantity,
+        'inventory_correction_undone',
+        choice.adjustment.id,
+      );
+      if (countAlreadyAdjusted(state, choice.count, m.article))
+        v4Move(
+          ctx,
+          m.article,
+          choice.adjustment.quantity,
+          'inventory_correction_counted',
+          choice.adjustment.id,
+        );
+    }
+    (m.discardedSurpluses ??= []).push({ countId: choice.count.id, by: actor.id, at });
+    m.history.push({
+      by: actor.id,
+      at,
+      notes: `${p.kind === 'undo_correction' ? 'Corrección de inventario deshecha' : 'Sobrante descartado'} · ${notes}`,
+    });
+    return;
+  } else if (p.kind === 'loss' || p.kind === 'reopen') {
+    const recovered = m.recoveries.reduce((sum, item) => sum + item.quantity, 0);
+    m.state =
+      p.kind === 'loss' ? 'lost' : recovered >= m.quantity ? 'reconciled' : recovered ? 'partial' : 'open';
     m.history.push({ by: actor.id, at, notes });
   } else if (p.kind === 'served') {
-    assert(canReclassifyServedLoss(m), 'La pérdida ya figura como vaso servido.');
+    assert(
+      canReclassifyServedLoss(m),
+      'Selecciona un vaso de conteo con solo el costo del envase y sin valor de venta.',
+    );
     const shift = state.shifts.find((item) => item.id === m.shiftId);
     const count =
       state.counts.find((item) => item.id === shift?.closingCountId) ??
@@ -1312,11 +1461,8 @@ function reconcile(ctx: V4Context) {
       .reduce((sum, item) => sum + item.quantity, 0);
     const already = m.emptyCup ? {} : (m.deductedComponents ?? {});
     const deductions = Object.fromEntries(
-      Object.entries(served.components).filter(
-        ([article]) =>
-          !inventoryCountedAfter(state, article, cutoff) &&
-          !(article.startsWith('liquid:') && count.machineLevels) &&
-          !already[article],
+      Object.entries(unmeasuredServedComponents(state, count, served.components, cutoff)).filter(
+        ([article]) => !already[article],
       ),
     );
     for (const [article, amount] of Object.entries(deductions))
@@ -1327,22 +1473,33 @@ function reconcile(ctx: V4Context) {
     m.unitCost = served.unitCost;
     m.saleValue = served.saleValue;
     m.costMissing = served.costMissing;
+    m.costBreakdown = served.costBreakdown;
+    m.saleBasis = served.saleBasis;
     for (const recovery of m.recoveries)
-      if (recovery.kind === 'product') recovery.amount = recovery.quantity * m.unitCost;
+      if (recovery.kind === 'product' || recovery.kind === 'surplus')
+        recovery.amount = recovery.quantity * m.unitCost;
     m.history.push({ by: actor.id, at, notes: 'Pérdida corregida a vaso servido · ' + notes });
   } else if (p.kind === 'empty') {
-    assert(m.article.startsWith('cup:') && !m.emptyCup, 'Selecciona una merma de vaso servido.');
+    assert(
+      m.article.startsWith('cup:') && !m.emptyCup && Object.keys(m.components ?? {}).length > 0,
+      'Selecciona una merma de vaso servido.',
+    );
     const recovered = m.recoveries.filter((r) => r.kind === 'product').reduce((n, r) => n + r.quantity, 0);
     for (const [id, q] of Object.entries(m.deductedComponents ?? m.components ?? {}))
       v4Move(ctx, id, q * (1 - recovered / m.quantity), 'merma_empty', request.id);
     m.emptyCup = true;
-    const cupCost = componentCost(state, m.article, request.at);
+    const cupCost =
+      m.costBreakdown?.[m.article]?.unitCost ?? componentCost(state, m.article, mermaDate(state, request));
     m.unitCost = cupCost ?? 0;
     m.saleValue = 0;
-    m.costMissing = cupCost === null;
+    m.costMissing = m.costBreakdown?.[m.article]?.source === 'missing' || cupCost === null;
+    if (m.costBreakdown?.[m.article]) m.costBreakdown = { [m.article]: m.costBreakdown[m.article] };
+    m.saleBasis = 'Vaso vacío · solo costo del envase';
+    m.state = 'lost';
     for (const recovery of m.recoveries)
-      if (recovery.kind === 'product') recovery.amount = recovery.quantity * m.unitCost;
-    m.history.push({ by: actor.id, at, notes });
+      if (recovery.kind === 'product' || recovery.kind === 'surplus')
+        recovery.amount = recovery.quantity * m.unitCost;
+    m.history.push({ by: actor.id, at, notes: 'Vaso vacío · cerrada como pérdida · ' + notes });
   } else {
     assert(m.state === 'open' || m.state === 'partial', 'Reabre la merma antes de conciliar.');
     const recovered = m.recoveries.reduce((n, r) => n + r.quantity, 0);
@@ -1355,19 +1512,20 @@ function reconcile(ctx: V4Context) {
     if (p.kind === 'product') {
       assert(m.article !== 'cash', 'El efectivo se recupera como dinero.');
       if (p.surplusCountId) {
-        const count = state.counts.find((c) => c.id === p.surplusCountId);
-        const used = state.requests
-          .flatMap((r) => (r.merma?.article === m.article ? r.merma.recoveries : []))
-          .filter((r) => r.from === p.surplusCountId)
-          .reduce((n, r) => n + r.quantity, 0);
+        const available = surplusChoices(state, request).find(
+          (option) => option.count.id === p.surplusCountId,
+        )?.remaining;
+        const opening = ctx.openingSurplus;
         assert(
-          count &&
-            inLossPeriod(state, count.cutoffAt ?? count.at) &&
-            (count.differences?.[m.article] ?? 0) - used >= qty,
+          (available ?? 0) >= qty ||
+            (opening &&
+              opening.id === p.surplusCountId &&
+              opening.article === m.article &&
+              opening.quantity >= qty),
           'El sobrante disponible no cubre la recuperación.',
         );
       } else v4Move(ctx, m.article, qty, 'merma_recovery', request.id);
-      if (!m.emptyCup)
+      if (!m.emptyCup && !p.surplusCountId)
         for (const [id, q] of Object.entries(m.deductedComponents ?? m.components ?? {}))
           v4Move(ctx, id, (q * qty) / m.quantity, 'merma_components_returned', request.id);
     } else {
@@ -1434,7 +1592,7 @@ function reconcile(ctx: V4Context) {
       id: eventId(command, 'reconciliation'),
       by: actor.id,
       at,
-      kind: p.kind,
+      kind: p.kind === 'product' && p.surplusCountId ? 'surplus' : p.kind,
       quantity: qty,
       amount,
       notes,

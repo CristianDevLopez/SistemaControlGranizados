@@ -106,6 +106,14 @@ export function openingReviewCount(state: State, shift: Shift): Count | undefine
   });
   const latest = counts.at(-1);
   if (!latest || counts.length === 1) return latest;
+  if (
+    latest.auditId &&
+    !latest.auditScope &&
+    latest.cutoffAt &&
+    shift.openingAuthorization &&
+    (latest.requestedAt ?? '') >= shift.openingAuthorization.at
+  )
+    return latest;
   const cash = counts.findLast((count) => count.cash !== undefined);
   return {
     ...latest,

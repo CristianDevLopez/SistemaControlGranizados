@@ -520,3 +520,138 @@ test('V64-09 la próxima apertura muestra solo lo solicitado y conserva el recue
   ]);
   expect(state.shifts[0].blindOpening.status).toBe('review');
 });
+
+test('E-15 la próxima apertura suma vasos y paquetes al tanque programado', async ({
+  page,
+  browser,
+  request,
+}, testInfo) => {
+  test.setTimeout(90000);
+  await request.post(server + '/reset', { data: { emptyCash: true, v4: true } });
+  const configured = await command(request, 'v4', {
+    action: 'inventory_configure',
+    machines: [
+      { id: 'tanque-licor', name: 'Tanque de prueba', flavorId: ids.flavor, liters: 12, marks: [1, 3, 5] },
+    ],
+  });
+  expect(configured.status).toBe('accepted');
+  if (configured.approvalPending) {
+    expect(
+      (await command(request, 'resolve_change', { requestId: configured.referenceId, approve: true }, other))
+        .status,
+    ).toBe('accepted');
+  }
+  await enterAdmin(page);
+  await nav(page, 'Turno y caja');
+  await page.getByRole('button', { name: 'Acciones', exact: true }).click();
+  const launch = page.getByRole('button', { name: 'Arqueo', exact: true });
+  await launch.focus();
+  await page.keyboard.press('Enter');
+  const setup = page.getByRole('dialog', { name: 'Arqueo', exact: true });
+  await expect(setup).toBeVisible();
+  expect(await setup.evaluate((element) => element.contains(document.activeElement))).toBe(true);
+  await page.keyboard.press('Escape');
+  await expect(setup).toHaveCount(0);
+  await expect(launch).toBeFocused();
+  await launch.click();
+  await setup.getByLabel('Momento').selectOption('next_opening');
+  await setup.getByLabel('Alcance').selectOption('custom');
+  await setup.getByLabel('Contar efectivo').uncheck();
+  await setup.getByRole('checkbox', { name: /Niveles de tanques · Sabor de prueba con licor/ }).check();
+  await setup.getByRole('button', { name: 'Guardar programación' }).click();
+  await expect(setup).toHaveCount(0);
+  await expect(
+    page.getByText('Niveles de tanques · Sabor de prueba con licor', { exact: true }),
+  ).toBeVisible();
+  const requested = await command(request, 'request_shift', {}, cashier);
+  expect(
+    (await command(request, 'authorize_shift', { shiftId: requested.referenceId, base: 20000 }, other))
+      .status,
+  ).toBe('accepted');
+
+  const cashierContext = await browser.newContext({
+    viewport: page.viewportSize() ?? undefined,
+    userAgent: testInfo.project.use.userAgent,
+    isMobile: testInfo.project.use.isMobile,
+    hasTouch: testInfo.project.use.hasTouch,
+  });
+  try {
+    const cash = await cashierContext.newPage();
+    await enterCashier(cash);
+    await nav(cash, 'Mi turno');
+    const access = cash.getByRole('button', { name: 'Presentar arqueo de apertura', exact: true });
+    for (const attempt of [1, 2]) {
+      await access.click();
+      const audit = await fillAudit(cash);
+      await expect(audit.getByRole('spinbutton', { name: /Vasos · 12 oz/ })).toBeVisible();
+      await expect(audit.getByRole('spinbutton', { name: /Paquetes · 12 oz/ })).toBeVisible();
+      await expect(audit.getByRole('combobox', { name: /Nivel estimado/ })).toHaveCount(1);
+      await audit.getByLabel(/Nivel estimado/).selectOption('between:0');
+      await audit.getByLabel(/Bolsa abierta con resto/).selectOption('0.5');
+      expect(await cash.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+      if (attempt === 1) await cash.screenshot({ path: testInfo.outputPath('arqueo-tanque.png') });
+      await audit.getByRole('button', { name: 'Enviar arqueo', exact: true }).click();
+      await expect(audit).toHaveCount(0);
+    }
+  } finally {
+    await cashierContext.close();
+  }
+  await page.reload();
+  await nav(page, 'Revisiones');
+  await page
+    .getByLabel('Categorías de revisión')
+    .getByRole('button', { name: /^Inventario ·/ })
+    .click();
+  const review = page
+    .locator('.request-card')
+    .filter({ has: page.getByRole('heading', { name: 'Arqueo por aprobar', exact: true }) });
+  await expect(review.getByText(/Tanque de prueba · Entre raya 1 y 2 · 67,63 oz/)).toBeVisible();
+  await expect(
+    review.getByText(/Bolsa abierta con resto · Sabor de prueba con licor · Más o menos la mitad/),
+  ).toBeVisible();
+});
+
+test('A-10 Contar apertura vuelve a abrir el global rechazado', async ({ page, request }) => {
+  await request.post(server + '/reset', { data: { emptyCash: true, v4: true } });
+  await command(request, 'start_audit', { when: 'next_opening', scope: 'global' });
+  const requested = await command(request, 'request_shift', {}, cashier);
+  expect(
+    (await command(request, 'authorize_shift', { shiftId: requested.referenceId, base: 12000 }, other))
+      .status,
+  ).toBe('accepted');
+  const active = (await snapshot(request)).state.settings[0].auditRequest;
+  const values = {
+    action: 'submit_audit',
+    auditId: active.id,
+    shiftId: requested.referenceId,
+    cash: 12000,
+    items: Object.fromEntries(active.countFields.map(({ id }: { id: string }) => [id, 0])),
+    machineLevels: Object.fromEntries(active.tanks.map(({ id }: { id: string }) => [id, 0])),
+    openBagLevels: Object.fromEntries(active.openBags.map(({ id }: { id: string }) => [id, 0])),
+  };
+  expect((await command(request, 'v4', { ...values, attempt: 1 }, cashier)).status).toBe('accepted');
+  const first = (await snapshot(request)).state;
+  if (first.settings[0].auditRequest)
+    expect((await command(request, 'v4', { ...values, attempt: 2 }, cashier)).status).toBe('accepted');
+  const current = (await snapshot(request)).state;
+  const auditReview = current.requests.find(
+    (item: { referenceId: string }) => item.referenceId === current.counts.at(-1).id,
+  );
+  expect(
+    (
+      await command(
+        request,
+        'resolve_request',
+        { requestId: auditReview.id, approve: false, notes: 'Hay que volver a contar' },
+        other,
+      )
+    ).status,
+  ).toBe('accepted');
+  await enterCashier(page);
+  await nav(page, 'Mi turno');
+  await page.getByRole('button', { name: 'Contar apertura', exact: true }).click();
+  const audit = await fillAudit(page, '12.000');
+  await expect(audit).toContainText('Próxima apertura · Global');
+  await expect(audit.getByLabel(/Nivel estimado/).first()).toBeVisible();
+  await expect(audit.getByLabel(/Paquetes · 12 oz/)).toBeVisible();
+});

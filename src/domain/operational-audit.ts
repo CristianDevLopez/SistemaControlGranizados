@@ -218,7 +218,18 @@ export function startOperationalAudit(
   const openBags = tankFlavors.size
     ? state.flavors.filter((flavor) => tankFlavors.has(flavor.id)).map(({ id, name }) => ({ id, name }))
     : undefined;
-  const countItems = plan.items.filter((key) => !key.startsWith('tank:'));
+  const withOpeningCups =
+    moment === 'next_opening' && plan.scope === 'custom' && plan.items.some((key) => key.startsWith('tank:'));
+  const countItems = [
+    ...new Set([
+      ...plan.items.filter((key) => !key.startsWith('tank:')),
+      ...(withOpeningCups
+        ? defaultAuditArticles(state)
+            .map(({ id }) => id)
+            .filter((id) => id.startsWith('cup:') || id.startsWith('package:'))
+        : []),
+    ]),
+  ];
   const keys = [
     ...countItems,
     ...(tanks ?? []).map((tank) => 'liquid:' + tank.flavorId),
@@ -229,6 +240,7 @@ export function startOperationalAudit(
   settings.auditId = id;
   settings.auditRequest = {
     ...plan,
+    items: [...new Set([...plan.items, ...countItems])],
     id,
     moment,
     shiftId: shift?.id,
@@ -465,6 +477,28 @@ export function reviewOperationalAudit(ctx: V4Context, count: Count, request: St
       } else {
         if (shift.openingCountId === count.id) delete shift.openingCountId;
         delete shift.blindOpening.auditCountIds;
+        if (count.auditScope === 'global') {
+          const settings = state.settings[0];
+          if (!settings.auditId) {
+            const selection = operationalAuditSelection(state, 'global', true, []);
+            startOperationalAudit(
+              state,
+              command,
+              at,
+              {
+                ...selection,
+                scope: 'global',
+                by: count.requestedBy ?? request.by,
+                bookedAt: count.requestedAt ?? count.at,
+                scheduleId: count.auditScheduleId,
+              },
+              'next_opening',
+              shift,
+            );
+          } else {
+            shift.v5GlobalStatus = 'due';
+          }
+        }
       }
     }
   }

@@ -2,7 +2,7 @@ import { expect, test, type Page, type APIRequestContext } from '@playwright/tes
 import { admin, other, cashier, cmd, ids } from '../support/fixture.ts';
 import { signInCashierOffline, signInCashierWithPin } from '../support/offline-terminal.ts';
 import { physicalArticles, visibleClosingArticles, visibleClosingPreview } from '../../src/domain/engine.ts';
-import { locationBalance } from '../../src/domain/engine.ts';
+import { cupBalances, locationBalance } from '../../src/domain/engine.ts';
 import type { CommandType, State } from '../../src/domain/types.ts';
 const gateway = 'http://127.0.0.1:5180/dexter';
 const headers = {
@@ -50,93 +50,156 @@ test.beforeEach(async ({ request }) => {
   await request.post('http://127.0.0.1:5180/reset', { data: { v4: true } });
 });
 
-test('A-01 localiza y marca desde Para mí la transferencia de un cierre automático', async ({
-  page,
-  request,
-}) => {
-  await execute(request, 'review_shift', {
-    action: 'set_closing_count_mode',
+test('A-41 el cajero registra una compra en Tarazá desde la interfaz', async ({ page, request }) => {
+  test.setTimeout(60000);
+  await execute(request, 'v4', {
+    action: 'purchase_configure',
+    section: 'supplier',
+    newId: crypto.randomUUID(),
+    name: 'Proveedor ficticio de Tarazá',
+    city: 'Tarazá',
+    categories: ['Vasos y desechables'],
+    active: true,
+  });
+  const before = (await snapshot(request)).state as State;
+  const pack = 'package:' + before.sizes.find((size) => size.name === '12 oz')!.id;
+  await page.goto('/');
+  await signInCashierWithPin(page);
+  await nav(page, 'Compras y gastos');
+  const openPurchase = page.getByRole('button', { name: 'Compra en Tarazá', exact: true });
+  await openPurchase.focus();
+  await openPurchase.press('Enter');
+  const dialog = page.getByRole('dialog').filter({
+    has: page.getByRole('heading', { name: 'Compra en Tarazá', exact: true }),
+  });
+  await expect.poll(() => dialog.evaluate((element) => element.contains(document.activeElement))).toBe(true);
+  await dialog.getByLabel(/^Proveedor(?: \*)?$/).fill('Proveedor ficticio de Tarazá');
+  await dialog.getByLabel('Categoría de compra').selectOption({ label: 'Vasos y desechables' });
+  await dialog
+    .getByRole('combobox', { name: 'Tipo de artículo', exact: true })
+    .selectOption({ label: 'Vasos' });
+  const article = dialog.getByRole('combobox', { name: 'Artículo', exact: true });
+  await expect(article.getByRole('option', { name: 'Paquetes de vasos de 12 oz', exact: true })).toHaveCount(
+    1,
+  );
+  await expect(article.locator('option[value^="cup:"]')).toHaveCount(0);
+  await expect(article.locator('option[value^="sealed_bag:"]')).toHaveCount(0);
+  await article.selectOption({ label: 'Paquetes de vasos de 12 oz' });
+  await dialog.getByLabel('Cantidad', { exact: true }).fill('2');
+  await dialog.getByLabel('Costo unitario', { exact: true }).fill('10000');
+  await dialog.getByLabel('Nota (obligatoria si no hay foto)').fill('Compra de caja para verificar el flujo');
+  await dialog.getByRole('button', { name: 'Guardar', exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  const after = (await snapshot(request)).state as State;
+  const purchase = after.shipments.find((item) => item.supplier === 'Proveedor ficticio de Tarazá');
+  expect(purchase).toMatchObject({
+    status: 'received',
+    by: cashier.id,
+    items: [{ article: pack, quantity: 2 }],
+  });
+  expect(after.receipts.find((row) => row.shipmentId === purchase?.id)?.autoReviewed?.notes).toBe(
+    'Revisada sola: sin novedades',
+  );
+  expect(after.expenses.find((item) => item.shipmentId === purchase?.id)).toMatchObject({
+    source: 'cash',
     shiftId: ids.shift,
-    mode: 'cash',
+    amount: 20000,
   });
-  const initial = (await snapshot(request)).state as State;
-  const size = initial.sizes[0];
-  await execute(request, 'create_shipment', {
-    from: 'Tarazá',
-    alreadyHere: true,
-    supplier: 'Tienda ficticia',
-    items: [{ article: 'package:' + size.id, quantity: 1, unitCost: 10500 }],
-  });
-  await execute(request, 'open_package', { quantities: { [size.id]: 1 } }, cashier);
-  const order = await execute(
-    request,
-    'create_order',
-    {
-      lines: [{ flavorId: initial.flavors[0].id, sizeId: initial.sizes[0].id, quantity: 1 }],
-    },
-    cashier,
-  );
-  await execute(
-    request,
-    'pay',
-    {
-      orderId: order.referenceId,
-      method: 'transfer',
-      accountId: ids.location,
-      reference: 'NEQUI-PRUEBA',
-    },
-    cashier,
-  );
-  const paid = (await snapshot(request)).state as State;
-  const shift = paid.shifts.find((row) => row.id === ids.shift)!;
-  const preview = visibleClosingPreview(paid, shift);
-  const transferAmount = paid.payments.find((item) => item.orderId === order.referenceId)!.amount;
-  const closing = await execute(
-    request,
-    'submit_blind_count',
-    {
-      kind: 'closing',
-      shiftId: ids.shift,
-      attempt: 1,
-      blind: true,
-      closingCountMode: 'cash',
-      cash: preview.expectedCash,
-      items: preview.expectedItems,
-    },
-    cashier,
-  );
-  await execute(
-    request,
-    'submit_closing',
-    {
-      shiftId: ids.shift,
-      countId: closing.referenceId,
-      retained: 20000,
-      sent: 0,
-      verified: true,
-      cashTotal: 0,
-      transferTotal: transferAmount,
-    },
-    cashier,
-  );
-  expect((await snapshot(request)).state.shifts[0].closingReview.automatic).toBe(true);
-  await login(page);
-  const menu = page.getByRole('button', { name: 'Abrir menú', exact: true });
-  if (await menu.isVisible()) await menu.click();
-  await page
-    .getByRole('navigation')
-    .getByRole('button', { name: /^Revisiones/ })
-    .click();
-  const task = page.getByRole('button', { name: 'Verificar transferencias del turno' });
-  await expect(task).toBeVisible();
-  await task.click();
-  const turn = page.getByRole('dialog', { name: 'Revisión del cierre' });
-  await turn.getByRole('button', { name: 'No llegó', exact: true }).click();
-  await expect(turn.getByText(/Transferencia no recibida/)).toBeVisible();
-  const last = (await snapshot(request)).state as State;
-  expect(locationBalance(last, ids.location)).toBe(0);
-  expect(last.requests.filter((item) => item.merma?.paymentId)).toHaveLength(1);
 });
+
+for (const missing of [false, true]) {
+  test(`E-04 resuelve la transferencia de un cierre automático desde Para mí, faltante=${missing}`, async ({
+    page,
+    request,
+  }) => {
+    await execute(request, 'review_shift', {
+      action: 'set_closing_count_mode',
+      shiftId: ids.shift,
+      mode: 'cash',
+    });
+    const initial = (await snapshot(request)).state as State;
+    const size = initial.sizes[0];
+    await execute(request, 'create_shipment', {
+      from: 'Tarazá',
+      alreadyHere: true,
+      supplier: 'Tienda ficticia',
+      items: [{ article: 'package:' + size.id, quantity: 1, unitCost: 10500 }],
+    });
+    await execute(request, 'open_package', { quantities: { [size.id]: 1 } }, cashier);
+    const order = await execute(
+      request,
+      'create_order',
+      {
+        lines: [{ flavorId: initial.flavors[0].id, sizeId: initial.sizes[0].id, quantity: 1 }],
+      },
+      cashier,
+    );
+    await execute(
+      request,
+      'pay',
+      {
+        orderId: order.referenceId,
+        method: 'transfer',
+        accountId: ids.location,
+        reference: 'NEQUI-PRUEBA',
+      },
+      cashier,
+    );
+    const paid = (await snapshot(request)).state as State;
+    const shift = paid.shifts.find((row) => row.id === ids.shift)!;
+    const preview = visibleClosingPreview(paid, shift);
+    const transferAmount = paid.payments.find((item) => item.orderId === order.referenceId)!.amount;
+    const closing = await execute(
+      request,
+      'submit_blind_count',
+      {
+        kind: 'closing',
+        shiftId: ids.shift,
+        attempt: 1,
+        blind: true,
+        closingCountMode: 'cash',
+        cash: preview.expectedCash,
+        items: preview.expectedItems,
+      },
+      cashier,
+    );
+    await execute(
+      request,
+      'submit_closing',
+      {
+        shiftId: ids.shift,
+        countId: closing.referenceId,
+        retained: 20000,
+        sent: 0,
+        verified: true,
+        cashTotal: 0,
+        transferTotal: transferAmount,
+      },
+      cashier,
+    );
+    expect((await snapshot(request)).state.shifts[0].closingReview.automatic).toBe(true);
+    await login(page);
+    const menu = page.getByRole('button', { name: 'Abrir menú', exact: true });
+    if (await menu.isVisible()) await menu.click();
+    await page
+      .getByRole('navigation')
+      .getByRole('button', { name: /^Revisiones/ })
+      .click();
+    if (missing) {
+      await page.getByRole('button', { name: 'Ver detalle del turno' }).click();
+      const turn = page.getByRole('dialog', { name: 'Revisión del cierre' });
+      await turn.getByRole('button', { name: 'No llegó', exact: true }).click();
+      await expect(turn.getByText(/Transferencia no recibida/)).toBeVisible();
+    } else {
+      const task = page.getByRole('button', { name: 'Verificar transferencia', exact: true });
+      await task.click();
+      await expect(task).toHaveCount(0);
+    }
+    const last = (await snapshot(request)).state as State;
+    expect(locationBalance(last, ids.location)).toBe(missing ? 0 : transferAmount);
+    expect(last.requests.filter((item) => item.merma?.paymentId)).toHaveLength(missing ? 1 : 0);
+  });
+}
 
 test('A-35 muestra Turnos en la navegación administrativa', async ({ page }) => {
   await login(page);
@@ -256,7 +319,7 @@ test('A-28 el aviso de vasos cambia con la venta, la apertura y la recarga sin c
   page,
   request,
 }) => {
-  test.setTimeout(60000);
+  test.setTimeout(90000);
   const state = (await snapshot(request)).state as State;
   const size = state.sizes[0];
   await execute(request, 'create_shipment', {
@@ -265,6 +328,7 @@ test('A-28 el aviso de vasos cambia con la venta, la apertura y la recarga sin c
     supplier: 'Saldo ficticio',
     items: [{ article: 'cup:' + size.id, quantity: 1, unitCost: 200 }],
   });
+  const before = (await snapshot(request)).state as State;
   await page.goto('/');
   await signInCashierWithPin(page);
   await page.evaluate(() => navigator.serviceWorker.ready.then(() => true));
@@ -283,6 +347,21 @@ test('A-28 el aviso de vasos cambia con la venta, la apertura y la recarga sin c
   await signInCashierOffline(page);
   await expect(warning).toHaveCount(0);
   await page.context().setOffline(false);
+  const synced = async () => {
+    const current = (await snapshot(request)).state as State;
+    return {
+      orders: current.orders.length - before.orders.length,
+      payments: current.payments.length - before.payments.length,
+      packages: current.packages.length - before.packages.length,
+      cups: cupBalances(current)['cup:' + size.id] ?? 0,
+    };
+  };
+  const expected = { orders: 1, payments: 1, packages: 1, cups: before.settings[0].cupPackageUnits };
+  await expect.poll(synced, { timeout: 25000 }).toEqual(expected);
+  await page.reload();
+  await expect(page.getByRole('heading', { name: 'Hagamos un gran día.' })).toBeVisible();
+  await expect(warning).toHaveCount(0);
+  await expect.poll(synced).toEqual(expected);
 });
 
 for (const adjust of [true, false]) {
@@ -545,6 +624,9 @@ test('la pista explica la apertura y deja la propuesta para otro administrador',
     .click();
   await page.getByLabel('Nota del admin', { exact: true }).fill('Paquete abierto sin registrar, verificado.');
   await page.getByRole('button', { name: 'Confirmar y ajustar inventario', exact: true }).click();
+  await expect(
+    page.getByText('Enviado a otro admin. El cierre se confirma cuando lo apruebe.', { exact: true }),
+  ).toBeVisible();
   await expect(page.getByText(/Pendiente de otro administrador/)).toBeVisible();
   const result = (await snapshot(request)).state.shifts[0].v4Reviews[0];
   expect(result.count.differences[cup]).toBe(-1);

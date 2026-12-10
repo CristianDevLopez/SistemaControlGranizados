@@ -14,6 +14,7 @@ import {
   countMermas,
   addMerma,
   servedCupLoss,
+  unmeasuredServedComponents,
   finishV4,
   type V4Context,
 } from './v4-runtime.ts';
@@ -33,6 +34,7 @@ import {
   stageTurnCorrection,
 } from './turn-correction.ts';
 import { isConsumableSupply } from './supplies.ts';
+import { coverTurnShortage, resolvePackageLoss } from './mermas.ts';
 
 function restoreState(target: State, snapshot: State) {
   Object.assign(target, structuredClone(snapshot));
@@ -155,6 +157,23 @@ export function closingProposal(ctx: V4Context) {
     ]),
   );
   proposal.count.difference = (proposal.count.cash ?? 0) - proposal.expected.cash;
+  if (p.recoverable !== undefined) {
+    assert(
+      p.recoverable && typeof p.recoverable === 'object' && !Array.isArray(p.recoverable),
+      'Indica si cada faltante se puede recuperar.',
+    );
+    assert(
+      Object.entries(p.recoverable).every(
+        ([article, value]) =>
+          typeof value === 'boolean' &&
+          (article === 'cash'
+            ? proposal.count.difference! < 0
+            : (proposal.count.differences?.[article] ?? 0) < 0),
+      ),
+      'Indica si se puede recuperar solo para los faltantes de este conteo.',
+    );
+    proposal.recoverable = { ...p.recoverable };
+  }
   if (proposal.adjust && state.settings[0].v5?.activatedAt && !shift.v4EmployeeAdjusted) {
     const correctedBags = reconcileSealedBags(ctx, {
       ...proposal.count,
@@ -182,10 +201,13 @@ export function closingProposal(ctx: V4Context) {
       'Cierre enviado a revisión · pendiente de otro administrador',
       restoredShift.id,
     );
-    return;
+    return {
+      referenceId: proposal.id,
+      message: 'Enviado a otro admin. El cierre se confirma cuando lo apruebe.',
+    };
   }
   state.counts.push(proposal.count);
-  if (proposal.adjust) countMermas(ctx, proposal.count, id);
+  if (proposal.adjust) countMermas(ctx, proposal.count, id, false, proposal.recoverable);
   else if (
     proposal.count.difference &&
     proposal.count.difference < 0 &&
@@ -193,7 +215,7 @@ export function closingProposal(ctx: V4Context) {
       (expense) => expense.shiftId === shift.id && expense.source === 'cash' && expense.status === 'rejected',
     )
   )
-    countMermas(ctx, { ...proposal.count, differences: {} }, id);
+    countMermas(ctx, { ...proposal.count, differences: {} }, id, false, proposal.recoverable);
   proposal.stockIds = state.stock.filter((m) => !oldStock.has(m.id)).map((m) => m.id);
   proposal.orderIds = state.orders.filter((o) => !oldOrders.has(o.id)).map((o) => o.id);
   proposal.paymentIds = state.payments.filter((x) => !oldPayments.has(x.id)).map((x) => x.id);
@@ -236,6 +258,7 @@ export function closingProposal(ctx: V4Context) {
       at,
     };
   v4Notify(ctx, 'cierre_resuelto', 'Cierre confirmado', shift.id);
+  return { referenceId: proposal.id, message: 'Cierre confirmado.' };
 }
 export function applyClosingCorrections(
   ctx: V4Context,
@@ -685,7 +708,7 @@ export function resolveClosing(ctx: V4Context) {
       id: proposerId,
       name: actor.id === proposerId ? actor.name : 'Administrador proponente',
     };
-    closingProposal({ ...ctx, actor: proposer, command: execution, approvedClosing: true });
+    const result = closingProposal({ ...ctx, actor: proposer, command: execution, approvedClosing: true });
     finishV4(beforeExecution, state, execution, proposer, at);
     const applied = shift.v4Reviews?.at(-1);
     assert(applied, 'La propuesta aprobada no quedó registrada.');
@@ -700,7 +723,7 @@ export function resolveClosing(ctx: V4Context) {
       at,
       notes: proposal.reviewNotes,
     };
-    return;
+    return result;
   }
   if (proposal.posterior) {
     assert(typeof p.approve === 'boolean', 'Selecciona aprobar o rechazar.');
@@ -737,12 +760,13 @@ export function resolveClosing(ctx: V4Context) {
           shiftId: shift.id,
         });
         proposal.openingIds.push(id);
+        resolvePackageLoss(state, shift.id, `package:${size.id}`, 1, id, actor.id, at);
         for (const [article, amount] of [
           [`package:${size.id}`, -1],
           [`cup:${size.id}`, units],
         ] as const) {
           const counted =
-            Object.hasOwn(proposal.count.items, article) ||
+            (shift.v4EmployeeAdjusted && Object.hasOwn(proposal.count.items, article)) ||
             inventoryCountedAfter(state, article, shift.closedAt!);
           if (!counted) v4Move(ctx, article, amount, 'closing_opening', id);
         }
@@ -753,12 +777,11 @@ export function resolveClosing(ctx: V4Context) {
         if (delta < 0) {
           const cutoff = shift.closedAt ?? proposal.count.cutoffAt ?? proposal.count.at;
           const loss = servedCupLoss(state, proposal.count, article, -delta, cutoff);
-          const deductedComponents = Object.fromEntries(
-            Object.entries(loss?.components ?? {}).filter(
-              ([id]) =>
-                !inventoryCountedAfter(state, id, cutoff) &&
-                !(proposal.count.machineLevels && id.startsWith('liquid:')),
-            ),
+          const deductedComponents = unmeasuredServedComponents(
+            state,
+            proposal.count,
+            loss?.components ?? {},
+            cutoff,
           );
           for (const [id, amount] of Object.entries(deductedComponents))
             v4Move(ctx, id, -amount, 'merma_served', proposal.id, article);
@@ -770,10 +793,16 @@ export function resolveClosing(ctx: V4Context) {
             unitCost: cost ?? 0,
             costMissing: loss?.costMissing ?? cost === null,
             saleValue: article === 'cash' ? 1 : (loss?.saleValue ?? 0),
+            saleBasis: loss?.saleBasis,
+            accountingAt: cutoff,
             shiftId: shift.id,
             sourceId: proposal.id,
             posterior: true,
-            ...(loss && { components: loss.components, deductedComponents }),
+            ...(loss && {
+              components: loss.components,
+              deductedComponents,
+              costBreakdown: loss.costBreakdown,
+            }),
           });
         }
         const target = state.requests.find(
@@ -794,14 +823,19 @@ export function resolveClosing(ctx: V4Context) {
             at,
             kind: 'surplus',
             quantity: Math.min(delta, remaining),
-            amount: 0,
+            amount: Math.min(delta, remaining) * loss.unitCost,
             notes: proposal.notes,
             from: proposal.id,
           });
           loss.state = delta >= remaining ? 'reconciled' : 'partial';
         }
+        const packageResidual =
+          article.startsWith('cup:') &&
+          proposal.corrections.some(
+            (row) => row.kind === 'opening_add' && row.article === article.replace('cup:', 'package:'),
+          );
         if (
-          proposal.adjustToday &&
+          (proposal.adjustToday || (packageResidual && !shift.v4EmployeeAdjusted)) &&
           article !== 'cash' &&
           !inventoryCountedAfter(state, article, shift.closedAt ?? proposal.count.at)
         )
@@ -895,9 +929,17 @@ export function postClosingReview(ctx: V4Context) {
         p.packageHintIds.every((id: unknown) => hints.some((hint) => hint.sizeId === id))),
     'La pista de paquetes ya no coincide con el conteo.',
   );
-  const corrections = hints
-    .filter((hint) => p.packageHintIds?.includes(hint.sizeId))
-    .flatMap((hint) => packageHintCorrections(hint, shift.closedAt ?? original.at));
+  const selectedHints = hints.filter((hint) => p.packageHintIds?.includes(hint.sizeId));
+  const corrections = selectedHints.flatMap((hint) =>
+    packageHintCorrections(hint, shift.closedAt ?? original.at),
+  );
+  for (const hint of selectedHints) {
+    const article = 'cup:' + hint.sizeId;
+    if (hint.residualCups < 0 && findings[article] === undefined) {
+      const residual = coverTurnShortage(state, shift.id, article, -hint.residualCups).uncovered;
+      if (residual) findings[article] = -residual;
+    }
+  }
   assert(Object.keys(findings).length > 0 || corrections.length > 0, 'Registra al menos un hallazgo.');
   const id = eventId(command, 'posterior-review');
   (shift.v4Reviews ??= []).push({

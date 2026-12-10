@@ -21,13 +21,21 @@ export interface PurchaseSettings {
   logistics?: Partial<LogisticsRules>;
   cupWastePercent?: number;
   tankBottomOz?: number;
-  suppliers?: { id: string; name: string }[];
+  suppliers?: PurchaseSupplier[];
   articles?: Record<string, { supplierId?: string; multiple: number }>;
 }
-export const defaultSuppliers = [
-  { id: 'frolix', name: 'Frolix' },
-  { id: 'qap', name: 'QAP' },
-  { id: 'vasos', name: 'Proveedor de vasos' },
+export interface PurchaseSupplier {
+  id: string;
+  name: string;
+  city?: 'Tarazá' | 'Medellín';
+  categories?: string[];
+  phone?: string;
+  active?: boolean;
+}
+export const defaultSuppliers: PurchaseSupplier[] = [
+  { id: 'frolix', name: 'Frolix', categories: ['Líquido'] },
+  { id: 'qap', name: 'QAP', categories: ['Dulces'] },
+  { id: 'vasos', name: 'Proveedor de vasos', categories: ['Vasos y desechables'] },
 ];
 export function orderSuppliers(state: State) {
   return state.settings[0].purchase?.suppliers ?? defaultSuppliers;

@@ -142,6 +142,47 @@ it('venta de 24 oz y Todos los dulces descuentan las recetas configuradas', () =
   expect(b['supply:cintas']).toBe(-2);
   expect(b['supply:bombones']).toBe(-2);
 });
+
+it('B-08 distingue una propuesta de cierre de la confirmación efectiva', () => {
+  const s = ready();
+  const cup = 'cup:' + s.sizes[0].id;
+  s.stock.push({
+    id: crypto.randomUUID(),
+    article: cup,
+    quantity: 5,
+    reason: 'initial',
+    referenceId: ids.shift,
+    at: NOW,
+    by: admin.id,
+    eventId: crypto.randomUUID(),
+  });
+  const pending = run(
+    close(s, { [cup]: -1 }),
+    'v4',
+    {
+      action: 'closing_proposal',
+      shiftId: ids.shift,
+      notes: 'Volví a contar los vasos',
+      items: { [cup]: 5 },
+      adjust: true,
+    },
+    admin,
+  );
+  const version = pending.state.shifts[0].v4Reviews?.at(-1);
+  expect(version).toMatchObject({ status: 'pending', count: { items: { [cup]: 5 } } });
+  expect(pending.result.message).toBe('Enviado a otro admin. El cierre se confirma cuando lo apruebe.');
+  const approve = {
+    action: 'closing_resolve',
+    shiftId: ids.shift,
+    proposalId: version!.id,
+    approve: true,
+    notes: 'Segundo conteo verificado',
+  };
+  expect(() => run(pending.state, 'v4', approve, admin)).toThrow(/Otro administrador/);
+  const complete = run(pending.state, 'v4', approve, other);
+  expect(complete.result.message).toBe('Cierre confirmado.');
+  expect(complete.state.shifts[0].closingReview).toMatchObject({ by: other.id, status: 'approved' });
+});
 it('recibe sin turno, revisa daños y faltantes y permite corregir dañados a buenos', () => {
   let s = ready();
   s.shifts = [];
@@ -342,7 +383,7 @@ it('la venta Bomba explica el vaso y el efectivo y su rechazo revierte también 
   expect(stockBalances(s)[cup]).toBe(baseline[cup]);
   expect(stockBalances(s)['supply:minichicles']).toBe(baseline['supply:minichicles']);
 });
-it('recupera un vaso ya contado sin sumar inventario dos veces y devuelve sus componentes', () => {
+it('vincula un vaso ya contado sin mover el vaso ni los componentes', () => {
   let s = ready();
   const cup = 'cup:' + s.sizes[1].id;
   s.stock.push({
@@ -399,7 +440,7 @@ it('recupera un vaso ya contado sin sumar inventario dos veces y devuelve sus co
     admin,
   ).state;
   expect(stockBalances(s)[cup]).toBe(100);
-  expect(stockBalances(s)['liquid:' + ids.flavor]).toBe(0);
+  expect(stockBalances(s)['liquid:' + ids.flavor]).toBe(-8);
   expect(s.requests.find((r) => r.id === merma.id)?.merma?.state).toBe('reconciled');
 });
 

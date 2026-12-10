@@ -1,4 +1,5 @@
 import { cashExpected, locationBalance, openingExpectedCash } from './engine.ts';
+import { expenseUnpaid } from './expense-payment.ts';
 import {
   cutoffMinutes,
   cutoffTime,
@@ -14,6 +15,7 @@ export function financialMonth(state: State, at: string | Date = new Date()) {
 }
 
 export function paymentOrigin(state: State, expense: Expense) {
+  if (expenseUnpaid(expense)) return { id: 'unpaid', label: 'Por pagar' };
   if (expense.source === 'cash') return { id: 'cash', label: 'Caja del turno' };
   if (expense.source === 'personal') return { id: 'personal', label: 'Bolsillo personal' };
   return {

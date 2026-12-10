@@ -361,7 +361,8 @@ test.each([false, true])('A-05 cuadra la recepción retroactiva con ajuste anter
     { at: after },
   );
   state = applyCommand(state, receive, admin, after).state;
-  expect(state.receipts[0].at).toBe(purchaseAt);
+  expect(state.receipts[0].at).toBe('2026-10-23T15:59:59.999Z');
+  expect(stockBalances(state, purchaseAt)[article]).toBe(4);
   expect(stockBalances(state)[article]).toBe(6);
   expect(purchaseAdjustedCount(state, count).differences?.[article]).toBe(0);
   expect(state.stock.filter((row) => row.adjustmentId)).toHaveLength(adjusted ? 1 : 0);
@@ -386,7 +387,7 @@ test.each([false, true])('A-05 cuadra la recepción retroactiva con ajuste anter
 test('A-18 reparte pesos indivisibles con una línea fijada y desempata por orden original', () => {
   const lines = ['a', 'b', 'c'].map((article) => ({ article, quantity: 3, unitCost: 1000 }));
   const fixed = [{ ...lines[0], fixedAmount: 3001 }, ...lines.slice(1)];
-  expect(distributePurchaseAmount(fixed, 9004, lines).map(purchaseLineAmount)).toEqual([3001, 3002, 3001]);
+  expect(distributePurchaseAmount(fixed, 9004).map(purchaseLineAmount)).toEqual([3001, 3002, 3001]);
 });
 
 test.each([false, true])(
@@ -442,6 +443,7 @@ test.each([false, true])(
         shipmentId: state.shipments[0].id,
         article,
         undoAdjustment: true,
+        effectiveAt: buyAt,
       },
       admin,
       later,
@@ -1116,7 +1118,7 @@ test('A-08 aprobar el arqueo solicitado resuelve la solicitud original de contin
     cashier,
     later,
   ).state;
-  expect(state.counts.at(-1)).toMatchObject({ cutoffAt: after, expectedCash: 20000 });
+  expect(state.counts.at(-1)).toMatchObject({ cutoffAt: later, expectedCash: 20000 });
   const proposal = atCommand(
     state,
     'review_blind_opening',
@@ -1151,6 +1153,141 @@ test('A-08 aprobar el arqueo solicitado resuelve la solicitud original de contin
   });
   expect(state.shifts[0].blindOpening?.status).toBe('reviewed');
   expect(cashExpected(state, ids.shift)).toBe(20000);
+});
+
+test('E-05 y E-06 el conteo de contingencia incluye las ventas y habilita el cierre', () => {
+  let state = contingencyOpening();
+  state.shifts[0].base = 100000;
+  const cup = 'cup:' + state.sizes[0].id;
+  addStock(state, cup, 50, NOW);
+  const request = { action: 'request_audit', shiftId: ids.shift, cash: true, items: [cup] };
+  state = atCommand(state, 'review_blind_opening', request, other, after).state;
+  expect(() => atCommand(state, 'review_blind_opening', request, other, after)).toThrow(/arqueo pendiente/);
+  expect(() => run(state, 'v4', { action: 'start_closing', shiftId: ids.shift }, cashier)).toThrow(/arqueo/);
+  expect(() => run(state, 'submit_blind_count', { shiftId: ids.shift, kind: 'closing' }, cashier)).toThrow(
+    /arqueo/,
+  );
+  expect(() => run(state, 'submit_closing', { shiftId: ids.shift }, cashier)).toThrow(/arqueo/);
+  const saleAt = '2026-10-23T17:10:00.000Z';
+  const sale = atCommand(
+    state,
+    'create_order',
+    {
+      lines: [{ flavorId: ids.plain, sizeId: state.sizes[0].id, quantity: 3 }],
+    },
+    cashier,
+    saleAt,
+  );
+  state = atCommand(
+    sale.state,
+    'pay',
+    {
+      orderId: sale.result.referenceId,
+      method: 'cash',
+      deliver: true,
+    },
+    cashier,
+    saleAt,
+  ).state;
+  const auditId = state.shifts[0].blindOpening!.audit!.id;
+  state = atCommand(
+    state,
+    'submit_blind_opening_audit',
+    {
+      shiftId: ids.shift,
+      auditId,
+      cash: 130000,
+      items: { [cup]: 47 },
+    },
+    cashier,
+    later,
+  ).state;
+  expect(state.counts.at(-1)).toMatchObject({
+    requestedAt: after,
+    cutoffAt: later,
+    difference: 0,
+    expectedCash: 130000,
+    expectedItems: { [cup]: 47 },
+    differences: { [cup]: 0 },
+  });
+  expect(
+    atCommand(state, 'v4', { action: 'start_closing', shiftId: ids.shift }, cashier, later).state.shifts[0]
+      .v4ClosingStarted,
+  ).toBe(true);
+  const before = state.stock;
+  const approval = atCommand(
+    state,
+    'review_blind_opening',
+    {
+      action: 'approve_count',
+      shiftId: ids.shift,
+      notes: 'Conteo verificado',
+    },
+    other,
+    later,
+  );
+  const third = { ...other, id: ids.third };
+  state = atCommand(
+    approval.state,
+    'resolve_change',
+    {
+      requestId: approval.result.referenceId,
+      approve: true,
+    },
+    third,
+    later,
+  ).state;
+  expect(state.stock).toEqual(before);
+  expect(stockBalances(state)[cup]).toBe(47);
+  expect(cashExpected(state, ids.shift)).toBe(130000);
+});
+
+test('E-06 un turno histórico usa su cierre para resolver el arqueo pendiente de contingencia', () => {
+  let state = contingencyOpening();
+  state = atCommand(
+    state,
+    'review_blind_opening',
+    {
+      action: 'request_audit',
+      shiftId: ids.shift,
+      cash: true,
+    },
+    other,
+    after,
+  ).state;
+  const closing = closed(state);
+  const pending = state.requests.find((row) => row.referenceId === ids.shift && row.status === 'pending')!;
+  const before = structuredClone({ stock: state.stock, payments: state.payments });
+  const result = atCommand(
+    state,
+    'review_blind_opening',
+    {
+      action: 'review_contingency',
+      shiftId: ids.shift,
+      notes: 'Verificado con el efectivo del cierre',
+    },
+    other,
+    later,
+  );
+  expect(result.state.requests.find((row) => row.id === pending.id)?.status).toBe('approved');
+  expect(result.state.shifts[0].blindOpening).toMatchObject({
+    status: 'reviewed',
+    review: { countId: closing.id },
+  });
+  expect(result.state.shifts[0].blindOpening?.audit).toBeUndefined();
+  expect(result.state.stock).toEqual(before.stock);
+  expect(result.state.payments).toEqual(before.payments);
+});
+
+test('A-08 permite pedir arqueo a una apertura con diferencia ya autorizada', () => {
+  const state = fixture();
+  state.shifts[0].blindOpening = { status: 'authorized', reviewReason: 'differences' };
+  state.shifts[0].openingAuthorization = { mode: 'admin', at: NOW, reason: 'differences', by: admin.id };
+  const payload = { action: 'request_audit', shiftId: ids.shift, cash: true };
+  const started = atCommand(state, 'review_blind_opening', payload, other, after).state;
+  expect(shiftBlocksSales(started.shifts[0])).toBe(false);
+  expect(started.shifts[0].blindOpening?.audit).toMatchObject({ cash: true });
+  expect(() => atCommand(started, 'review_blind_opening', payload, other, later)).toThrow(/arqueo pendiente/);
 });
 
 test.each([false, true])(

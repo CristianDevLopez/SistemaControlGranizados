@@ -9,7 +9,9 @@ import {
   reviewCounts,
   shiftTransfers,
 } from './turn-review.ts';
-import type { Count, Expense, Payment, Request, Shift, Shipment, State, Transfer } from './types.ts';
+import type { Count, Expense, Payment, Receipt, Request, Shift, Shipment, State, Transfer } from './types.ts';
+import { pendingReceiptReviews } from './receipt-review.ts';
+import { expensePaymentAssignee } from './expense-payment.ts';
 
 export const requestCategories = {
   shifts: 'Caja',
@@ -55,6 +57,7 @@ export type InboxEntry = {
   | { source: 'transfer'; item: Transfer }
   | { source: 'expense'; item: Expense }
   | { source: 'shipment'; item: Shipment }
+  | { source: 'receipt'; item: Receipt }
   | { source: 'payroll'; item: PayrollLiquidation }
   | { source: 'sale_transfer'; item: Payment; shift: Shift }
   | { source: 'inventory_count'; item: Count; shift: Shift }
@@ -164,7 +167,7 @@ export function adminRequests(state: State) {
       });
   }
   for (const item of state.expenses) {
-    const pending = item.status === 'pending';
+    const pending = item.status === 'pending' || !!expensePaymentAssignee(item);
     if (pending || !inRehearsalPeriod(state, item.at))
       queue.push({
         source: 'expense',
@@ -178,6 +181,14 @@ export function adminRequests(state: State) {
     if (item.status === 'in_transit' || item.status === 'partial')
       queue.push({ source: 'shipment', item, at: item.at, pending: true, category: 'expenses' });
   }
+  for (const item of pendingReceiptReviews(state))
+    queue.push({
+      source: 'receipt',
+      item,
+      at: item.recordedAt ?? item.at,
+      pending: true,
+      category: 'expenses',
+    });
   for (const item of payrollData(state).liquidations) {
     if (item.status === 'draft') continue;
     queue.push({

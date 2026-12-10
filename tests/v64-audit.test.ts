@@ -1,7 +1,9 @@
 import { expect, it } from 'vitest';
 import { applyCommand, redactState, stockBalances } from '../src/domain/engine.ts';
 import { defaultAuditArticles } from '../src/domain/operational-audit.ts';
-import type { Actor, AuditMoment, State } from '../src/domain/types.ts';
+import { auditSelectionText } from '../src/domain/audit-selection.ts';
+import { effectiveCounts } from '../src/domain/effective-counts.ts';
+import type { Actor, AuditMoment, Count, State } from '../src/domain/types.ts';
 import { admin, cashier, cmd, fixture, ids, NOW, order, other, run, support } from './support/fixture.ts';
 
 const later = '2026-10-23T16:05:00.000Z';
@@ -342,4 +344,196 @@ it('conserva una apertura ya contada cuando su revisión activa el arqueo progra
     status: 'pending',
     referenceId: counted.counts.at(-1)!.id,
   });
+});
+
+it('E-07 rebasea el insumo posterior pendiente cuando un administrador confirma un excedente anterior', () => {
+  let state = fixture();
+  state.settings[0].v4Enabled = true;
+  const article = 'supply:bolsa-t25';
+  state.settings[0].supplies = { [article]: { initialized: true, unit: 'paquete' } };
+  state.stock.push({
+    id: crypto.randomUUID(),
+    eventId: crypto.randomUUID(),
+    article,
+    quantity: 4,
+    reason: 'supply_initial',
+    at: NOW,
+    by: admin.id,
+    referenceId: ids.shift,
+  });
+  function submit(at: string, actual: number) {
+    const start = cmd(
+      'start_audit',
+      { when: 'in_shift', scope: 'custom', shiftId: ids.shift, cash: false, items: [article] },
+      admin,
+      { at },
+    );
+    state = applyCommand(state, start, admin, at).state;
+    const submit = cmd('v4', form(state, { items: { [article]: actual } }), cashier, { at });
+    state = applyCommand(state, submit, cashier, at).state;
+    return state.requests.at(-1)!;
+  }
+  const first = submit(NOW, 40);
+  state = run(
+    state,
+    'resolve_request',
+    { requestId: first.id, approve: true, notes: 'Conteo revisado' },
+    other,
+  ).state;
+  const surplus = state.requests.find((item) => item.supplySurplus?.article === article)!;
+  const second = submit(later, 3);
+  expect(state.counts.at(-1)?.expectedItems?.[article]).toBe(4);
+  const ask = cmd(
+    'v4',
+    { action: 'resolve_supply_surplus', requestId: surplus.id, decision: 'recount' },
+    admin,
+    { at: elapsed },
+  );
+  const requested = applyCommand(state, ask, admin, elapsed).state;
+  expect(requested.requests.find(({ id }) => id === surplus.id)?.supplySurplus?.recountAt).toBe(elapsed);
+  expect(requested.settings[0].nextOpeningAudit?.items).toContain(article);
+  const accept = cmd(
+    'v4',
+    { action: 'resolve_supply_surplus', requestId: surplus.id, decision: 'accept' },
+    admin,
+    { at: elapsed },
+  );
+  state = applyCommand(state, accept, admin, elapsed).state;
+  expect(state.counts.at(-1)).toMatchObject({
+    expectedItems: { [article]: 40 },
+    auditBookItems: { [article]: 40 },
+    supplyObservations: { [article]: { kind: 'consumption', quantity: 37 } },
+  });
+  const approve = cmd(
+    'resolve_request',
+    { requestId: second.id, approve: true, notes: 'Conteo confirmado' },
+    other,
+    { at: elapsed },
+  );
+  const approved = applyCommand(state, approve, other, elapsed).state;
+  expect(stockBalances(approved)[article]).toBe(3);
+  expect(applyCommand(approved, approve, other, elapsed).state.stock).toEqual(approved.stock);
+});
+
+it('E-10 usa el conteo vigente para vasos, paquetes e insumos', () => {
+  const state = fixture();
+  const cup = 'cup:' + state.sizes[0].id,
+    pack = 'package:' + state.sizes[0].id;
+  const supply = 'supply:bolsa-t25';
+  const record = (items: Count['items'], extra: Partial<Count>): Count => ({
+    id: crypto.randomUUID(),
+    by: cashier.id,
+    at: NOW,
+    kind: 'audit',
+    notes: '',
+    items,
+    ...extra,
+  });
+  const first = record({ [cup]: 8, [pack]: 4 }, { kind: 'closing', blindAttempt: 1, shiftId: ids.shift });
+  const second = record({ [cup]: 7, [pack]: 3 }, { kind: 'closing', blindAttempt: 2, shiftId: ids.shift });
+  const approved = record({ [supply]: 3 }, { auditScope: 'custom', at: later });
+  const rejected = record({ [cup]: 30, [pack]: 15, [supply]: 10 }, { auditScope: 'custom', at: elapsed });
+  state.counts.push(first, second, approved, rejected);
+  state.shifts[0].closingCountId = second.id;
+  state.shifts[0].blindClosing = { status: 'matched', countIds: [first.id, second.id] };
+  state.requests.push(
+    ...(
+      [
+        [approved, 'approved'],
+        [rejected, 'rejected'],
+      ] as const
+    ).map(([count, status]) => ({
+      id: crypto.randomUUID(),
+      type: 'difference' as const,
+      referenceId: count.id,
+      by: admin.id,
+      at: count.at,
+      notes: '',
+      status,
+    })),
+  );
+  expect(effectiveCounts(state).map(({ id }) => id)).toEqual([approved.id, second.id]);
+});
+
+it.each([{ extra: [] }, { extra: ['coronita'] }])(
+  'E-15 suma vasos y paquetes al arqueo personalizado con tanques $extra',
+  ({ extra }) => {
+    const initial = fixture();
+    initial.shifts = [];
+    initial.settings[0].v5 = {
+      machines: [
+        {
+          id: 'tanque-prueba',
+          name: 'Tanque de prueba',
+          liters: 12,
+          flavorId: ids.flavor,
+          marks: [1, 3, 5],
+        },
+      ],
+    };
+    const scheduled = plan(initial, 'next_opening', { items: ['tank:' + ids.flavor, ...extra] });
+    expect(auditSelectionText(scheduled, scheduled.settings[0].nextOpeningAudit!)).toContain(
+      'Sabor de prueba con licor',
+    );
+    const shift = run(scheduled, 'request_shift', {}, cashier);
+    const active = run(
+      shift.state,
+      'authorize_shift',
+      { base: 20000, shiftId: shift.result.referenceId },
+      other,
+    ).state;
+    const audit = active.settings[0].auditRequest!;
+    expect(audit.countFields?.map(({ id }) => id)).toEqual(
+      expect.arrayContaining(['cup:' + initial.sizes[0].id, 'package:' + initial.sizes[0].id, ...extra]),
+    );
+    expect(audit.tanks?.map(({ flavorId }) => flavorId)).toEqual([ids.flavor]);
+    const values = {
+      items: Object.fromEntries(audit.items.map((id) => [id, 0])),
+      machineZones: { 'tanque-prueba': 'between:0' },
+      openBagLevels: { [ids.flavor]: 0.5 },
+    };
+    const first = count(active, cashier, values);
+    const second = count(first, cashier, values);
+    expect(second.counts.at(-1)).toMatchObject({
+      tankReadings: [{ liters: 2, ounces: expect.any(Number), zoneId: 'between:0' }],
+      openBagLevels: { [ids.flavor]: 0.5 },
+    });
+  },
+);
+
+it('A-10 rechazar el global programado para apertura permite volver a contar el global', () => {
+  const initial = fixture();
+  initial.shifts = [];
+  const scheduled = plan(initial, 'next_opening', { scope: 'global' });
+  const shift = run(scheduled, 'request_shift', {}, cashier);
+  const active = run(
+    shift.state,
+    'authorize_shift',
+    { base: 20000, shiftId: shift.result.referenceId },
+    other,
+  ).state;
+  const audit = active.settings[0].auditRequest!;
+  const values = {
+    cash: 20000,
+    items: Object.fromEntries(audit.items.map((id) => [id, 0])),
+    machineLevels: Object.fromEntries((audit.tanks ?? []).map(({ id }) => [id, 0])),
+    openBagLevels: Object.fromEntries((audit.openBags ?? []).map(({ id }) => [id, 0])),
+  };
+  const first = count(active, cashier, values);
+  const counted = first.settings[0].auditRequest ? count(first, cashier, values) : first;
+  const rejected = run(
+    counted,
+    'resolve_request',
+    { requestId: counted.requests.at(-1)!.id, approve: false, notes: 'Repetir conteo' },
+    other,
+  ).state;
+  expect(rejected.shifts[0].blindOpening?.status).toBe('pending');
+  expect(rejected.settings[0].auditRequest).toMatchObject({
+    scope: 'global',
+    moment: 'next_opening',
+    items: audit.items,
+  });
+  expect(rejected.settings[0].auditRequest?.id).not.toBe(audit.id);
+  expect(effectiveCounts(rejected)).toEqual([]);
+  expect(count(rejected, cashier, values).counts.at(-1)?.global).toBe(true);
 });

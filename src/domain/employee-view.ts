@@ -1,5 +1,6 @@
 import { shiftBusinessDate, shiftExpiresAt } from './operating-day.ts';
 import { ownPayrollSchedule } from './payroll.ts';
+import { expensePaid } from './expense-payment.ts';
 import {
   cashExpected,
   closingPaymentMethods,
@@ -15,7 +16,7 @@ import { isPendingProfitAttempt, isProfitLine } from './profit-distributions.ts'
 
 import { initialState } from './initial.ts';
 import { openingBlock } from './opening-void.ts';
-import { archivedRequest, archivedShiftReview } from './closing-archive.ts';
+import { archivedRequest, archivedShiftReview, hasPosteriorClosingReview } from './closing-archive.ts';
 import { isSale, orderPaymentLabels, paymentMethod, paymentTotals, salePayments } from './payment-methods.ts';
 import { hasPermission, isOrderAssistant, shiftBlocksSales } from './access.ts';
 import type { Actor, Order, Promotion, Shift, State } from './types.ts';
@@ -208,6 +209,14 @@ export function employeeView(full: State, actor: Actor, at = new Date().toISOStr
       candyPrices: settings.candyPrices,
       expenseLimit: settings.expenseLimit,
       expenseCategories: settings.expenseCategories,
+      purchase:
+        isCashier && hasPermission(actor, 'expenses') && settings.purchase?.suppliers
+          ? {
+              suppliers: settings.purchase.suppliers
+                .filter(({ active }) => active !== false)
+                .map(({ id, name, city, categories }) => ({ id, name, city, categories })),
+            }
+          : undefined,
       maxClosingBase: settings.maxClosingBase ?? settings.cashLimit,
       scheduledSurpriseAudit: settings.scheduledSurpriseAudit?.scope
         ? {
@@ -302,6 +311,7 @@ export function employeeView(full: State, actor: Actor, at = new Date().toISOStr
           closingFlow: shift.closingFlow,
           closingReview: shift.closingReview && {
             status: shift.closingReview.status,
+            ...(hasPosteriorClosingReview(shift) && { posteriorReview: true }),
             ...(shift.closingReview.automatic && { automatic: true, at: shift.closingReview.at }),
             notes: shift.closingReview.notes,
             ...(shift.blindOpening?.depth || shift.visibleClosing
@@ -605,7 +615,8 @@ export function employeeView(full: State, actor: Actor, at = new Date().toISOStr
           })),
           expectedCash:
             !shift.blindOpening || ['matched', 'authorized', 'reviewed'].includes(shift.blindOpening.status)
-              ? cashExpected(full, shift.id) - pending.reduce((sum, expense) => sum + expense.amount, 0)
+              ? cashExpected(full, shift.id) -
+                pending.filter((item) => !expensePaid(item)).reduce((sum, expense) => sum + expense.amount, 0)
               : undefined,
           expenses: full.expenses
             .filter(

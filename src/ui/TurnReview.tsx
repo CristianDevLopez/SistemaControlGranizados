@@ -6,16 +6,23 @@ import { V4Closing } from './V4Closing.tsx';
 import { ShiftAuthorization } from './ShiftAuthorization.tsx';
 import {
   openingCupPackageHints,
+  openingCountWithPackages,
   openingReviewCount,
   previousShiftForOpening,
 } from '../domain/closing-hints.ts';
 import { ShiftTransfers } from './ShiftTransfers.tsx';
 import { recognizedTurnLoss } from '../domain/mermas.ts';
+import { servedCupLoss, unmeasuredServedComponents } from '../domain/v4-runtime.ts';
 import { orderedFlavors } from '../domain/flavors.ts';
 import { useState } from 'react';
 import type { Shift } from '../domain/types.ts';
 import { businessDay, periodStart } from '../domain/business-date.ts';
-import { archivedRequest, archivedShiftReview, rehearsalShift } from '../domain/closing-archive.ts';
+import {
+  archivedRequest,
+  archivedShiftReview,
+  hasPosteriorClosingReview,
+  rehearsalShift,
+} from '../domain/closing-archive.ts';
 import {
   articles,
   compensatedInventory,
@@ -60,6 +67,7 @@ import { InventoryComparison } from './Today.tsx';
 import { MermaReport } from './MermaReport.tsx';
 import { EvidenceButton } from './EvidenceButton.tsx';
 import { ExpenseApproval } from './ExpenseApproval.tsx';
+import { SupplySurplusReview } from './SupplySurplusReview.tsx';
 
 type Action = { title: string; command: CommandType; fields: Field[]; payload?: Record<string, unknown> };
 const note = { name: 'notes', label: 'Nota', type: 'textarea', required: true } as const;
@@ -157,6 +165,41 @@ export function TurnReview({
     (item) => item.active && item.type === 'bank' && item.receivesSales,
   );
   const openingReview = shift?.blindOpening?.status;
+  const historicalContingencyCount =
+    shift?.status === 'closed' && shift.blindOpening?.audit
+      ? state.counts.find(
+          (item) =>
+            item.kind === 'closing' && item.id === (shift.closingReview?.countId ?? shift.closingCountId),
+        )
+      : undefined;
+  const supplySurpluses = state.requests.filter(
+    (request) => request.supplySurplus && counts.some((item) => item.id === request.referenceId),
+  );
+  const supplySurplusSection = supplySurpluses.length > 0 && (
+    <details open>
+      <summary>Excedentes de insumos</summary>
+      {supplySurpluses.map((request) => (
+        <SupplySurplusReview key={request.id} request={request} readOnly={archived} />
+      ))}
+    </details>
+  );
+  const reviewContingencyButton = (
+    <button
+      className="button secondary"
+      onClick={() =>
+        setAction({
+          title: 'Revisar apertura de contingencia',
+          command: 'review_blind_opening',
+          payload: { shiftId: shift?.id, action: 'review_contingency' },
+          fields: [note],
+        })
+      }
+    >
+      {historicalContingencyCount
+        ? 'Revisar contingencia con el conteo del cierre'
+        : 'Revisar apertura de contingencia'}
+    </button>
+  );
   const priorShift = shift && previousShiftForOpening(state, shift);
   const priorCount = state.counts.find(
     (item) => item.id === (priorShift?.closingReview?.countId ?? priorShift?.closingCountId),
@@ -173,6 +216,7 @@ export function TurnReview({
       !shift ||
       !openingCount ||
       !['review', 'authorized'].includes(openingReview ?? '') ||
+      shift.blindOpening?.audit ||
       shift.blindOpening?.scheduledAuditReviewId
     )
       return null;
@@ -465,6 +509,12 @@ export function TurnReview({
           <Modal title="Revisión del cierre" onClose={onClose ?? (() => setSelected(null))}>
             <TurnOverview shift={shift} />
             <ShiftTransfers shift={shift} archived={archived} />
+            {supplySurplusSection}
+            {!archived &&
+              openingReview === 'authorized' &&
+              shift.openingAuthorization?.mode === 'contingency' &&
+              (!shift.blindOpening?.audit || historicalContingencyCount) &&
+              reviewContingencyButton}
             <V4Closing
               count={state.counts.find((c) => c.id === shift.closingCountId)!}
               initialPackageHints={
@@ -649,11 +699,13 @@ export function TurnReview({
                 </p>
               )}
               <ShiftTransfers shift={shift} archived={archived} />
+              {supplySurplusSection}
               <details open>
                 <summary>Solicitudes y explicaciones</summary>
                 {state.requests
                   .filter(
                     (request) =>
+                      !request.supplySurplus &&
                       (archived || !archivedRequest(state, request)) &&
                       ((request.openingVoid &&
                         [...state.bags, ...state.packages].some(
@@ -928,21 +980,9 @@ export function TurnReview({
                             Aprobar apertura y ajustar inventario
                           </button>
                         )}
-                        {shift.openingAuthorization?.mode === 'contingency' && (
-                          <button
-                            className="button secondary"
-                            onClick={() =>
-                              setAction({
-                                title: 'Revisar apertura de contingencia',
-                                command: 'review_blind_opening',
-                                payload: { shiftId: shift.id, action: 'review_contingency' },
-                                fields: [note],
-                              })
-                            }
-                          >
-                            Revisar apertura de contingencia
-                          </button>
-                        )}
+                        {shift.openingAuthorization?.mode === 'contingency' &&
+                          (!shift.blindOpening?.audit || historicalContingencyCount) &&
+                          reviewContingencyButton}
                         <button
                           hidden={openingReview === 'authorized'}
                           className="button secondary"
@@ -959,10 +999,14 @@ export function TurnReview({
                         </button>
                         <button
                           className="button secondary"
+                          hidden={shift.status !== 'open'}
                           disabled={!!shift.reconcileClosingId}
                           onClick={() =>
                             setAction({
-                              title: 'Pedir arqueo antes de vender',
+                              title:
+                                openingReview === 'authorized'
+                                  ? 'Pedir arqueo durante el turno'
+                                  : 'Pedir arqueo antes de vender',
                               command: 'review_blind_opening',
                               fields: [
                                 { name: 'all', label: 'Arqueo completo', type: 'checkbox' },
@@ -1131,20 +1175,71 @@ export function TurnReview({
               setAction(null);
             }}
           >
+            {action.payload?.action === 'request_audit' && openingReview === 'authorized' && (
+              <p>
+                El arqueo compara lo contado con los movimientos registrados hasta el momento del conteo. La
+                caja puede seguir vendiendo y debe presentar el arqueo antes del cierre.
+              </p>
+            )}
+            {action.payload?.action === 'review_contingency' && historicalContingencyCount && (
+              <>
+                <p>
+                  Se usará el conteo del cierre del{' '}
+                  {date(historicalContingencyCount.cutoffAt ?? historicalContingencyCount.at)}.
+                </p>
+                <CountDetails count={historicalContingencyCount} original={historicalContingencyCount} />
+              </>
+            )}
             {action.payload?.action === 'approve_count' &&
               openingCount &&
               priorShift &&
-              openingResolution.resolution === 'previous_shortage' && (
+              (openingResolution.resolution === 'previous_shortage' || selectedOpeningHints.length > 0) && (
                 <div>
                   <strong>Qué pasa al aprobar</strong>
                   {Object.entries(openingCount.items).flatMap(([article, counted]) => {
+                    const hint = openingHints.find(
+                      (item) =>
+                        selectedOpeningHints.includes(item.sizeId) &&
+                        (article === 'cup:' + item.sizeId || article === 'package:' + item.sizeId),
+                    );
+                    if (
+                      openingResolution.resolution !== 'previous_shortage' &&
+                      !(hint && article.startsWith('cup:'))
+                    )
+                      return [];
+                    if (
+                      openingResolution[article] == null &&
+                      approvedInventoryUpdatesSince(state, openingCount).has(article)
+                    )
+                      return [];
+                    const expected =
+                      openingCountWithPackages(state, shift!, openingCount).expectedItems?.[article] ?? 0;
+                    const opening = hint
+                      ? hint.packages * (article.startsWith('cup:') ? state.settings[0].cupPackageUnits : -1)
+                      : 0;
                     const amount = Math.max(
                       0,
-                      (openingCount.expectedItems?.[article] ?? 0) -
-                        Number(openingResolution[article] ?? counted),
+                      expected + opening - Number(openingResolution[article] ?? counted),
                     );
                     const crossed = Math.min(amount, recognizedTurnLoss(state, priorShift.id, article));
-                    const label = openingCount.itemLabels?.[article] ?? article;
+                    const label =
+                      openingCount.itemLabels?.[article] ??
+                      articles(state).find((item) => item.id === article)?.name ??
+                      'Artículo archivado';
+                    const prior = state.counts.find(
+                      (item) => item.id === (priorShift.closingReview?.countId ?? priorShift.closingCountId),
+                    );
+                    const cutoff = priorShift.closedAt ?? openingCount.at;
+                    const loss = servedCupLoss(
+                      state,
+                      prior ?? openingCount,
+                      article,
+                      amount - crossed,
+                      cutoff,
+                    );
+                    const deductions = loss
+                      ? unmeasuredServedComponents(state, openingCount, loss.components, cutoff)
+                      : {};
                     return [
                       ...(crossed
                         ? [
@@ -1159,7 +1254,23 @@ export function TurnReview({
                             <p key={article + ':new'}>
                               Crea la pérdida de {amount - crossed} · {label} · Turno del{' '}
                               {date(priorShift.closedAt)}
+                              {loss && (
+                                <>
+                                  {' '}
+                                  · {loss.saleBasis} · {money(loss.saleValue * (amount - crossed))} · Costo{' '}
+                                  {money(loss.unitCost * (amount - crossed))}
+                                </>
+                              )}
                             </p>,
+                            ...Object.entries(loss?.components ?? {}).map(([id, n]) => (
+                              <p key={article + ':' + id}>
+                                {articles(state).find((item) => item.id === id)?.name ?? 'Artículo archivado'}{' '}
+                                ·
+                                {deductions[id]
+                                  ? ` Se descuentan ${n.toLocaleString('es-CO', { maximumFractionDigits: 2 })}`
+                                  : ' Ya contado'}
+                              </p>
+                            )),
                           ]
                         : []),
                     ];
@@ -1210,11 +1321,11 @@ function turnDates(shift: Shift) {
 }
 
 function turnStatus(shift: Shift) {
+  if (hasPosteriorClosingReview(shift)) return 'Con revisión posterior';
   if (shift.closingReview?.automatic)
     return shift.blindOpening?.status === 'authorized'
       ? 'Cierre automático · Apertura con diferencia en revisión'
       : 'Cierre automático';
-  if (shift.v4Reviews?.at(-1)?.posterior) return 'Con revisión posterior';
   if (shift.closingReview?.status === 'pending' || shift.closingReview?.status === 'returned')
     return 'Cierre por aprobar';
   if (shift.status === 'open') return 'Abierto';

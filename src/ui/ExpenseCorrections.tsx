@@ -79,13 +79,15 @@ function SnapshotDetails({ title, value }: { title: string; value: Snapshot }) {
   if (!item) return <p>{title} · Sin registro</p>;
   const names = new Map(articles(state).map((row) => [row.id, row.name]));
   const payer =
-    expense?.source === 'cash'
-      ? 'Caja del turno · ' + date(state.shifts.find((shift) => shift.id === expense.shiftId)?.openedAt)
-      : expense?.source === 'treasury'
-        ? (state.locations.find((account) => account.id === expense.locationId)?.name ?? 'Cuenta')
-        : expense?.source === 'personal'
-          ? 'Bolsillo de administrador'
-          : 'Pago sin registrar';
+    expense?.payment?.status === 'unpaid'
+      ? 'Por pagar'
+      : expense?.source === 'cash'
+        ? 'Caja del turno · ' + date(state.shifts.find((shift) => shift.id === expense.shiftId)?.openedAt)
+        : expense?.source === 'treasury'
+          ? (state.locations.find((account) => account.id === expense.locationId)?.name ?? 'Cuenta')
+          : expense?.source === 'personal'
+            ? 'Bolsillo de administrador'
+            : 'Pago sin registrar';
   const amount = expense?.amount ?? purchase!.items.reduce((sum, line) => sum + purchaseLineAmount(line), 0);
   return (
     <div>
@@ -439,19 +441,20 @@ function CorrectionDialog({ target, onClose }: { target: Target; onClose: () => 
           },
           category,
         );
-      fields.push({
-        name: 'source',
-        label: 'Pagado con',
-        type: 'select',
-        required: true,
-        value: expense.source,
-        options: [
-          { value: 'cash', label: 'Caja del turno' },
-          { value: 'treasury', label: 'Cuenta o caja administrativa' },
-          { value: 'personal', label: 'Bolsillo de administrador' },
-        ],
-      });
-      if (source === 'cash')
+      if (!expense.payment)
+        fields.push({
+          name: 'source',
+          label: 'Pagado con',
+          type: 'select',
+          required: true,
+          value: expense.source,
+          options: [
+            { value: 'cash', label: 'Caja del turno' },
+            { value: 'treasury', label: 'Cuenta o caja administrativa' },
+            { value: 'personal', label: 'Bolsillo de administrador' },
+          ],
+        });
+      if (!expense.payment && source === 'cash')
         fields.push({
           name: 'shiftId',
           label: 'Turno',
@@ -466,7 +469,7 @@ function CorrectionDialog({ target, onClose }: { target: Target; onClose: () => 
               label: date(shift.openedAt) + ' · ' + stateNames[shift.status],
             })),
         });
-      if (source === 'treasury')
+      if (!expense.payment && source === 'treasury')
         fields.push({
           name: 'locationId',
           label: 'Cuenta que pagó',
@@ -661,7 +664,21 @@ function CorrectionDialog({ target, onClose }: { target: Target; onClose: () => 
         {preview && (
           <>
             {plan ? (
-              <PreviewDetails plan={plan} />
+              <>
+                <PreviewDetails plan={plan} />
+                {plan.additionalToConfirm.length > 0 && (
+                  <label>
+                    <input
+                      type="checkbox"
+                      checked={preview.additionalItemsReceived === true}
+                      onChange={(event) =>
+                        setPreview({ ...preview, additionalItemsReceived: event.target.checked })
+                      }
+                    />{' '}
+                    Las unidades adicionales ya llegaron
+                  </label>
+                )}
+              </>
             ) : (
               <p className="notice warning">El registro cambió. Vuelve a abrir la corrección.</p>
             )}

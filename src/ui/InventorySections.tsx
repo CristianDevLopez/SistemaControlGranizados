@@ -1,11 +1,11 @@
 import { PurchaseOrderPanel } from './PurchaseOrderPanel.tsx';
 import { V5InventorySettings } from './V5InventorySettings.tsx';
 import { RecipeMatrix } from './RecipeMatrix.tsx';
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { useApp } from '../lib/store.tsx';
 import { V4Stock } from './V4Stock.tsx';
 import { CandyPackages, LiquidPerformancePanel } from './V5Inventory.tsx';
-import { V4Mermas } from './V4Mermas.tsx';
+import { InventoryLossReports } from './V4Mermas.tsx';
 import { OpeningHistory } from './OpeningVoids.tsx';
 import { Panel, date } from './components.tsx';
 import { presentations } from '../domain/v5-inventory.ts';
@@ -35,6 +35,7 @@ export function InventorySections({
 }) {
   const { actor, state } = useApp().data!,
     key = `dexter:inventory:${actor.branchId ?? 'principal'}:${actor.id}`;
+  const requestedReport = () => new URLSearchParams(window.location.hash.split('?')[1]).get('informe');
   const read = (suffix: string, allowed: readonly (readonly [string, string])[], fallback: string) => {
     try {
       const value = localStorage.getItem(key + suffix);
@@ -43,8 +44,23 @@ export function InventorySections({
       return fallback;
     }
   };
-  const [tab, setTab] = useState(() => read('', tabs, 'openings')),
+  const [tab, setTab] = useState(() => (requestedReport() ? 'loss' : read('', tabs, 'openings'))),
     [sub, setSub] = useState(() => read(':sub', subTabs, 'liquid'));
+  useEffect(() => {
+    const focusReport = () => {
+      const report = requestedReport();
+      if (!report || !['correcciones', 'reportadas', 'diferencias'].includes(report)) return;
+      setTab('loss');
+      requestAnimationFrame(() => {
+        const section = document.getElementById(report);
+        section?.focus({ preventScroll: true });
+        section?.scrollIntoView({ block: 'start' });
+      });
+    };
+    focusReport();
+    window.addEventListener('hashchange', focusReport);
+    return () => window.removeEventListener('hashchange', focusReport);
+  }, []);
   const select = (value: string, isSub = false) => {
     if (isSub) setSub(value);
     else setTab(value);
@@ -100,7 +116,7 @@ export function InventorySections({
           <>
             {report('liquid')}
             <LiquidPerformancePanel state={state} />
-            <V4Mermas />
+            <InventoryLossReports />
             <TankReadingHistory />
           </>
         )}

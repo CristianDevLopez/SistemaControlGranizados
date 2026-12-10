@@ -1,7 +1,13 @@
 import { useState } from 'react';
 import { useApp } from '../lib/store.tsx';
-import { logisticsRules, orderSuppliers, purchaseArticles } from '../domain/purchase-plan.ts';
+import {
+  logisticsRules,
+  orderSuppliers,
+  purchaseArticles,
+  type PurchaseSupplier,
+} from '../domain/purchase-plan.ts';
 import { FieldsForm, Modal, Panel, type Field } from './components.tsx';
+import { supplierFields } from './SupplierPicker.tsx';
 
 export function PurchaseSettingsPanel() {
   const app = useApp(),
@@ -16,11 +22,11 @@ export function PurchaseSettingsPanel() {
     app.toast(result.message);
     setEdit(undefined);
   }
-  const supplier = (id?: string, name = '') =>
+  const supplier = (item?: PurchaseSupplier) =>
     setEdit({
-      title: id ? 'Editar proveedor' : 'Crear proveedor',
-      fields: [{ name: 'name', label: 'Nombre del proveedor', required: true, value: name }],
-      data: { section: 'supplier', ...(id ? { id } : { newId: crypto.randomUUID() }) },
+      title: item ? 'Editar proveedor' : 'Crear proveedor',
+      fields: supplierFields(state, item),
+      data: { section: 'supplier', ...(item ? { id: item.id } : { newId: crypto.randomUUID() }) },
     });
   return (
     <>
@@ -92,11 +98,18 @@ export function PurchaseSettingsPanel() {
       >
         {suppliers.map((s) => (
           <div className="list-row" key={s.id}>
-            <span>{s.name}</span>
+            <span>
+              <strong>{s.name}</strong>
+              <small>
+                {[s.city, s.categories?.join(', '), s.phone, s.active === false ? 'Inactivo' : 'Activo']
+                  .filter(Boolean)
+                  .join(' · ')}
+              </small>
+            </span>
             <button
               className="text-button"
               aria-label={'Editar proveedor ' + s.name}
-              onClick={() => supplier(s.id, s.name)}
+              onClick={() => supplier(s)}
             >
               Editar
             </button>

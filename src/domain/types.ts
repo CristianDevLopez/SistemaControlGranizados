@@ -251,7 +251,7 @@ export interface BlindOpening {
   countIds?: ID[];
   audit?: { id: ID; cash: boolean; items: string[]; by?: ID; at?: string };
   auditCountIds?: ID[];
-  review?: { by: ID; at: string; notes?: string };
+  review?: { by: ID; at: string; notes?: string; countId?: ID };
 }
 export interface BlindClosing {
   status: 'recount' | 'review' | 'matched' | 'ready';
@@ -339,6 +339,7 @@ export interface Shift {
     replacementCountId: ID;
   };
   closingReview?: {
+    posteriorReview?: boolean;
     status: 'pending' | 'returned' | 'approved';
     countId?: ID;
     by?: ID;
@@ -358,7 +359,7 @@ export interface Shift {
     recoveries?: { id: ID; amount: number; paidOn: string; at: string; by: ID }[];
   };
   operationsReview?: {
-    verifiedTransfers?: Record<ID, { by: ID; at: string; missing?: boolean }>;
+    verifiedTransfers?: Record<ID, { by: ID; at: string; missing?: boolean; notes?: string }>;
     countResolutions?: Record<ID, { notes: string; at: string; by: ID }>;
     camera?: { at: string; notes: string; by: ID };
     openingResolution?: { notes: string; at: string; by: ID };
@@ -468,10 +469,14 @@ export interface Shipment {
   correctionVersion?: number;
   directPurchase?: boolean;
   inventoryReplaced?: boolean;
+  pendingAfterCorrection?: Record<string, number>;
+  confirmedReceiptAdditions?: { article: string; quantity: number; at: string }[];
   id: ID;
   by: ID;
   from: 'Medellín' | 'Tarazá';
   supplier: string;
+  supplierId?: ID;
+  description?: string;
   items: ShipmentLine[];
   expenseId?: ID;
   evidenceId?: ID;
@@ -480,6 +485,7 @@ export interface Shipment {
   notes: string;
 }
 export interface Receipt {
+  autoReviewed?: { at: string; notes: string };
   deviceId?: ID;
   recordedAt?: string;
   immediate?: boolean;
@@ -505,6 +511,13 @@ export interface ExpenseSplit {
   shipmentIds?: ID[];
 }
 export interface Expense {
+  payment?: {
+    status: 'paid' | 'pending_confirmation' | 'unpaid';
+    custodianId?: ID;
+    confirmedAt?: string;
+    by?: ID;
+    note?: string;
+  };
   payroll?: import('./payroll.ts').PayrollPayment;
   splits?: ExpenseSplit[];
   decidedAt?: string;
@@ -521,6 +534,8 @@ export interface Expense {
   source: 'cash' | 'treasury' | 'personal';
   locationId?: ID;
   supplier: string;
+  supplierId?: ID;
+  description?: string;
   notes: string;
   evidenceId?: ID;
   shiftId?: ID;

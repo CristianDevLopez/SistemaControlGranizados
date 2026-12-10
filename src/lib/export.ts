@@ -4,7 +4,7 @@ import { candyPerformance, liquidIntervals } from '../domain/performance-report.
 import { tankReadingHistory } from '../domain/tank-reading-history.ts';
 import { approvedSupplyCounts } from '../domain/supply-consumption.ts';
 import { supplies } from '../domain/supplies.ts';
-import { exportRange, localDates, v4ExportRows, type ExportRange } from './v4-export.ts';
+import { colombiaDate, exportRange, localDates, v4ExportRows, type ExportRange } from './v4-export.ts';
 import { strToU8, zipSync } from 'fflate';
 import type { State } from '../domain/types.ts';
 function cell(value: unknown): string {
@@ -417,7 +417,8 @@ export function exportZip(
     csv(
       tankReadingHistory(input.state).map(({ reading, ...row }) => ({
         conteo: row.recordId,
-        fecha: row.at,
+        fecha: colombiaDate(row.at),
+        fecha_utc: row.at,
         tanque: reading.machineId,
         sabor: input.state.flavors.find((f) => f.id === reading.flavorId)?.name,
         zona: reading.zoneId,
@@ -434,6 +435,7 @@ export function exportZip(
       [
         'conteo',
         'fecha',
+        'fecha_utc',
         'tanque',
         'sabor',
         'zona',
@@ -462,13 +464,14 @@ export function exportZip(
                   cantidad: observation.quantity,
                   desde: observation.from,
                   hasta: observation.to,
-                  arqueo: count.cutoffAt ?? count.at,
+                  arqueo: colombiaDate(count.cutoffAt ?? count.at),
+                  arqueo_utc: count.cutoffAt ?? count.at,
                 },
               ]
             : [],
         ),
       ),
-      ['insumo', 'unidad', 'cantidad', 'desde', 'hasta', 'arqueo'],
+      ['insumo', 'unidad', 'cantidad', 'desde', 'hasta', 'arqueo', 'arqueo_utc'],
     ),
   );
   files['perdidas_reportadas.csv'] = strToU8(

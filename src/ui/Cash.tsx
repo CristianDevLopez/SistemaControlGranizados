@@ -23,7 +23,7 @@ import {
 } from '../domain/engine.ts';
 import { isSale } from '../domain/payment-methods.ts';
 import { hasPermission, isShiftCashier, shiftBlocksSales } from '../domain/access.ts';
-import { inRehearsalPeriod } from '../domain/closing-archive.ts';
+import { hasPosteriorClosingReview, inRehearsalPeriod } from '../domain/closing-archive.ts';
 import { transferAccountName } from './payment-labels.ts';
 import type { ClosingCountMode, ClosingPreview, CommandType, Shift } from '../domain/types.ts';
 import { openingItemsField } from './CashAudit.tsx';
@@ -408,7 +408,7 @@ function OpeningCountDialog({
     (kind === 'audit' && state.settings[0].auditRequest?.opening && !shift.openingCountId)
       ? (state.settings[0].openingChecklist ?? [])
       : [];
-  if (kind === 'opening' && shift.v5GlobalStatus === 'counting')
+  if (kind === 'opening' && ['counting', 'due'].includes(shift.v5GlobalStatus ?? ''))
     return <GlobalCountDialog shift={shift} onClose={onClose} />;
   return (
     <Modal title={attempt === 2 ? `${title} · Recuento` : title} onClose={onClose}>
@@ -553,6 +553,7 @@ function OpeningCountDialog({
 }
 
 function employeeShiftStatus(shift: Shift) {
+  if (hasPosteriorClosingReview(shift)) return 'Con revisión posterior';
   if (shift.closingReview?.automatic)
     return shift.blindOpening?.status === 'authorized'
       ? 'Cierre automático · Apertura con diferencia en revisión'
@@ -752,6 +753,11 @@ function EmployeeCash() {
                   Las ventas están en pausa mientras un administrador revisa la apertura.
                 </p>
               )}
+              {opening === 'authorized' && active.blindOpening?.audit && (
+                <p className="notice warning">
+                  Puedes seguir vendiendo. Presenta el arqueo de apertura antes de cerrar.
+                </p>
+              )}
 
               {active.status === 'open' && owns && (
                 <div className="button-row">
@@ -769,7 +775,9 @@ function EmployeeCash() {
                       disabled={!app.online}
                       onClick={() => setCount('audit')}
                     >
-                      Presentar arqueo
+                      {operationalAudit?.opening && opening === 'pending'
+                        ? 'Contar apertura'
+                        : 'Presentar arqueo'}
                     </button>
                   ) : (
                     <>
@@ -1225,7 +1233,11 @@ function AdminCash() {
                 )}
                 {cashTab === 'current' && auditId && (operationalAudit || (!auditRequest?.scope && owns)) && (
                   <button className="button primary" disabled={!app.online} onClick={() => setCount('audit')}>
-                    {openingAudit ? 'Presentar arqueo de apertura' : 'Presentar arqueo y reanudar'}
+                    {operationalAudit?.opening && active.blindOpening?.status === 'pending'
+                      ? 'Contar apertura'
+                      : openingAudit
+                        ? 'Presentar arqueo de apertura'
+                        : 'Presentar arqueo y reanudar'}
                   </button>
                 )}
               </div>
@@ -1238,10 +1250,17 @@ function AdminCash() {
                     : 'El responsable del turno debe presentar el conteo solicitado.'}
                 </div>
               )}
+              {active.blindOpening?.status === 'authorized' && active.blindOpening.audit && (
+                <p className="notice warning">
+                  Puedes seguir vendiendo. Presenta el arqueo de apertura antes de cerrar.
+                </p>
+              )}
               {cashTab === 'current' &&
                 active.status === 'open' &&
                 !active.openingCountId &&
-                !openingAudit && (
+                !openingAudit &&
+                !active.blindOpening?.audit &&
+                active.blindOpening?.status !== 'authorized' && (
                   <div className="notice warning">
                     {active.blindOpening?.status === 'recount'
                       ? 'Hubo diferencias con lo que debería haber. Vuelve a contar.'

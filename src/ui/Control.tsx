@@ -44,6 +44,8 @@ import { TurnReview } from './TurnReview.tsx';
 import { Money } from './Money.tsx';
 import { EvidenceButton } from './EvidenceButton.tsx';
 import { ExpenseApproval } from './ExpenseApproval.tsx';
+import { SupplySurplusReview } from './SupplySurplusReview.tsx';
+import { ReceiptReviewCard } from './ReceiptReviewCard.tsx';
 import { ReceiveMerchandise, remainingMerchandise } from './Merchandise.tsx';
 import { purchaseInventoryText } from './PurchaseForm.tsx';
 import { purchaseForExpense } from '../domain/expense-correction.ts';
@@ -75,25 +77,27 @@ export function Control(props: { onHistory: () => void; initialCategory?: keyof 
     <div className="page-stack">
       {receivedCounts.length > 0 && (
         <Panel title="Conteos recién recibidos">
-          {receivedCounts.map((count) => (
-            <article className="request-card" key={count.id}>
-              <Badge tone={countHasDifferences(count) ? 'orange' : 'green'}>
-                {countHasDifferences(count) ? 'Con diferencias' : 'Coincidió'}
-              </Badge>
-              <h3>{count.kind === 'opening' ? 'Primer conteo de apertura' : 'Primer conteo de cierre'}</h3>
-              <p>
-                {app.data!.profiles.find((profile) => profile.id === count.by)?.name ??
-                  'Responsable del turno'}{' '}
-                · {date(count.at)}
-              </p>
-              {count.cash !== undefined && (
+          {receivedCounts.map((count) => {
+            const shift = app.data!.state.shifts.find((item) => item.id === count.shiftId);
+            return (
+              <article className="request-card" key={count.id}>
+                <Badge tone={countHasDifferences(count) ? 'orange' : 'green'}>
+                  {countHasDifferences(count) ? 'Con diferencias' : 'Coincidió'}
+                </Badge>
+                <h3>{count.kind === 'opening' ? 'Primer conteo de apertura' : 'Primer conteo de cierre'}</h3>
                 <p>
-                  Efectivo contado: {money(count.cash)} · Debería haber: {money(count.expectedCash ?? 0)}
+                  Turno del {date(shift?.openedAt ?? shift?.requestedAt)}
+                  {shift?.closedAt ? ` a ${date(shift.closedAt)}` : ' · en curso'} · Conteo: {date(count.at)}
                 </p>
-              )}
-              <a href={'#review?registro=' + count.shiftId}>Ver conteo del turno</a>
-            </article>
-          ))}
+                {count.cash !== undefined && (
+                  <p>
+                    Efectivo contado: {money(count.cash)} · Debería haber: {money(count.expectedCash ?? 0)}
+                  </p>
+                )}
+                <a href={'#review?registro=' + count.shiftId}>Ver conteo del turno</a>
+              </article>
+            );
+          })}
         </Panel>
       )}
 
@@ -261,24 +265,46 @@ function LegacyControl({
       setReconcile({ requestId, approve });
       return;
     }
+    const shift =
+      request?.type === 'damage'
+        ? state.shifts.find(
+            (item) =>
+              item.closingReview?.status === 'pending' &&
+              (request.referenceId === item.id ||
+                (!request.referenceId &&
+                  item.openedAt &&
+                  item.closedAt &&
+                  request.at >= item.openedAt &&
+                  request.at <= item.closedAt)),
+          )
+        : undefined;
+    const closing = shift ? { shiftId: shift.id, reviewClosing: true } : {};
+    if (approve && request?.type === 'damage' && state.settings[0].v4Enabled) {
+      setAction({
+        title: 'Aprobar daño reportado',
+        command: 'resolve_request',
+        payload: { requestId, approve, ...closing },
+        fields: [
+          {
+            name: 'canRecover',
+            label: '¿Se puede recuperar el producto o el dinero?',
+            type: 'select',
+            value: 'no',
+            required: true,
+            options: [
+              { value: 'no', label: 'No se puede recuperar' },
+              { value: 'yes', label: 'Sí' },
+            ],
+          },
+        ],
+      });
+      return;
+    }
     try {
-      const shift =
-        request?.type === 'damage'
-          ? state.shifts.find(
-              (item) =>
-                item.closingReview?.status === 'pending' &&
-                (request.referenceId === item.id ||
-                  (!request.referenceId &&
-                    item.openedAt &&
-                    item.closedAt &&
-                    request.at >= item.openedAt &&
-                    request.at <= item.closedAt)),
-            )
-          : undefined;
       const result = await app.run('resolve_request', {
         requestId,
         approve,
-        ...(shift ? { shiftId: shift.id, reviewClosing: true } : {}),
+        ...closing,
       });
       app.toast(
         approve
@@ -344,6 +370,29 @@ function LegacyControl({
           />
         )}
         {!!mineProfitIds?.size && <ProfitMovements reviewFilter="pending" reviewIds={mineProfitIds} />}
+        {(isMine || category === 'payments') &&
+          visible.some((entry) => entry.source === 'sale_transfer' && entry.pending) && (
+            <div className="button-row">
+              <button
+                type="button"
+                className="button secondary"
+                disabled={!app.online}
+                onClick={() =>
+                  setAction({
+                    title: 'Verificar todas las anteriores a una fecha',
+                    command: 'review_shift',
+                    payload: { action: 'verify_transfers_before' },
+                    fields: [
+                      { name: 'before', label: 'Anteriores a', type: 'date', required: true },
+                      { name: 'notes', label: 'Nota de verificación', type: 'textarea', required: true },
+                    ],
+                  })
+                }
+              >
+                Verificar todas las anteriores…
+              </button>
+            </div>
+          )}
         {visible.length ? (
           <div className="requests-list">
             {groups.map((group, groupIndex) => (
@@ -356,11 +405,11 @@ function LegacyControl({
                   </h3>
                 )}
                 {group.map((entry) => {
+                  if (entry.source === 'receipt')
+                    return <ReceiptReviewCard key={entry.item.id} receipt={entry.item} />;
                   if (entry.source === 'request') {
                     const request = entry.item;
                     if (request.supplySurplus) {
-                      const surplus = request.supplySurplus;
-                      const article = articles(state).find((item) => item.id === surplus.article);
                       return (
                         <RequestCard
                           key={request.id}
@@ -369,69 +418,7 @@ function LegacyControl({
                           status={request.status}
                           title="Revisar insumo con más de lo esperado"
                         >
-                          <p>
-                            {article?.name ?? surplus.article} · +{surplus.quantity} {article?.unit}
-                          </p>
-                          {surplus.recountAt && <p>Recuento pedido para la próxima apertura.</p>}
-                          {entry.pending && (
-                            <div className="button-row">
-                              <button
-                                className="button secondary"
-                                disabled={!app.online}
-                                onClick={() =>
-                                  void perform('v4', {
-                                    action: 'resolve_supply_surplus',
-                                    requestId: request.id,
-                                    decision: 'accept',
-                                  })
-                                }
-                              >
-                                Está bien
-                              </button>
-                              <button
-                                className="button secondary"
-                                disabled={!app.online}
-                                onClick={() =>
-                                  setAction({
-                                    title: 'Corregir el conteo',
-                                    command: 'v4',
-                                    payload: {
-                                      action: 'resolve_supply_surplus',
-                                      requestId: request.id,
-                                      decision: 'correct',
-                                    },
-                                    fields: [
-                                      {
-                                        name: 'counted',
-                                        label: 'Cantidad contada',
-                                        type: 'number',
-                                        min: 0,
-                                        required: true,
-                                      },
-                                      { name: 'notes', label: 'Nota', type: 'textarea', required: true },
-                                    ],
-                                  })
-                                }
-                              >
-                                Corregir el conteo
-                              </button>
-                              {!surplus.recountAt && (
-                                <button
-                                  className="button secondary"
-                                  disabled={!app.online}
-                                  onClick={() =>
-                                    void perform('v4', {
-                                      action: 'resolve_supply_surplus',
-                                      requestId: request.id,
-                                      decision: 'recount',
-                                    })
-                                  }
-                                >
-                                  Pedir conteo
-                                </button>
-                              )}
-                            </div>
-                          )}
+                          <SupplySurplusReview request={request} />
                         </RequestCard>
                       );
                     }
@@ -717,15 +704,13 @@ function LegacyControl({
                   if (entry.source === 'sale_transfer') {
                     const payment = entry.item;
                     if (isMine) {
-                      const pending = entries.filter(
-                        (item) =>
-                          item.source === 'sale_transfer' && item.shift.id === entry.shift.id && item.pending,
+                      const pending = entries.flatMap((item) =>
+                        item.source === 'sale_transfer' && item.shift.id === entry.shift.id && item.pending
+                          ? [item.item]
+                          : [],
                       );
                       const count = pending.length;
-                      const amount = pending.reduce(
-                        (sum, item) => sum + (item.source === 'sale_transfer' ? item.item.amount : 0),
-                        0,
-                      );
+                      const amount = pending.reduce((sum, item) => sum + item.amount, 0);
                       const at = entry.shift.openedAt ?? entry.shift.requestedAt;
                       return (
                         <RequestCard
@@ -735,9 +720,36 @@ function LegacyControl({
                           status="pending"
                           title={`${count} ${count === 1 ? 'transferencia pendiente' : 'transferencias pendientes'} · ${money(amount)}`}
                         >
-                          <button className="button small primary" onClick={() => setShiftId(entry.shift.id)}>
-                            Verificar transferencias del turno
+                          <button
+                            type="button"
+                            className="button small secondary"
+                            onClick={() => setShiftId(entry.shift.id)}
+                          >
+                            Ver detalle del turno
                           </button>
+                          {pending.map((transfer) => (
+                            <div className="button-row" key={transfer.id}>
+                              <span>
+                                {money(transfer.amount)} · Pedido #
+                                {state.orders.find((order) => order.id === transfer.orderId)?.number ?? '—'}
+                                {transfer.reference && ` · Ref. ${transfer.reference}`}
+                              </span>
+                              <button
+                                type="button"
+                                className="button small secondary"
+                                disabled={!app.online}
+                                onClick={() =>
+                                  void perform('review_shift', {
+                                    shiftId: entry.shift.id,
+                                    action: 'verify_transfer',
+                                    paymentId: transfer.id,
+                                  })
+                                }
+                              >
+                                Verificar transferencia
+                              </button>
+                            </div>
+                          ))}
                         </RequestCard>
                       );
                     }
@@ -763,6 +775,7 @@ function LegacyControl({
                           {state.orders.find((order) => order.id === payment.orderId)?.number ?? '—'}
                           {payment.reference && ` · Ref. ${payment.reference}`}
                         </p>
+                        {decision?.notes && <p>{decision.notes}</p>}
                         {!decision && entry.pending && (
                           <button
                             className="button small primary"
@@ -941,10 +954,7 @@ function LegacyControl({
                         )}
                         {expense.notes && <p>{expense.notes}</p>}
                         {purchase && ['in_transit', 'partial'].includes(purchase.status) && (
-                          <p>
-                            La aprobación registra el pago. La mercancía entra cuando se registre la
-                            recepción.
-                          </p>
+                          <p>La mercancía entra al inventario cuando se registre la recepción.</p>
                         )}
                         <div className="button-row">
                           {purchase && ['in_transit', 'partial'].includes(purchase.status) && (
@@ -1039,13 +1049,14 @@ function LegacyControl({
           <FieldsForm
             fields={action.fields}
             onCancel={() => setAction(undefined)}
-            onSubmit={async ({ method: selected, ...values }) => {
+            onSubmit={async ({ method: selected, canRecover, ...values }) => {
               const [method, accountId] = String(selected ?? '').split(':');
               const result = await app.run(
                 action.command,
                 {
                   ...action.payload,
                   ...values,
+                  ...(canRecover !== undefined && { recoverable: canRecover === 'yes' }),
                   ...(selected ? { method, accountId } : {}),
                 },
                 { onlineOnly: true },

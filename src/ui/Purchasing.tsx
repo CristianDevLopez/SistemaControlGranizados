@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { V4Reception } from './V4Reception.tsx';
 import { expenseCategories } from '../domain/v4-catalog.ts';
 import { Plus, Truck, ReceiptText, Check } from 'lucide-react';
@@ -13,10 +13,16 @@ import { purchaseForExpense, purchaseLineAmount } from '../domain/expense-correc
 import { recordBusinessDate } from '../domain/operating-day.ts';
 import { isPayrollCategory, payrollAccruals } from '../domain/payroll.ts';
 import { financialMonth, paymentOrigin } from '../domain/financial-month.ts';
+import { expenseMatchesStatus } from '../domain/expense-payment.ts';
 import { canLinkLogistics, expenseParts } from '../domain/expense-parts.ts';
 import { LogisticsPanel } from './LogisticsPanel.tsx';
 import { PurchaseForm, purchaseCategoryField } from './PurchaseForm.tsx';
 import { ReceiveMerchandise } from './Merchandise.tsx';
+import { expensePaymentFields, expensePaymentPayload } from './ExpensePaymentFields.ts';
+import { selectedSupplier, SupplierPicker } from './SupplierPicker.tsx';
+import type { PurchaseSupplier } from '../domain/purchase-plan.ts';
+import { ReceiptPurchaseDetails } from './ReceiptReviewCard.tsx';
+import { purchaseInventoryText } from './PurchaseForm.tsx';
 import {
   Badge,
   Empty,
@@ -28,6 +34,11 @@ import {
   stateNames,
   type Field,
 } from './components.tsx';
+function requestedPurchaseId() {
+  const [page, query] = window.location.hash.split('?');
+  return page === '#purchases' ? new URLSearchParams(query).get('compra') : null;
+}
+
 export function Purchasing({ initial }: { initial?: { month: string; origin: string } } = {}) {
   const app = useApp(),
     { state, actor, profiles } = app.data!,
@@ -40,6 +51,39 @@ export function Purchasing({ initial }: { initial?: { month: string; origin: str
     [receive, setReceive] = useState<Shipment | null>(null),
     [error, setError] = useState('');
   const [category, setCategory] = useState('');
+  const [expensePaymentMode, setExpensePaymentMode] = useState('own');
+  const [expenseSupplier, setExpenseSupplier] = useState('');
+  const [createdSupplier, setCreatedSupplier] = useState<PurchaseSupplier>();
+  const [expenseDescription, setExpenseDescription] = useState('');
+  const [linkedPurchaseId, setLinkedPurchaseId] = useState(requestedPurchaseId);
+  const purchaseDetails = useRef<HTMLDivElement>(null);
+  const purchaseLink = useRef<HTMLAnchorElement>(null);
+  const linkedPurchase = admin ? state.shipments.find((item) => item.id === linkedPurchaseId) : undefined;
+  const openedPurchaseId = linkedPurchase?.id;
+  useEffect(() => {
+    const followPurchaseLink = () => setLinkedPurchaseId(requestedPurchaseId());
+    window.addEventListener('hashchange', followPurchaseLink);
+    return () => window.removeEventListener('hashchange', followPurchaseLink);
+  }, []);
+  useEffect(() => {
+    const panel = purchaseDetails.current;
+    if (!openedPurchaseId || !panel) return;
+    const focused = document.activeElement;
+    purchaseLink.current =
+      focused instanceof HTMLAnchorElement && focused.hash === window.location.hash ? focused : null;
+    panel.focus({ preventScroll: true });
+    panel.scrollIntoView({ block: 'start' });
+  }, [openedPurchaseId]);
+  const knownExpenseSupplier = selectedSupplier(state, expenseSupplier, createdSupplier);
+  const merchandiseCategories = expenseCategories(state)
+    .filter((item) => item.group === 'Mercancía e insumos')
+    .map((item) => item.name);
+  const looksLikeMerchandise =
+    knownExpenseSupplier?.categories?.some((item) => merchandiseCategories.includes(item)) ||
+    /\b(bolsas?|granizados?|vasos?|paquetes?|dulces?|pitillos?)\b/i.test(expenseDescription);
+  const modernExpenseForm = state.settings[0].v4Enabled && admin;
+  const canPayCash =
+    active?.cashierId === actor.id && !state.settings[0].auditId && !state.settings[0].auditRequest;
   const [tab, setTab] = useState<'expenses' | 'logistics'>('expenses');
   const [month, setMonth] = useState(() => initial?.month ?? financialMonth(state));
   const [categoryFilter, setCategoryFilter] = useState('');
@@ -70,12 +114,13 @@ export function Purchasing({ initial }: { initial?: { month: string; origin: str
       return [payment.id, payment.label];
     }),
   );
+  origins.set('unpaid', 'Por pagar');
   const classes = monthlyExpenses.flatMap(({ record }) =>
     expenseParts(state, record).map((part) => part.classification),
   );
   const visibleExpenses = monthlyExpenses
     .flatMap(({ record, amount }) => {
-      if ((origin && paymentOrigin(state, record).id !== origin) || (status && record.status !== status))
+      if ((origin && paymentOrigin(state, record).id !== origin) || !expenseMatchesStatus(record, status))
         return [];
       const matching = expenseParts(state, { ...record, amount }).filter(
         ({ classification }) =>
@@ -118,7 +163,7 @@ export function Purchasing({ initial }: { initial?: { month: string; origin: str
             name: 'shiftId',
             label: 'Turno a corregir',
             type: 'select' as const,
-            required: !isShiftCashier({ ...actor, online: app.online }, active),
+            required: modernExpenseForm || !isShiftCashier({ ...actor, online: app.online }, active),
             hint: 'Déjalo vacío para registrar el gasto en tu turno abierto.',
             options: state.shifts
               .filter(
@@ -215,6 +260,26 @@ export function Purchasing({ initial }: { initial?: { month: string; origin: str
         },
       );
   }
+  const selectedExpenseFields = modernExpenseForm
+    ? [
+        ...expensePaymentFields(state, actor, profiles, expensePaymentMode, {
+          canPayCash,
+          initialMode: 'own',
+          allowPastShift: true,
+        }),
+        ...expenseFields.filter(
+          ({ name }) =>
+            !['source', 'locationId', 'supplier', 'shiftId'].includes(name) ||
+            (name === 'shiftId' && expensePaymentMode === 'past'),
+        ),
+        {
+          name: 'description',
+          label: 'Qué se compró',
+          type: 'textarea' as const,
+          required: expenseCategories(state).some((item) => item.name === category && item.group === 'Otros'),
+        },
+      ]
+    : expenseFields;
   if (state.settings[0].v4Enabled && !admin)
     return (
       <div className="page-stack">
@@ -234,6 +299,34 @@ export function Purchasing({ initial }: { initial?: { month: string; origin: str
     );
   return (
     <div className="page-stack">
+      {linkedPurchase && (
+        <div role="region" aria-label="Compra asociada" tabIndex={-1} ref={purchaseDetails}>
+          <Panel
+            title="Compra asociada"
+            action={
+              <button
+                type="button"
+                className="text-button"
+                onClick={() => {
+                  setLinkedPurchaseId(null);
+                  history.replaceState(null, '', '#purchases');
+                  if (purchaseLink.current?.isConnected) purchaseLink.current.focus();
+                }}
+              >
+                Cerrar detalle
+              </button>
+            }
+          >
+            <ReceiptPurchaseDetails shipment={linkedPurchase} />
+            <p>
+              {stateNames[linkedPurchase.status]} · {purchaseInventoryText(state, linkedPurchase.items)}
+            </p>
+            {linkedPurchase.description && <p>{linkedPurchase.description}</p>}
+            {linkedPurchase.notes && <p>{linkedPurchase.notes}</p>}
+            {linkedPurchase.evidenceId && <EvidenceButton id={linkedPurchase.evidenceId} />}
+          </Panel>
+        </div>
+      )}
       <div className="page-toolbar">
         <div>
           <h2>Compras y gastos</h2>
@@ -249,6 +342,10 @@ export function Purchasing({ initial }: { initial?: { month: string; origin: str
               className="button secondary"
               onClick={() => {
                 setExpenseSource(admin ? 'treasury' : 'cash');
+                setExpensePaymentMode('own');
+                setExpenseSupplier('');
+                setExpenseDescription('');
+                setCategory('');
                 setExpense(true);
               }}
             >
@@ -455,7 +552,7 @@ export function Purchasing({ initial }: { initial?: { month: string; origin: str
                   label="Caja, cuenta o bolsillo"
                   value={origin}
                   onChange={setOrigin}
-                  options={[...origins, ['unpaid', 'Pago sin registrar']]}
+                  options={[...origins]}
                 />
                 <ExpenseFilter
                   label="Estado"
@@ -466,7 +563,7 @@ export function Purchasing({ initial }: { initial?: { month: string; origin: str
                       key,
                       stateNames[key],
                     ]),
-                    ['unpaid', 'Pago sin registrar'],
+                    ['unpaid', 'Por pagar'],
                   ]}
                 />
               </div>
@@ -610,26 +707,63 @@ export function Purchasing({ initial }: { initial?: { month: string; origin: str
         </Panel>
       )}
       {expense && (
-        <Modal title="Registrar gasto pagado" onClose={() => setExpense(false)}>
-          {expenseSource === 'treasury' && (
+        <Modal
+          title={modernExpenseForm ? 'Registrar gasto' : 'Registrar gasto pagado'}
+          onClose={() => setExpense(false)}
+        >
+          {modernExpenseForm && (
+            <>
+              <ExpenseKind
+                value="expense"
+                onChange={() => {
+                  setExpense(false);
+                  setShipment(true);
+                }}
+              />
+              <SupplierPicker
+                value={expenseSupplier}
+                category={category}
+                onChange={(value, created) => {
+                  setExpenseSupplier(value);
+                  if (created) setCreatedSupplier(created);
+                }}
+              />
+              {looksLikeMerchandise && (
+                <p className="notice warning" role="status">
+                  Parece mercancía para vender. Elige Mercancía para vender si debe entrar al inventario.
+                </p>
+              )}
+            </>
+          )}
+          {!modernExpenseForm && expenseSource === 'treasury' && (
             <p className="modal-intro">
               Al aprobarse, el gasto se descuenta de la cuenta seleccionada y queda fuera del cuadre del
               turno.
             </p>
           )}
           <FieldsForm
-            fields={expenseFields}
+            fields={selectedExpenseFields}
             onCancel={() => setExpense(false)}
             onValuesChange={(values) => {
-              setExpenseSource(values.source);
+              setExpenseSource(values.paymentMode === 'past' ? 'cash' : values.source);
+              setExpensePaymentMode(values.paymentMode ?? 'own');
+              setExpenseDescription(values.description ?? '');
               setCategory(values.category);
             }}
-            onSubmit={async ({ source, shiftId, locationId, ...values }) => {
+            onSubmit={async ({ source, shiftId, locationId, paymentMode, paymentAccount, ...values }) => {
+              if (modernExpenseForm && !knownExpenseSupplier)
+                throw new Error('Elige un proveedor del catálogo o créalo aquí.');
               await app.run('expense', {
                 ...values,
                 schemaVersion: 6,
-                source,
-                ...(source === 'cash' ? { shiftId } : { locationId }),
+                ...(modernExpenseForm
+                  ? {
+                      ...expensePaymentPayload(paymentMode, paymentAccount),
+                      formVersion: 2,
+                      supplierId: knownExpenseSupplier!.id,
+                      ...(paymentMode === 'past' && { shiftId }),
+                    }
+                  : { source, ...(source === 'cash' ? { shiftId } : { locationId }) }),
               });
               setExpense(false);
               app.toast('Gasto registrado, pendiente de aprobación.');
@@ -637,9 +771,29 @@ export function Purchasing({ initial }: { initial?: { month: string; origin: str
           />
         </Modal>
       )}
-      {shipment && <ShipmentDialog onClose={() => setShipment(false)} />}
+      {shipment && (
+        <ShipmentDialog
+          onClose={() => setShipment(false)}
+          onExpense={() => {
+            setShipment(false);
+            setExpense(true);
+          }}
+        />
+      )}
       {receive && <ReceiveDialog shipment={receive} onClose={() => setReceive(null)} />}
     </div>
+  );
+}
+
+function ExpenseKind({ value, onChange }: { value: 'purchase' | 'expense'; onChange: () => void }) {
+  return (
+    <label className="field">
+      ¿Qué fue?
+      <select value={value} onChange={onChange}>
+        <option value="purchase">Mercancía para vender</option>
+        <option value="expense">Gasto del local</option>
+      </select>
+    </label>
   );
 }
 
@@ -671,15 +825,23 @@ function ExpenseFilter({
 
 function ShipmentDialog({
   onClose,
+  onExpense,
   cashierPurchase = false,
 }: {
   onClose: () => void;
+  onExpense?: () => void;
   cashierPurchase?: boolean;
 }) {
   const app = useApp();
   const [paidWith, setPaidWith] = useState('');
   const [from, setFrom] = useState('Medellín');
-  const { actor, state } = app.data!;
+  const { actor, state, profiles } = app.data!;
+  const modern = state.settings[0].v4Enabled;
+  const [mode, setMode] = useState('unpaid');
+  const [supplier, setSupplier] = useState('');
+  const [createdSupplier, setCreatedSupplier] = useState<PurchaseSupplier>();
+  const [category, setCategory] = useState('');
+  const chosen = selectedSupplier(state, supplier, createdSupplier);
   const cashAvailable =
     isShiftCashier(
       { ...actor, online: app.online },
@@ -689,10 +851,27 @@ function ShipmentDialog({
     !state.settings[0].auditId;
   return (
     <Modal title={cashierPurchase ? 'Compra en Tarazá' : 'Registrar compra y envío'} onClose={onClose}>
+      {modern && onExpense && <ExpenseKind value="purchase" onChange={onExpense} />}
+      {modern && (
+        <SupplierPicker
+          value={supplier}
+          category={category}
+          city={cashierPurchase ? 'Tarazá' : from === 'Tarazá' ? 'Tarazá' : 'Medellín'}
+          onChange={(value, created) => {
+            setSupplier(value);
+            if (created) setCreatedSupplier(created);
+          }}
+        />
+      )}
       <PurchaseForm
+        cashierPurchase={cashierPurchase}
+        categorized={modern}
+        purchaseCategory={category}
         fields={[
-          { name: 'supplier', label: 'Proveedor', required: true },
-          ...(state.settings[0].v4Enabled ? [purchaseCategoryField(state)] : []),
+          ...(!modern ? [{ name: 'supplier', label: 'Proveedor', required: true }] : []),
+          ...(modern
+            ? [purchaseCategoryField(state, cashierPurchase), { name: 'description', label: 'Qué se compró' }]
+            : []),
           ...(!cashierPurchase
             ? [
                 {
@@ -711,7 +890,7 @@ function ShipmentDialog({
           ...(!cashierPurchase && from === 'Tarazá' && state.settings[0].v4Enabled
             ? [{ name: 'alreadyHere', label: 'Ya está en el local', type: 'checkbox' as const, value: true }]
             : []),
-          ...(!cashierPurchase
+          ...(!cashierPurchase && !modern
             ? [
                 {
                   name: 'paidWith',
@@ -724,7 +903,16 @@ function ShipmentDialog({
                 },
               ]
             : []),
-          ...(paidWith === 'treasury'
+          ...(!cashierPurchase && modern
+            ? expensePaymentFields(state, actor, profiles, mode, {
+                initialMode: 'unpaid',
+                canPayCash:
+                  cashAvailable &&
+                  state.shifts.find((shift) => shift.status === 'open')?.cashierId === actor.id &&
+                  !state.settings[0].auditRequest,
+              })
+            : []),
+          ...(!modern && paidWith === 'treasury'
             ? [
                 {
                   name: 'locationId',
@@ -748,12 +936,21 @@ function ShipmentDialog({
         onValuesChange={(values) => {
           setPaidWith(values.paidWith);
           setFrom(values.from);
+          setMode(values.paymentMode);
+          setCategory(values.category);
         }}
-        onSubmit={async (v, items) => {
+        onSubmit={async ({ paymentMode, paymentAccount, ...v }, items) => {
+          if (modern && !chosen) throw new Error('Elige un proveedor del catálogo o créalo aquí.');
+          const paid =
+            !cashierPurchase && modern
+              ? expensePaymentPayload(String(paymentMode), String(paymentAccount ?? ''))
+              : undefined;
           const result = await app.run(
             'create_shipment',
             {
               ...v,
+              ...(modern && { formVersion: 2, supplierId: chosen!.id }),
+              ...(paid && { ...paid, paidWith: paid.source }),
               ...(cashierPurchase && { from: 'Tarazá', alreadyHere: true, paidWith: 'cash' }),
               items,
             },

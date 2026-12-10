@@ -88,7 +88,14 @@ export function recordBusinessDate(state: State, record: object): string {
   if (shift) return shiftBusinessDate(state, shift);
   if (order?.businessDate) return order.businessDate;
   if (count?.businessDate) return count.businessDate;
-  const date = row.paidAt ?? row.at ?? row.openedAt ?? row.createdAt ?? row.requestedAt ?? row.issuedAt;
+  const date =
+    row.merma?.accountingAt ??
+    row.paidAt ??
+    row.at ??
+    row.openedAt ??
+    row.createdAt ??
+    row.requestedAt ??
+    row.issuedAt;
   return date ? operatingDay(state.settings[0], date) : '';
 }
 

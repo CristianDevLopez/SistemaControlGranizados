@@ -11,6 +11,8 @@ export type SupplyObservation = {
   to: string;
   pending?: boolean;
   corrected?: number;
+  recountAt?: string;
+  recounted?: boolean;
 };
 
 const cutoff = (count: Count) => count.cutoffAt ?? count.at;
@@ -20,19 +22,26 @@ export function recordSupplyObservations(state: State, count: Count) {
   const earlier = approvedSupplyCounts(state).filter((item) => cutoff(item) < cutoff(count));
   for (const [article, actual] of Object.entries(count.items)) {
     if (!isConsumableSupply(state, article)) continue;
-    const difference = actual - (count.expectedItems?.[article] ?? 0);
-    if (!difference) continue;
-    const previous = earlier.find(
-      (item) => Object.hasOwn(item.items, article) && !item.supplyObservations?.[article]?.pending,
-    );
-    (count.supplyObservations ??= {})[article] = {
-      kind: difference < 0 ? 'consumption' : 'surplus',
-      quantity: Math.abs(difference),
-      from: previous && cutoff(previous),
-      to: cutoff(count),
-    };
-    if (count.differences) count.differences[article] = 0;
+    recordSupplyObservation(count, article, actual, earlier);
   }
+}
+
+function recordSupplyObservation(count: Count, article: string, actual: number, earlier: Count[]) {
+  const difference = actual - (count.expectedItems?.[article] ?? 0);
+  if (!difference) {
+    if (count.supplyObservations) delete count.supplyObservations[article];
+    return;
+  }
+  const previous = earlier.find(
+    (item) => Object.hasOwn(item.items, article) && !item.supplyObservations?.[article]?.pending,
+  );
+  (count.supplyObservations ??= {})[article] = {
+    kind: difference < 0 ? 'consumption' : 'surplus',
+    quantity: Math.abs(difference),
+    from: previous && cutoff(previous),
+    to: cutoff(count),
+  };
+  if (count.differences) count.differences[article] = 0;
 }
 
 export function approvedSupplyCounts(state: State) {
@@ -83,6 +92,8 @@ function supplySurplusObservation(request: State['requests'][number], count?: Co
       to: cutoff(count),
       pending: surplus.corrected === undefined,
       corrected: surplus.corrected,
+      recountAt: surplus.recountAt,
+      recounted: !!request.resolutionId,
     },
   ] as const;
 }
@@ -230,6 +241,10 @@ export function resolveSupplySurplus(ctx: V4Context) {
       !row.supplyObservations?.[article]?.pending,
   );
   surplus.corrected = corrected;
+  request.status = 'approved';
+  request.reviewedBy = actor.id;
+  request.reviewedAt = at;
+  request.resolutionNotes = notes;
   if (delta) {
     v4Move({ ...ctx, at: countedAt }, article, delta, 'supply_count_resolution', request.id);
     state.stock.at(-1)!.recordedAt = at;
@@ -237,10 +252,44 @@ export function resolveSupplySurplus(ctx: V4Context) {
       v4Move({ ...ctx, at: cutoff(next) }, article, -delta, 'supply_count_resolution_offset', request.id);
       state.stock.at(-1)!.recordedAt = at;
     }
+    const expectedIsAffected = (at: string) => at > countedAt && (!next || at < cutoff(next));
+    const pendingIds = new Set(
+      state.requests
+        .filter((item) => item.type === 'difference' && item.status === 'pending' && !item.supplySurplus)
+        .map((item) => item.referenceId),
+    );
+    const previous = approvedSupplyCounts(state);
+    for (const pending of state.counts) {
+      if (
+        !pendingIds.has(pending.id) ||
+        !expectedIsAffected(cutoff(pending)) ||
+        !Object.hasOwn(pending.items, article)
+      )
+        continue;
+      const expected =
+        pending.expectedItems?.[article] ?? pending.items[article] - (pending.differences?.[article] ?? 0);
+      (pending.expectedItems ??= {})[article] = expected + delta;
+      if (pending.auditBookItems)
+        pending.auditBookItems[article] = (pending.auditBookItems[article] ?? expected) + delta;
+      pending.stockEventIds = [...new Set([...(pending.stockEventIds ?? []), command.id])];
+      recordSupplyObservation(
+        pending,
+        article,
+        pending.items[article],
+        previous.filter((item) => cutoff(item) < cutoff(pending)),
+      );
+    }
+    const active = state.settings[0].auditRequest;
+    if (
+      active?.cutoffAt &&
+      expectedIsAffected(active.cutoffAt) &&
+      Object.hasOwn(active.expectedItems ?? {}, article)
+    ) {
+      active.expectedItems![article] += delta;
+      if (active.auditBookItems)
+        active.auditBookItems[article] = (active.auditBookItems[article] ?? 0) + delta;
+      active.stockEventIds = [...new Set([...(active.stockEventIds ?? []), command.id])];
+    }
   }
-  request.status = 'approved';
-  request.reviewedBy = actor.id;
-  request.reviewedAt = at;
-  request.resolutionNotes = notes;
   return { referenceId: request.id, message: 'Excedente de insumo revisado.' };
 }

@@ -174,6 +174,15 @@ for (const linked of [false, true]) {
     page,
     request,
   }) => {
+    await execute(request, 'v4', {
+      action: 'purchase_configure',
+      section: 'supplier',
+      newId: crypto.randomUUID(),
+      name: 'Proveedor prueba dinámica',
+      city: 'Tarazá',
+      categories: ['Otros', 'Comisión de compra'],
+      active: true,
+    });
     const shipment = await execute(request, 'create_shipment', {
       from: 'Medellín',
       supplier: 'Compra para gasto',
@@ -184,7 +193,8 @@ for (const linked of [false, true]) {
     await nav(page, 'Compras y gastos');
     await page.getByRole('button', { name: 'Registrar gasto', exact: true }).click();
     const dialog = page.getByRole('dialog');
-    await dialog.getByLabel('Caja o cuenta que pagó', { exact: false }).selectOption(ids.location);
+    await dialog.getByLabel('¿Quién pagó?', { exact: false }).selectOption('own');
+    await dialog.getByLabel('Cuenta que pagó', { exact: false }).selectOption(ids.location);
     const category = dialog.getByLabel('Categoría', { exact: false });
     await category.selectOption('Otros');
     const shipmentOption = dialog.getByRole('checkbox', { name: /Compra para gasto/ });
@@ -198,6 +208,7 @@ for (const linked of [false, true]) {
     }
     await dialog.getByLabel('Monto pagado', { exact: false }).fill('12.000');
     await dialog.getByLabel('Proveedor', { exact: false }).fill('Proveedor prueba dinámica');
+    await dialog.getByLabel('Qué se compró', { exact: false }).fill('Servicio de apoyo para el turno');
     await dialog
       .getByLabel('Nota (obligatoria si no hay foto)', { exact: false })
       .fill('Gasto para comprobar campos dinámicos');

@@ -76,6 +76,9 @@ export interface ReportedLoss {
   components: Record<string, number>;
   unitCosts: Record<string, number>;
   estimatedCost: number;
+  saleValue?: number;
+  saleArticle?: string;
+  saleBasis?: string;
   costMissing: boolean;
   reason: string;
   reasonType?: LossReason;
@@ -104,6 +107,9 @@ function positive(value: unknown, integer = false) {
 export function lossPreview(state: State, input: Record<string, any>, at: string) {
   const components: Record<string, number> = {};
   let description = '';
+  let saleValue = 0,
+    saleArticle: string | undefined,
+    saleBasis: string | undefined;
   const add = (article: string, n: number) => {
     if (n) components[article] = (components[article] ?? 0) + n;
   };
@@ -125,6 +131,10 @@ export function lossPreview(state: State, input: Record<string, any>, at: string
     );
     add('cup:' + size.id, size.cups * qty);
     for (const id of ids) add('liquid:' + id, (size.ounces * qty) / ids.length);
+    const alcohol = ids.some((id) => state.flavors.find((f) => f.id === id)?.alcohol);
+    saleArticle = 'cup:' + size.id;
+    saleValue = ((alcohol ? size.alcoholPrice : size.plainPrice) ?? 0) / size.cups;
+    saleBasis = `Precio de ${size.name} ${alcohol ? 'con licor' : 'sin licor'}`;
     if (input.withCandy === true)
       for (const [id, n] of Object.entries(candyRecipe(state, size.id))) add(id, n * qty);
     description = `${qty} granizado(s) ${size.name} · ${ids.map((id) => state.flavors.find((f) => f.id === id)!.name).join(' / ')}${input.withCandy ? ' · con dulces' : ''}`;
@@ -186,7 +196,15 @@ export function lossPreview(state: State, input: Record<string, any>, at: string
     (input.kind === 'open_bag' && Number(input.fraction) >= 0.25) ||
     (['served', 'cups'].includes(input.kind) && qty >= 3) ||
     estimatedCost > (state.settings[0].v5?.lossPhotoThreshold ?? 20000);
-  return { components, unitCosts, estimatedCost, costMissing, photoRequired, description };
+  return {
+    components,
+    unitCosts,
+    estimatedCost,
+    costMissing,
+    photoRequired,
+    description,
+    ...(saleArticle && { saleArticle, saleValue, saleBasis }),
+  };
 }
 export function prepareReportedLoss(
   state: State,

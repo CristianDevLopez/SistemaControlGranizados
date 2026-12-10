@@ -3,6 +3,7 @@ import { articles, stockBalances } from '../domain/engine.ts';
 import { candies } from '../domain/v4-catalog.ts';
 import { approvedSupplyCounts, supplyCoverage } from '../domain/supply-consumption.ts';
 import { isConsumableSupply } from '../domain/supplies.ts';
+import { effectiveCounts } from '../domain/effective-counts.ts';
 import { useApp } from '../lib/store.tsx';
 import { FieldsForm, Modal, Panel, date } from './components.tsx';
 export function V4Stock({ onCorrect, group }: { onCorrect: () => void; group?: string }) {
@@ -41,6 +42,7 @@ export function V4Stock({ onCorrect, group }: { onCorrect: () => void; group?: s
   const candy = candies(state).find((c) => c.id === count);
   const showSupplyCoverage = category === 'all' || category === 'supplies';
   const globalCounts = showSupplyCoverage ? approvedSupplyCounts(state) : [];
+  const counts = effectiveCounts(state);
   const today = new Date().toISOString();
   return (
     <Panel
@@ -94,11 +96,9 @@ export function V4Stock({ onCorrect, group }: { onCorrect: () => void; group?: s
               const supply = isConsumableSupply(state, a.id);
               const coverage =
                 supply && showSupplyCoverage ? supplyCoverage(state, globalCounts, a.id) : undefined;
-              const lastCount = (supply ? globalCounts : state.counts)
-                .filter((c) => Object.hasOwn(c.items, a.id) && !c.supplyObservations?.[a.id]?.pending)
-                .sort((left, right) =>
-                  (right.cutoffAt ?? right.at).localeCompare(left.cutoffAt ?? left.at),
-                )[0];
+              const lastCount = counts.find(
+                (c) => Object.hasOwn(c.items, a.id) && !c.supplyObservations?.[a.id]?.pending,
+              );
               const counted = lastCount?.supplyObservations?.[a.id]?.corrected ?? lastCount?.items[a.id];
               return (
                 <tr key={a.id}>

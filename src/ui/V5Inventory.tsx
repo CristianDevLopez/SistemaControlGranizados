@@ -146,6 +146,8 @@ type CountWithV6Inventory = {
 };
 function supplyObservation(observation?: import('../domain/supply-consumption.ts').SupplyObservation) {
   if (!observation) return undefined;
+  if (observation.recounted) return 'Resuelto con el conteo de apertura';
+  if (observation.recountAt && observation.pending) return 'Recuento pedido para la próxima apertura';
   return observation.kind === 'surplus'
     ? 'Más de lo esperado · +' + observation.quantity
     : 'Consumo de insumos · ' +
@@ -285,40 +287,80 @@ export function GlobalCountExpected({ countId }: { countId: string }) {
   rows.sort(
     (a, b) => Number(b.value !== b.expected) - Number(a.value !== a.expected) || order(a.id) - order(b.id),
   );
+  const tanks = machines(state);
+  const liters = new Intl.NumberFormat('es-CO', { maximumFractionDigits: 2 });
+  const tankDetails = (count.tankReadings ?? []).map((reading) => {
+    const tank = tanks.find(({ id }) => id === reading.machineId);
+    const flavor = state.flavors.find(({ id }) => id === reading.flavorId);
+    const zone = tank && tankZones(tank).find(({ value }) => value === reading.zoneId);
+    const between = reading.zoneId.match(/^between:(\d+)$/);
+    const firstMark = between ? Number(between[1]) + 1 : undefined;
+    const level =
+      zone?.label ??
+      (firstMark
+        ? `Entre raya ${firstMark} y ${firstMark + 1}`
+        : reading.zoneId === 'below_minimum'
+          ? 'Debajo de la raya 1 (mínimo)'
+          : reading.zoneId === 'above_last'
+            ? 'Encima de la última raya'
+            : reading.zoneId === 'empty'
+              ? 'Vacío'
+              : liters.format(reading.liters) + ' L');
+    return {
+      id: reading.machineId,
+      text: `${tank?.name ?? flavor?.name ?? 'Tanque'} · ${level} · ${liters.format(reading.ounces)} oz`,
+    };
+  });
+  const bagDetails = Object.entries(count.openBagLevels ?? {}).map(([id, level]) => ({
+    id,
+    text: `Bolsa abierta con resto · ${state.flavors.find((flavor) => flavor.id === id)?.name ?? 'Sabor archivado'} · ${openBagLabel(level)}`,
+  }));
   return (
-    <div className="table-wrap">
-      <table>
-        <thead>
-          <tr>
-            <th>Artículo</th>
-            <th>Contado</th>
-            <th>Esperado</th>
-            <th>Diferencia</th>
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((r) => (
-            <tr key={r.id}>
-              <th>{r.name}</th>
-              <td>
-                {r.id === 'cash'
-                  ? money(r.value)
-                  : r.value.toLocaleString('es-CO', { maximumFractionDigits: 2 })}
-              </td>
-              <td>
-                {r.id === 'cash'
-                  ? money(r.expected)
-                  : r.expected.toLocaleString('es-CO', { maximumFractionDigits: 2 })}
-              </td>
-              <td>
-                {supplyObservation(supplyObservations[r.id]) ??
-                  (r.value - r.expected).toLocaleString('es-CO', { maximumFractionDigits: 2 })}
-              </td>
-            </tr>
+    <>
+      {(tankDetails.length > 0 || bagDetails.length > 0) && (
+        <ul>
+          {tankDetails.map(({ id, text }) => (
+            <li key={'tank:' + id}>{text}</li>
           ))}
-        </tbody>
-      </table>
-    </div>
+          {bagDetails.map(({ id, text }) => (
+            <li key={'bag:' + id}>{text}</li>
+          ))}
+        </ul>
+      )}
+      <div className="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Artículo</th>
+              <th>Contado</th>
+              <th>Esperado</th>
+              <th>Diferencia</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((r) => (
+              <tr key={r.id}>
+                <th>{r.name}</th>
+                <td>
+                  {r.id === 'cash'
+                    ? money(r.value)
+                    : r.value.toLocaleString('es-CO', { maximumFractionDigits: 2 })}
+                </td>
+                <td>
+                  {r.id === 'cash'
+                    ? money(r.expected)
+                    : r.expected.toLocaleString('es-CO', { maximumFractionDigits: 2 })}
+                </td>
+                <td>
+                  {supplyObservation(supplyObservations[r.id]) ??
+                    (r.value - r.expected).toLocaleString('es-CO', { maximumFractionDigits: 2 })}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </>
   );
 }
 
