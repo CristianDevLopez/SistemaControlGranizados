@@ -34,7 +34,13 @@ jobs:
         # PGlite aborta con jit_page.has_value() bajo Node 24.22.x en Linux (nodejs/node#67556).
         with: { node-version: 22, cache: npm }
       - run: npm ci
-      - run: npx playwright install --with-deps chromium webkit
+      - name: Instalar navegador y dependencias
+        env:
+          PLAYWRIGHT_BROWSER: ${{ matrix.project == 'mobile-webkit' && 'webkit' || 'chromium' }}
+        run: |
+          # El runner puede recibir un índice incompleto de paquetes durante el primer intento.
+          npx playwright install --with-deps "$PLAYWRIGHT_BROWSER" ||
+            (sleep 10 && npx playwright install --with-deps "$PLAYWRIGHT_BROWSER")
       - run: npx playwright test --project=${{ matrix.project }}
       - uses: actions/upload-artifact@v4
         if: failure()
