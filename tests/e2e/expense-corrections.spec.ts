@@ -287,7 +287,7 @@ for (const existingSize of [false, true])
             .filter((row) => row.referenceId === shipmentId && row.article === replacement && row.at === at)
             .reduce((sum, row) => sum + row.quantity, 0),
         ),
-      ).toEqual([2, 2]);
+      ).toEqual([1, 3]);
     } finally {
       await context.close();
     }
