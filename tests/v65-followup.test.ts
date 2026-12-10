@@ -1314,3 +1314,303 @@ test.each([0, 1])(
     expect(state.shifts[0].closingReview?.inventoryVerification?.status).toBe('verified');
   },
 );
+
+test.each([
+  { quantities: [6, 4, 1], keptB: [1, 3], receivedC: [0, 0] },
+  { quantities: [7, 4, 0], keptB: [1, 3], receivedC: [0, 0] },
+  { quantities: [6, 3, 1], keptB: [1, 2], receivedC: [0, 1] },
+])('A-18/A-20 conservan el reparto aprobado en una segunda edición: $quantities', (scenario) => {
+  let state = fixture();
+  state.settings[0].v4Enabled = true;
+  const [a, b, c] = state.sizes.map((size) => 'package:' + size.id);
+  const line = (article: string, quantity: number) => ({ article, quantity, unitCost: 1000 });
+  state = run(
+    state,
+    'create_shipment',
+    {
+      from: 'Medellín',
+      supplier: 'Tienda ficticia',
+      paidWith: 'treasury',
+      locationId: ids.location,
+      items: [line(a, 10)],
+    },
+    admin,
+  ).state;
+  const shipmentId = state.shipments[0].id;
+  for (const [at, good] of [
+    [after, 3],
+    [later, 7],
+  ] as const)
+    state = atCommand(
+      state,
+      'v4',
+      { action: 'receive', shipmentId, lines: { [a]: { good, missing: 'later' } } },
+      admin,
+      at,
+    ).state;
+  const receipts = structuredClone(state.receipts);
+  const approve = (items: ReturnType<typeof line>[], version: number, at: string) => {
+    const request = atCommand(
+      state,
+      'v4',
+      {
+        action: 'correct_expense',
+        expenseId: state.expenses[0].id,
+        operation: 'edit',
+        version,
+        reason: 'Corrección de paquetes de prueba',
+        items,
+      },
+      admin,
+      at,
+    );
+    const approval = cmd(
+      'resolve_change',
+      {
+        requestId: request.result.referenceId,
+        approve: true,
+        inventoryTiming: 'original',
+        expenseCountEffects: [],
+      },
+      other,
+      { at },
+    );
+    state = applyCommand(request.state, approval, other, at).state;
+    expect(applyCommand(state, approval, other, at).state.stock).toEqual(state.stock);
+  };
+  const byDate = (article: string) =>
+    [after, later].map((at) =>
+      state.stock
+        .filter((row) => row.article === article && row.at === at)
+        .reduce((sum, row) => sum + row.quantity, 0),
+    );
+  approve([line(a, 6), line(b, 4)], 0, '2026-10-23T19:00:00.000Z');
+  expect(byDate(a)).toEqual([2, 4]);
+  expect(byDate(b)).toEqual([1, 3]);
+  const articles = [a, b, c];
+  approve(
+    scenario.quantities.flatMap((quantity, index) => (quantity ? [line(articles[index], quantity)] : [])),
+    1,
+    '2026-10-23T20:00:00.000Z',
+  );
+  expect(byDate(a)).toEqual([2, 4]);
+  expect(byDate(b)).toEqual(scenario.keptB);
+  expect(byDate(c)).toEqual(scenario.receivedC);
+  expect(state.receipts).toEqual(receipts);
+});
+
+test.each([false, true])(
+  'conserva la fecha y el cupo de una recuperación histórica, sustituye B=%s',
+  (replaceB) => {
+    const receivedAt = '2026-10-23T17:00:00.000Z';
+    const reviewedAt = '2026-10-24T18:00:00.000Z';
+    const approvedAt = '2026-10-25T19:00:00.000Z';
+    let state = fixture();
+    state.settings[0].v4Enabled = true;
+    state.attachments[0].status = 'uploaded';
+    const [a, b, c] = state.sizes.map(({ id }) => 'package:' + id);
+    const line = (article: string, quantity: number) => ({ article, quantity, unitCost: 1000 });
+    state = run(
+      state,
+      'create_shipment',
+      {
+        from: 'Medellín',
+        supplier: 'Compra ficticia',
+        paidWith: 'treasury',
+        locationId: ids.location,
+        items: [line(a, 2), line(b, 1)],
+      },
+      admin,
+    ).state;
+    const shipmentId = state.shipments[0].id;
+    state = atCommand(
+      state,
+      'v4',
+      {
+        action: 'receive',
+        shipmentId,
+        lines: { [a]: { good: 1, damaged: 1, photos: [ids.photo] }, [b]: { good: 1 } },
+      },
+      admin,
+      receivedAt,
+    ).state;
+    const receiptId = state.receipts[0].id;
+    state = atCommand(
+      state,
+      'v4',
+      {
+        action: 'review_receipt',
+        receiptId,
+        article: a,
+        good: 1,
+        notes: 'Unidad recuperada',
+      },
+      other,
+      reviewedAt,
+    ).state;
+    const recovered = state.stock.find(
+      (row) => row.reason === 'receipt_correction' && row.referenceId === receiptId,
+    )!;
+    recovered.at = reviewedAt;
+    delete recovered.recordedAt;
+    const receipts = structuredClone(state.receipts);
+    const stockLength = state.stock.length;
+    const proposal = atCommand(
+      state,
+      'v4',
+      {
+        action: 'correct_expense',
+        expenseId: state.expenses[0].id,
+        operation: 'edit',
+        version: 0,
+        reason: 'Edición ficticia de otra línea',
+        items: replaceB ? [line(a, 2), line(c, 1)] : [line(a, 2), line(b, 1), line(c, 1)],
+      },
+      admin,
+      approvedAt,
+    );
+    const approval = cmd(
+      'resolve_change',
+      {
+        requestId: proposal.result.referenceId,
+        approve: true,
+        inventoryTiming: 'original',
+        expenseCountEffects: [],
+      },
+      other,
+      { at: approvedAt },
+    );
+    state = applyCommand(proposal.state, approval, other, approvedAt).state;
+    const byDate = (at: string) =>
+      [a, b, c].map((article) =>
+        state.stock
+          .filter((row) => row.article === article && row.at === at)
+          .reduce((sum, row) => sum + row.quantity, 0),
+      );
+    expect(byDate(receivedAt)).toEqual(replaceB ? [1, 0, 1] : [1, 1, 0]);
+    expect(byDate(reviewedAt)).toEqual([1, 0, 0]);
+    expect(
+      state.stock
+        .slice(stockLength)
+        .map(({ article, quantity, at, referenceId }) => [article, quantity, at, referenceId]),
+    ).toEqual(
+      replaceB
+        ? [
+            [b, -1, receivedAt, shipmentId],
+            [c, 1, receivedAt, shipmentId],
+          ]
+        : [],
+    );
+    expect(state.receipts).toEqual(receipts);
+    expect(applyCommand(state, approval, other, approvedAt).state.stock).toEqual(state.stock);
+  },
+);
+
+test.each([false, true])(
+  'conserva un reparto histórico contabilizado en la fecha de aprobación, varias tandas=%s',
+  (split) => {
+    let state = fixture();
+    state.settings[0].v4Enabled = true;
+    const secondAt = '2026-10-24T17:00:00.000Z';
+    const historicalAt = '2026-10-25T17:00:00.000Z';
+    const bQuantity = split ? 3 : 2;
+    const [a, b] = state.sizes.map(({ id }) => 'package:' + id);
+    const line = (article: string, quantity: number) => ({ article, quantity, unitCost: 1000 });
+    state = run(
+      state,
+      'create_shipment',
+      {
+        from: 'Medellín',
+        supplier: 'Compra ficticia',
+        paidWith: 'treasury',
+        locationId: ids.location,
+        items: [line(a, 5), line(b, bQuantity)],
+      },
+      admin,
+    ).state;
+    const shipmentId = state.shipments[0].id;
+    state = atCommand(
+      state,
+      'v4',
+      {
+        action: 'receive',
+        shipmentId,
+        lines: { [a]: { good: split ? 1 : 5, missing: 'later' }, [b]: { good: bQuantity } },
+      },
+      admin,
+      after,
+    ).state;
+    if (split) {
+      state = atCommand(
+        state,
+        'v4',
+        { action: 'receive', shipmentId, lines: { [a]: { good: 4 } } },
+        admin,
+        secondAt,
+      ).state;
+    }
+    const approve = (items: ReturnType<typeof line>[], version: number, at: string) => {
+      const proposal = atCommand(
+        state,
+        'v4',
+        {
+          action: 'correct_expense',
+          expenseId: state.expenses[0].id,
+          operation: 'edit',
+          version,
+          reason: 'Edición ficticia de otra línea',
+          items,
+        },
+        admin,
+        at,
+      );
+      state = atCommand(
+        proposal.state,
+        'resolve_change',
+        {
+          requestId: proposal.result.referenceId,
+          approve: true,
+          inventoryTiming: 'original',
+          expenseCountEffects: [],
+        },
+        other,
+        at,
+      ).state;
+    };
+    const received = structuredClone(state.receipts);
+    approve([line(a, 4), line(b, bQuantity)], 0, historicalAt);
+    // Recreate the historical debit/re-credit posted under the shipment, not a receipt review.
+    const reversal = state.stock.find(
+      (row) => row.referenceId === shipmentId && row.article === a && row.quantity === -1,
+    )!;
+    const receiptDebits = split
+      ? [
+          { at: after, quantity: -1 },
+          { at: secondAt, quantity: -4 },
+        ]
+      : [{ at: after, quantity: -5 }];
+    state.stock = state.stock.filter((row) => row.id !== reversal.id);
+    for (const debit of receiptDebits) {
+      state.stock.push({ ...reversal, ...debit, id: crypto.randomUUID() });
+    }
+    state.stock.push({
+      ...reversal,
+      id: crypto.randomUUID(),
+      at: historicalAt,
+      reason: 'expense_purchase',
+      quantity: 4,
+    });
+    const stockLength = state.stock.length;
+    approve([line(a, 4), line(b, bQuantity - 1)], 1, '2026-10-26T18:00:00.000Z');
+    expect(
+      state.stock.slice(stockLength).map(({ article, quantity, at }) => [article, quantity, at]),
+    ).toEqual([[b, -1, after]]);
+    expect(stockBalances(state)).toMatchObject({ [a]: 4, [b]: bQuantity - 1 });
+    expect(
+      state.stock.find(
+        (row) => row.referenceId === shipmentId && row.article === a && row.at === historicalAt,
+      )?.quantity,
+    ).toBe(4);
+    expect(state.receipts).toEqual(received);
+  },
+);

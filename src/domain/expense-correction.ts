@@ -227,8 +227,74 @@ function receivedPurchaseChanges(
   };
   const increases = (line: ShipmentLine) => line.quantity > (existing.get(line.article) ?? 0);
   const reclassifiesPackages = items.some((line) => line.article.startsWith('package:') && increases(line));
-  for (const line of items.filter((item) => originalArticles.has(item.article))) {
-    const dates = byArticle.get(line.article) ?? [];
+  // Keep approved allocations for unchanged order lines, including reclassified stock.
+  // A changed or newly added line must not take units already assigned to those lines.
+  const fixedArticles = new Set(items.filter(unchanged).map((line) => line.article));
+  const datedRecoveries = new Map<string, { at: string; quantity: number }[]>();
+  for (const row of state.stock) {
+    const physicalAt = receiptDates.get(row.referenceId);
+    if (!physicalAt || row.reason !== 'receipt_correction' || row.quantity <= 1e-7) continue;
+    const accountingAt = new Date(row.at).toISOString();
+    const at = new Date(physicalAt).toISOString();
+    if (at === accountingAt) continue;
+    const key = row.article + ':' + accountingAt;
+    const matches = datedRecoveries.get(key) ?? [];
+    matches.push({ at, quantity: row.quantity });
+    datedRecoveries.set(key, matches);
+  }
+  const unusedByArticle = new Map(
+    [...byArticle].map(([article, rows]) => [
+      article,
+      new Map(rows.map(({ at, quantity }) => [at, quantity])),
+    ]),
+  );
+  const consume = (article: string, at: string, amount: number) => {
+    const quantity = Math.min(amount, receivedCapacity(article, availableByDate.get(at) ?? 0));
+    if (quantity > 1e-7) {
+      availableByDate.set(at, availableByDate.get(at)! - quantity);
+      const own = unusedByArticle.get(article);
+      if (own?.has(at)) own.set(at, Math.max(0, own.get(at)! - quantity));
+    }
+    return quantity;
+  };
+  const fixed = posted
+    .filter((row) => fixedArticles.has(row.article) && row.quantity > 1e-7)
+    .map((row) => ({ row, remaining: row.quantity }));
+  // Net posted amounts retain their accounting dates even when stock was received earlier.
+  // Attribute dated recoveries before using spare capacity so later reviews cannot reserve twice.
+  for (const entry of fixed) {
+    const { row } = entry;
+    expected.push(row);
+    retained.set(row.article, (retained.get(row.article) ?? 0) + row.quantity);
+    for (const recovery of datedRecoveries.get(row.article + ':' + row.at) ?? []) {
+      if (entry.remaining <= 1e-7) break;
+      entry.remaining -= consume(row.article, recovery.at, Math.min(entry.remaining, recovery.quantity));
+    }
+  }
+  const consumeOwn = (article: string, at: string, amount: number) =>
+    consume(article, at, Math.min(amount, unusedByArticle.get(article)?.get(at) ?? 0));
+  for (const entry of fixed) entry.remaining -= consumeOwn(entry.row.article, entry.row.at, entry.remaining);
+  // Older shipment corrections lack a receipt reference. Reserve each article's own
+  // physical units across all receipts before any row can borrow another article's units.
+  for (const entry of fixed) {
+    for (const at of unusedByArticle.get(entry.row.article)?.keys() ?? []) {
+      if (entry.remaining <= 1e-7) break;
+      entry.remaining -= consumeOwn(entry.row.article, at, entry.remaining);
+    }
+  }
+  for (const entry of fixed) entry.remaining -= consume(entry.row.article, entry.row.at, entry.remaining);
+  for (const { row, remaining } of fixed) {
+    let pending = remaining;
+    for (const at of availableByDate.keys()) {
+      if (pending <= 1e-7) break;
+      pending -= consume(row.article, at, pending);
+    }
+  }
+  for (const line of items.filter((item) => originalArticles.has(item.article) && !unchanged(item))) {
+    const dates = (byArticle.get(line.article) ?? []).map((row) => ({
+      ...row,
+      quantity: Math.min(row.quantity, receivedCapacity(line.article, availableByDate.get(row.at) ?? 0)),
+    }));
     const receivedQuantity = dates.reduce((sum, row) => sum + row.quantity, 0);
     if (
       reclassifiesPackages &&
@@ -249,11 +315,9 @@ function receivedPurchaseChanges(
       }
       continue;
     }
-    // Old candy purchases used bags on the order and base units in the receipt ledger.
-    const unchangedLegacyCandy = unchanged(line) && candies(state).some((candy) => candy.id === line.article);
-    for (const row of unchangedLegacyCandy ? dates : allocateReceivedStock(line, dates)) reserve(row);
+    for (const row of allocateReceivedStock(line, dates)) reserve(row);
   }
-  for (const line of items.filter((item) => !increases(item))) {
+  for (const line of items.filter((item) => !increases(item) && !unchanged(item))) {
     let remaining = line.quantity - (retained.get(line.article) ?? 0);
     if (remaining <= 1e-7) continue;
     const reservedAt = new Map(
