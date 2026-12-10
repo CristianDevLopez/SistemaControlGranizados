@@ -7,14 +7,19 @@ import { useApp } from '../lib/store.tsx';
 import { FieldsForm, MoneyInput, money, type Field } from './components.tsx';
 import { RegisterArticle } from './V5InventorySettings.tsx';
 
-export function purchaseCategoryField(state: State): Field {
+export function purchaseCategoryField(state: State, cashierPurchase = false): Field {
   return {
     name: 'category',
     label: 'Categoría de compra',
     type: 'select',
     required: true,
     options: expenseCategories(state)
-      .filter((category) => category.active !== false && category.group === 'Mercancía e insumos')
+      .filter(
+        (category) =>
+          category.active !== false &&
+          category.group === 'Mercancía e insumos' &&
+          (!cashierPurchase || category.name !== 'Coronitas'),
+      )
       .map((category) => ({ value: category.name, label: category.name })),
   };
 }
@@ -25,17 +30,40 @@ type PurchaseRow = {
   quantity: number | '';
   unitCost: number | null;
   fixedAmount?: number;
+  group?: string;
 };
 
 const newRow = (id: number): PurchaseRow => ({ id, article: '', quantity: 1, unitCost: null });
-const purchaseGroups = ['Líquidos', 'Paquetes de vasos', 'Vasos sueltos', 'Dulces', 'Insumos'];
+const purchaseGroups = [
+  'Líquidos',
+  'Paquetes de vasos',
+  'Vasos sueltos',
+  'Dulces',
+  'Insumos',
+  'Otros artículos',
+];
+const formPurchaseGroups = [
+  { value: 'Paquetes de vasos', label: 'Vasos' },
+  { value: 'Líquidos', label: 'Bolsas selladas' },
+  { value: 'Dulces', label: 'Dulces' },
+  { value: 'Insumos', label: 'Insumos' },
+  { value: 'Otros artículos', label: 'Otros artículos' },
+];
+const suggestedPurchaseGroups: Record<string, string> = {
+  'Vasos y desechables': 'Paquetes de vasos',
+  Líquido: 'Líquidos',
+  Dulces: 'Dulces',
+  Pitillos: 'Insumos',
+  Empaques: 'Insumos',
+  Coronitas: 'Otros artículos',
+};
 
 function purchaseGroup(id: string) {
   if (id.startsWith('sealed_bag:') || id.startsWith('liquid:')) return 'Líquidos';
   if (id.startsWith('package:')) return 'Paquetes de vasos';
   if (id.startsWith('cup:')) return 'Vasos sueltos';
   if (id.startsWith('candy_pack:')) return 'Dulces';
-  return 'Insumos';
+  return id.startsWith('supply:') ? 'Insumos' : 'Otros artículos';
 }
 
 function purchaseArticleName(state: State, id: string, fallback: string) {
@@ -54,6 +82,8 @@ export function purchaseInventoryText(state: State, lines: Pick<ShipmentLine, 'a
         return quantity + (quantity === 1 ? ' paquete' : ' paquetes') + ' de vasos de ' + size.name;
       if (size && article.startsWith('cup:'))
         return quantity + (quantity === 1 ? ' vaso suelto' : ' vasos sueltos') + ' de ' + size.name;
+      const flavor = state.flavors.find((item) => article === 'sealed_bag:' + item.id);
+      if (flavor) return quantity + (quantity === 1 ? ' bolsa de ' : ' bolsas de ') + flavor.name;
       return quantity + ' × ' + (names.get(article) ?? 'Artículo archivado');
     })
     .join(', ');
@@ -64,6 +94,9 @@ export function PurchaseForm({
   initialItems,
   inventorySummary = false,
   fixedLineAmounts = false,
+  categorized = false,
+  cashierPurchase = false,
+  purchaseCategory,
   onSubmit,
   ...form
 }: Omit<ComponentProps<typeof FieldsForm>, 'onSubmit' | 'children'> & {
@@ -71,6 +104,9 @@ export function PurchaseForm({
   initialItems?: ShipmentLine[];
   inventorySummary?: boolean;
   fixedLineAmounts?: boolean;
+  categorized?: boolean;
+  cashierPurchase?: boolean;
+  purchaseCategory?: string;
   onSubmit: (values: Record<string, unknown>, items: ShipmentLine[]) => Promise<unknown>;
 }) {
   const { state } = useApp().data!;
@@ -83,16 +119,20 @@ export function PurchaseForm({
   const available = articles(state).filter(
     ({ id }) =>
       initialItems?.some((item) => item.article === id) ||
-      (!looseCandies.has(id) && (isConversion || (!id.startsWith('liquid:') && !id.startsWith('cup:')))),
+      (!looseCandies.has(id) &&
+        (!cashierPurchase || /^(sealed_bag|package|candy_pack|supply):/.test(id)) &&
+        (isConversion || (!id.startsWith('liquid:') && !id.startsWith('cup:')))),
   );
   const groups = new Map(purchaseGroups.map((label) => [label, [] as typeof available]));
   for (const article of available) groups.get(purchaseGroup(article.id))!.push(article);
+  const suggestedGroup = suggestedPurchaseGroups[purchaseCategory ?? ''];
+  const preferredGroup = groups.get(suggestedGroup)?.length ? suggestedGroup : '';
   const total = rows.reduce((sum, row) => sum + Number(row.quantity) * (row.unitCost ?? 0), 0);
   const update = (id: number, change: Partial<Omit<PurchaseRow, 'id'>>) =>
     setRows((current) => current.map((row) => (row.id === id ? { ...row, ...change } : row)));
   return (
     <>
-      <RegisterArticle />
+      {!cashierPurchase && <RegisterArticle />}
       <FieldsForm
         {...form}
         onSubmit={async (values) => {
@@ -107,21 +147,54 @@ export function PurchaseForm({
         <div className="lines-editor">
           {rows.map((row) => {
             const liquid = row.article.startsWith('liquid:');
+            const group = row.group ?? preferredGroup;
             return (
               <div className="edit-line" key={row.id}>
+                {categorized && (
+                  <label>
+                    Tipo de artículo
+                    <select
+                      value={group}
+                      onChange={(event) =>
+                        update(row.id, {
+                          group: event.target.value,
+                          article:
+                            row.article && purchaseGroup(row.article) === event.target.value
+                              ? row.article
+                              : '',
+                        })
+                      }
+                    >
+                      <option value="">Todos los artículos</option>
+                      {formPurchaseGroups
+                        .filter(({ value }) => groups.get(value)?.length)
+                        .map(({ value, label }) => (
+                          <option key={value} value={value}>
+                            {label}
+                          </option>
+                        ))}
+                    </select>
+                  </label>
+                )}
                 <label>
                   Artículo
                   <select
                     required
                     value={row.article}
-                    onChange={(event) => update(row.id, { article: event.target.value })}
+                    onChange={(event) => {
+                      const article = event.target.value;
+                      update(row.id, {
+                        article,
+                        ...(categorized && article && { group: purchaseGroup(article) }),
+                      });
+                    }}
                   >
                     <option value="">Seleccionar…</option>
                     {row.article && !available.some(({ id }) => id === row.article) && (
                       <option value={row.article}>Artículo archivado</option>
                     )}
                     {[...groups]
-                      .filter(([, items]) => items.length)
+                      .filter(([label, items]) => items.length && (!group || label === group))
                       .map(([label, items]) => (
                         <optgroup key={label} label={label}>
                           {items.map(({ id, name }) => (
@@ -183,7 +256,7 @@ export function PurchaseForm({
             disabled={rows.length >= 100}
             onClick={() => {
               const row = newRow(nextId.current++);
-              setRows((current) => [...current, row]);
+              setRows((current) => [...current, { ...row, group: current.at(-1)?.group ?? preferredGroup }]);
             }}
           >
             <Plus size={15} />

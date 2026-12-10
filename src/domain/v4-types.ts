@@ -40,6 +40,13 @@ export interface Merma {
   reportedLossId?: string;
   posterior?: boolean;
   costMissing?: boolean;
+  costBreakdown?: Record<
+    string,
+    { quantity: number; unitCost: number; source: 'missing' | 'estimated' | 'real' }
+  >;
+  saleBasis?: string;
+  accountingAt?: string;
+  discardedSurpluses?: { countId: string; by: ID; at: string }[];
   superseded?: boolean;
   type: 'Cierre' | 'Efectivo' | 'Transporte' | 'Daños' | 'Dulces' | 'Reportadas';
   article: string;
@@ -69,6 +76,7 @@ export interface Merma {
   history: { by: ID; at: string; notes: string }[];
 }
 export interface ClosingProposal {
+  recoverable?: Record<string, boolean>;
   /** Original command retained while a closing proposal is staged without applying business data. */
   stagedCommand?: Command;
   proposedName?: string;

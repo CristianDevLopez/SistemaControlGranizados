@@ -2,6 +2,7 @@ import { assert, id } from './engine.ts';
 import type { V4Context } from './v4-runtime.ts';
 import { operatingDay } from './operating-day.ts';
 import { defaultLogistics, orderSuppliers, purchaseArticles } from './purchase-plan.ts';
+import { expenseCategories } from './v4-catalog.ts';
 
 function num(value: unknown, label: string, max: number, min = 0, integral = true) {
   assert(
@@ -45,14 +46,38 @@ export function configurePurchases({ state, actor, command }: V4Context) {
       !list.some((s) => s.id !== p.id && s.name.toLocaleLowerCase('es') === name.toLocaleLowerCase('es')),
       'Ya existe ese proveedor.',
     );
+    const update: Partial<(typeof list)[number]> = { name };
+    if (p.city !== undefined) {
+      assert(p.city === 'Tarazá' || p.city === 'Medellín', 'Selecciona la ciudad del proveedor.');
+      update.city = p.city;
+    }
+    if (p.categories !== undefined) {
+      const categories = new Set(expenseCategories(state).map((item) => item.name));
+      assert(
+        Array.isArray(p.categories) &&
+          p.categories.length > 0 &&
+          p.categories.length <= categories.size &&
+          p.categories.every((item) => categories.has(item)),
+        'Selecciona qué vende el proveedor.',
+      );
+      update.categories = [...new Set<string>(p.categories)];
+    }
+    if (p.phone !== undefined) {
+      assert(
+        typeof p.phone === 'string' && /^[+\d\s().-]{0,35}$/.test(p.phone),
+        'Escribe un teléfono válido.',
+      );
+      update.phone = p.phone.trim();
+    }
+    if (p.active !== undefined) update.active = p.active === true;
     if (p.id) {
       const supplier = list.find((s) => s.id === p.id);
       assert(supplier, 'Proveedor desconocido.');
-      supplier.name = name;
+      Object.assign(supplier, update);
     } else {
       const supplierId = id(p.newId, 'Proveedor');
       assert(!list.some((s) => s.id === supplierId), 'Ya existe ese proveedor.');
-      list.push({ id: supplierId, name });
+      list.push({ ...update, id: supplierId, name });
     }
     config.suppliers = list;
   } else {

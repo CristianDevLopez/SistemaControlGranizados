@@ -211,8 +211,16 @@ it('V64-05 · configuración y descargas quedan auditadas, privadas y con un sol
     expect(() =>
       run(active, 'v4', { action: 'purchase_configure', section: 'supplier', name: 'X', newId }, actor),
     ).toThrow();
-    expect(redactState(retried.state, actor).settings[0].purchase).toBeUndefined();
-    expect(redactState(retried.state, actor).audit).toHaveLength(0);
+    const visible = redactState(retried.state, actor);
+    const purchase = visible.settings[0].purchase;
+    if (actor.id === cashier.id) {
+      expect(purchase?.suppliers).toEqual(
+        expect.arrayContaining([expect.objectContaining({ id: newId, name: 'Vasos de prueba' })]),
+      );
+      expect(purchase?.articles).toBeUndefined();
+      expect(purchase?.logistics).toBeUndefined();
+    } else expect(purchase).toBeUndefined();
+    expect(visible.audit).toHaveLength(0);
   }
   expect(() =>
     run(active, 'v4', { ...payload, items: [{ id: articleId, supplierId: 'frolix', quantity: 6 }] }, admin),

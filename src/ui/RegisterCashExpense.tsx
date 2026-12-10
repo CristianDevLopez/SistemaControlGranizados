@@ -5,17 +5,28 @@ import { hasPermission, isShiftCashier, shiftBlocksSales } from '../domain/acces
 import type { Shift } from '../domain/types.ts';
 import { useApp } from '../lib/store.tsx';
 import { FieldsForm, Modal } from './components.tsx';
+import { selectedSupplier, SupplierPicker } from './SupplierPicker.tsx';
+import type { PurchaseSupplier } from '../domain/purchase-plan.ts';
 
 export function RegisterCashExpense({ shift }: { shift?: Shift }) {
   const app = useApp();
   const { actor, state } = app.data!;
   const [open, setOpen] = useState(false);
   const [category, setCategory] = useState('');
+  const [supplier, setSupplier] = useState('');
+  const [createdSupplier, setCreatedSupplier] = useState<PurchaseSupplier>();
+  const [description, setDescription] = useState('');
   const { auditId, expenseCategories, expenseLimit } = state.settings[0];
   const v4Categories = categories(state).filter(
     (c) => c.active !== false && c.group !== 'Mercancía e insumos' && !isPayrollCategory(c.name),
   );
   const selectedV4Category = v4Categories.find((c) => c.name === category);
+  const modern = state.settings[0].v4Enabled;
+  const chosen = selectedSupplier(state, supplier, createdSupplier);
+  const looksLikeMerchandise =
+    chosen?.categories?.some((name) =>
+      categories(state).some((item) => item.name === name && item.group === 'Mercancía e insumos'),
+    ) || /\b(bolsas?|granizados?|vasos?|paquetes?|dulces?|pitillos?)\b/i.test(description);
   if (
     app.viewRole ||
     shift?.status !== 'open' ||
@@ -32,13 +43,34 @@ export function RegisterCashExpense({ shift }: { shift?: Shift }) {
         className="button secondary"
         disabled={!app.online}
         title={app.online ? undefined : 'Conéctate para registrar el gasto'}
-        onClick={() => setOpen(true)}
+        onClick={() => {
+          setCategory('');
+          setSupplier('');
+          setDescription('');
+          setOpen(true);
+        }}
       >
         Registrar gasto
       </button>
       {open && (
         <Modal title="Registrar gasto" onClose={() => setOpen(false)}>
           <p>Registra el dinero que ya salió de caja. Un administrador revisará el gasto.</p>
+          {modern && (
+            <SupplierPicker
+              value={supplier}
+              category={category}
+              city="Tarazá"
+              onChange={(name, created) => {
+                setSupplier(name);
+                if (created) setCreatedSupplier(created);
+              }}
+            />
+          )}
+          {modern && looksLikeMerchandise && (
+            <p className="notice warning" role="status">
+              Parece mercancía para vender. Usa Compra en Tarazá si debe entrar al inventario.
+            </p>
+          )}
           <FieldsForm
             fields={[
               {
@@ -62,7 +94,16 @@ export function RegisterCashExpense({ shift }: { shift?: Shift }) {
                 max: expenseLimit,
                 required: true,
               },
-              { name: 'supplier', label: 'Proveedor', required: true },
+              ...(modern
+                ? [
+                    {
+                      name: 'description',
+                      label: 'Qué se compró',
+                      type: 'textarea' as const,
+                      required: selectedV4Category?.group === 'Otros',
+                    },
+                  ]
+                : [{ name: 'supplier', label: 'Proveedor', required: true }]),
               ...(state.settings[0].v4Enabled && selectedV4Category
                 ? [
                     {
@@ -103,12 +144,22 @@ export function RegisterCashExpense({ shift }: { shift?: Shift }) {
                   ]
                 : []),
             ]}
-            onValuesChange={(v) => setCategory(v.category)}
+            onValuesChange={(v) => {
+              setCategory(v.category);
+              setDescription(v.description ?? '');
+            }}
             onCancel={() => setOpen(false)}
             onSubmit={async (values) => {
+              if (modern && !chosen) throw new Error('Elige un proveedor del catálogo.');
               await app.run(
                 'expense',
-                { ...values, schemaVersion: 6, source: 'cash', shiftId: shift.id },
+                {
+                  ...values,
+                  schemaVersion: 6,
+                  source: 'cash',
+                  shiftId: shift.id,
+                  ...(modern && { formVersion: 2, supplierId: chosen!.id }),
+                },
                 { onlineOnly: true },
               );
               setOpen(false);

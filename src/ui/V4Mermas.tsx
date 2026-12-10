@@ -1,570 +1,890 @@
-import { operatingDay, recordBusinessDate, OPERATING_DAY_LABEL } from '../domain/operating-day.ts';
-import { PerformanceReport } from './PerformanceReport.tsx';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { articles } from '../domain/engine.ts';
-import { receiptLineReview } from '../domain/receipt-review.ts';
-import { businessDay, periodStart } from '../domain/business-date.ts';
+import { effectiveCounts } from '../domain/effective-counts.ts';
+import { addDays, periodStart } from '../domain/business-date.ts';
+import { operatingDay, OPERATING_DAY_LABEL, recordBusinessDate } from '../domain/operating-day.ts';
 import {
   canReclassifyServedLoss,
   currentMerma,
   inLossPeriod,
+  lossOrigin,
   lossTrackingFrom,
   lostSaleValue,
+  mermaDate,
 } from '../domain/mermas.ts';
-import type { Request } from '../domain/types.ts';
+import { openLoss, surplusChoices } from '../domain/loss-surplus.ts';
+import { pendingReceiptReviews, receiptLineReview } from '../domain/receipt-review.ts';
+import type { Request, Shift } from '../domain/types.ts';
 import { useApp } from '../lib/store.tsx';
 import { Badge, Empty, FieldsForm, Modal, Panel, Stat, date, money, type Field } from './components.tsx';
 import { EvidenceButton } from './EvidenceButton.tsx';
 import { LiquidFortnightReport } from './LiquidFortnightReport.tsx';
 import { LiquidAlerts } from './LiquidAlerts.tsx';
+import { PerformanceReport } from './PerformanceReport.tsx';
+import { ReceiptReviewCard } from './ReceiptReviewCard.tsx';
 import { ReportedLossTime } from './ReportLoss.tsx';
 
+const amountText = (amount: number) => amount.toLocaleString('es-CO', { maximumFractionDigits: 2 });
+const lostQuantity = (r: Request) => r.merma!.quantity;
+const remainder = (r: Request) =>
+  r.merma!.quantity - r.merma!.recoveries.reduce((sum, row) => sum + row.quantity, 0);
+const monthLabel = new Intl.DateTimeFormat('es-CO', {
+  month: 'long',
+  year: 'numeric',
+  timeZone: 'America/Bogota',
+});
+const shortDate = new Intl.DateTimeFormat('es-CO', {
+  day: 'numeric',
+  month: 'short',
+  timeZone: 'America/Bogota',
+});
+const dayText = (day: string) => shortDate.format(new Date(day + 'T12:00:00Z'));
+
+function turnLabel(shift?: Shift) {
+  if (!shift) return 'Sin turno asociado';
+  return [date(shift.openedAt ?? shift.requestedAt), shift.closedAt && date(shift.closedAt)]
+    .filter(Boolean)
+    .join(' a ');
+}
+
+function totals(requests: Request[]) {
+  return requests.reduce(
+    (sum, request) => {
+      const loss = request.merma!;
+      const cost = loss.quantity * loss.unitCost;
+      const recovered = loss.recoveries.reduce((total, row) => total + row.amount, 0);
+      return {
+        quantity: sum.quantity + loss.quantity,
+        cost: sum.cost + cost,
+        sales: sum.sales + lostSaleValue(request),
+        recovered: sum.recovered + recovered,
+        net: sum.net + cost - recovered,
+      };
+    },
+    { quantity: 0, cost: 0, sales: 0, recovered: 0, net: 0 },
+  );
+}
+
+function lossStatus(request: Request) {
+  switch (request.merma!.state) {
+    case 'open':
+      return { label: 'Abierta', tone: 'orange' as const };
+    case 'partial':
+      return { label: 'Conciliada en parte', tone: 'orange' as const };
+    case 'lost':
+      return { label: 'Cerrada como pérdida', tone: 'neutral' as const };
+    case 'reconciled':
+      return { label: 'Recuperada', tone: 'green' as const };
+  }
+}
+
+function costStatus(request: Request) {
+  const loss = request.merma!;
+  const estimated = Object.values(loss.costBreakdown ?? {}).some((row) => row.source === 'estimated');
+  return [loss.costMissing ? 'Sin costo' : '', estimated ? 'Costo estimado' : ''].filter(Boolean).join(' · ');
+}
+
+function LossHistory({ request }: { request: Request }) {
+  const { state, profiles } = useApp().data!;
+  const loss = request.merma!;
+  const catalog = new Map(articles(state).map((item) => [item.id, item]));
+  const itemName = (article: string) =>
+    article === 'cash' ? 'Efectivo' : (catalog.get(article)?.name ?? 'Artículo archivado');
+  const quantityWithUnit = (article: string, quantity: number) =>
+    article === 'cash'
+      ? money(quantity)
+      : [amountText(quantity), catalog.get(article)?.unit].filter(Boolean).join(' ');
+  const person = (id: string) => profiles.find((profile) => profile.id === id)?.name ?? 'Usuario archivado';
+  const shift = state.shifts.find((item) => item.id === loss.shiftId);
+  const proposal = shift?.v4Reviews?.find((item) => item.id === loss.sourceId);
+  const count =
+    proposal?.count ??
+    state.counts.find((item) => item.id === loss.sourceId) ??
+    state.counts.find((item) => item.id === (shift?.closingReview?.countId ?? shift?.closingCountId));
+  const reportRequest = state.requests.find((item) => item.id === loss.reportedLossId);
+  const report = reportRequest?.reportedLoss;
+  const damage = state.requests.find((item) => item.id === loss.sourceId && item.type === 'damage');
+  const receipt = state.receipts.find((item) => item.id === loss.receiptId);
+  const receiptReview = receipt && receiptLineReview(state, receipt, loss.article);
+  const expected =
+    receipt?.expected?.[loss.article] ??
+    (loss.article === 'cash' ? count?.expectedCash : count?.expectedItems?.[loss.article]);
+  const counted =
+    receipt?.items[loss.article] ?? (loss.article === 'cash' ? count?.cash : count?.items[loss.article]);
+  const formatQuantity = loss.article === 'cash' ? money : amountText;
+  const breakdown = report
+    ? Object.fromEntries(
+        Object.entries(report.components).map(([article, quantity]) => {
+          const linked = state.requests.find(
+            (item) =>
+              item.merma?.reportedLossId === reportRequest?.id &&
+              item.merma?.article === article &&
+              !item.merma.superseded,
+          );
+          return [
+            article,
+            linked?.merma?.costBreakdown?.[article] ?? {
+              quantity,
+              unitCost: linked?.merma?.unitCost ?? report.unitCosts[article] ?? 0,
+            },
+          ];
+        }),
+      )
+    : loss.costBreakdown;
+  const cost = breakdown
+    ? Object.values(breakdown).reduce((sum, item) => sum + item.quantity * item.unitCost, 0)
+    : loss.quantity * loss.unitCost;
+  const sales = report
+    ? state.requests
+        .filter((item) => item.merma?.reportedLossId === reportRequest?.id && !item.merma?.superseded)
+        .reduce((sum, item) => sum + lostSaleValue(item), 0)
+    : lostSaleValue(request);
+  return (
+    <div className="loss-history-detail">
+      <p>
+        <strong>{itemName(loss.article)}</strong> · {lossOrigin(loss)} · {date(mermaDate(state, request))}
+      </p>
+      {shift && (
+        <p>
+          Turno {turnLabel(shift)} ·{' '}
+          <a href={'#review?registro=' + encodeURIComponent(shift.id)}>Ver turno</a>
+        </p>
+      )}
+      {(expected !== undefined || counted !== undefined) && (
+        <p>
+          {expected !== undefined && <>Esperado {formatQuantity(expected)}. </>}
+          {counted !== undefined && <>Contado {formatQuantity(counted)}. </>}
+        </p>
+      )}
+      {proposal?.findings?.[loss.article] !== undefined && (
+        <p>Diferencia verificada {formatQuantity(proposal.findings[loss.article])}</p>
+      )}
+      {receipt && (
+        <p>
+          Dañados {amountText(receipt.damaged[loss.article] ?? 0)}. {receiptReview?.notes}
+        </p>
+      )}
+      {receiptReview && (
+        <p>
+          {date(receiptReview.at)} · {person(receiptReview.by)} · Recepción revisada
+        </p>
+      )}
+      {(proposal?.notes || report?.notes || damage?.notes || count?.notes || receipt?.notes) && (
+        <p>Nota · {proposal?.notes || report?.notes || damage?.notes || count?.notes || receipt?.notes}</p>
+      )}
+      {report && (
+        <>
+          <p>
+            {report.description} · {report.reason}
+          </p>
+          <ReportedLossTime loss={report} />
+          {report.evidenceId && <EvidenceButton id={report.evidenceId} />}
+        </>
+      )}
+      {receipt?.photos?.[loss.article]?.map((id) => (
+        <EvidenceButton key={id} id={id} />
+      ))}
+      <h3>Componentes y valoración</h3>
+      <p>
+        Costo {money(cost)} · Valor de venta {money(sales)}
+      </p>
+      <p>
+        {loss.saleBasis ??
+          report?.saleBasis ??
+          (loss.article === 'cash'
+            ? 'Importe faltante de efectivo'
+            : loss.saleValue
+              ? 'Valor registrado en la operación original'
+              : 'Sin valor de venta registrado')}
+      </p>
+      <ul>
+        {breakdown ? (
+          Object.entries(breakdown).map(([article, row]) => (
+            <li key={article}>
+              {itemName(article)} · {quantityWithUnit(article, row.quantity)} ·{' '}
+              {money(row.unitCost * row.quantity)}
+              {'source' in row && row.source === 'missing' && ' · Sin costo'}
+              {'source' in row && row.source === 'estimated' && ' · Costo estimado'}
+            </li>
+          ))
+        ) : (
+          <>
+            <li>
+              {itemName(loss.article)} · {formatQuantity(loss.quantity)}
+              {costStatus(request) && ' · ' + costStatus(request)}
+            </li>
+            {!loss.emptyCup &&
+              Object.entries(loss.components ?? {}).map(([article, quantity]) => (
+                <li key={article}>
+                  {itemName(article)} · {quantityWithUnit(article, quantity)}
+                </li>
+              ))}
+          </>
+        )}
+      </ul>
+      <h3>Registro y conciliaciones</h3>
+      {[
+        ...loss.history.map((row) => ({ ...row, detail: row.notes })),
+        ...loss.recoveries.map((row) => ({
+          ...row,
+          detail: [
+            row.kind === 'money'
+              ? 'Dinero recuperado'
+              : row.kind === 'product'
+                ? 'Producto recuperado'
+                : 'Sobrante o apertura vinculado',
+            amountText(row.quantity),
+            money(row.amount),
+            row.notes,
+          ].join(' · '),
+        })),
+      ]
+        .sort((a, b) => a.at.localeCompare(b.at))
+        .map((row, index) => (
+          <p key={index}>
+            {date(row.at)} · {person(row.by)} · {row.detail}
+          </p>
+        ))}
+    </div>
+  );
+}
+
 export function V4Mermas() {
-  const app = useApp(),
-    { state, actor, profiles } = app.data!;
-  const [type, setType] = useState('Todas'),
-    [status, setStatus] = useState('all'),
-    [period, setPeriod] = useState('month'),
-    [article, setArticle] = useState('');
+  const app = useApp();
+  const { state, actor } = app.data!;
+  const today = operatingDay(state.settings[0]);
+  const [month, setMonth] = useState(today.slice(0, 7));
+  const [type, setType] = useState('');
+  const [status, setStatus] = useState('');
+  const [article, setArticle] = useState('');
   const [historical, setHistorical] = useState(false);
-  const [dateFrom, setDateFrom] = useState(''),
-    [dateTo, setDateTo] = useState('');
-  const inSelectedDays = (r: Request) => {
-    const day = recordBusinessDate(state, r);
-    return dateFrom || dateTo
-      ? (!dateFrom || day >= dateFrom) && (!dateTo || day <= dateTo)
-      : historical || day >= cutoff;
-  };
-  const from = lossTrackingFrom(state);
-  const [selected, setSelected] = useState<Request>(),
-    [kind, setKind] = useState('product');
-  const [receipt, setReceipt] = useState<{ id: string; article: string }>();
+  const [filterOpen, setFilterOpen] = useState(false);
+  const [details, setDetails] = useState<Request>();
+  const [drilldown, setDrilldown] = useState<{ title: string; ids: string[] }>();
+  const [selected, setSelected] = useState<Request>();
+  const [kind, setKind] = useState('product');
   const [surplus, setSurplus] = useState('');
-  const names = new Map(articles(state).map((a) => [a.id, a.name]));
-  const availableSurplus = (countId: string, articleId: string, amount: number) =>
-    amount -
-    state.requests
-      .filter((r) => r.merma?.article === articleId && !r.merma.superseded)
-      .flatMap((r) => r.merma!.recoveries)
-      .filter((r) => r.from === countId)
-      .reduce((n, r) => n + r.quantity, 0);
-  const hints = state.counts
-    .filter((c) => inLossPeriod(state, c.cutoffAt ?? c.at))
-    .flatMap((c) =>
-      Object.entries(c.differences ?? {}).flatMap(([articleId, amount]) => {
-        const remaining = availableSurplus(c.id, articleId, amount);
-        const recent = state.requests
-          .filter(
-            (r) =>
-              r.merma?.article === articleId &&
-              currentMerma(state, r) &&
-              ['open', 'partial'].includes(r.merma.state) &&
-              r.at <= c.at,
-          )
-          .sort((a, b) => b.at.localeCompare(a.at))[0];
-        return remaining > 0 && recent ? [{ countId: c.id, articleId, remaining, recent }] : [];
-      }),
-    );
-  const cutoff = periodStart(operatingDay(state.settings[0]), period);
-  const entries = state.requests.filter(
+  const [suggestionError, setSuggestionError] = useState('');
+  const [discarding, setDiscarding] = useState('');
+  const counts = useMemo(() => effectiveCounts(state), [state]);
+  const names = new Map(articles(state).map((item) => [item.id, item.name]));
+  const itemName = (id: string) => (id === 'cash' ? 'Efectivo' : (names.get(id) ?? 'Artículo archivado'));
+  const requestMatches = (r: Request) => month === recordBusinessDate(state, r).slice(0, 7);
+  const base = state.requests.filter(
     (r) =>
       r.merma &&
       !r.merma.superseded &&
-      (historical ? !currentMerma(state, r) : currentMerma(state, r)) &&
-      inSelectedDays(r) &&
-      (type === 'Todas' || r.merma.type === type) &&
-      (!article || r.merma.article === article) &&
-      (status === 'all' ||
-        (status === 'open' ? ['open', 'partial'].includes(r.merma.state) : r.merma.state === status)),
+      (historical
+        ? !currentMerma(state, r) && !inLossPeriod(state, mermaDate(state, r))
+        : currentMerma(state, r) && requestMatches(r)),
   );
-  const total = entries.reduce((n, r) => n + r.merma!.quantity * r.merma!.unitCost, 0);
-  const lostSales = entries.reduce((sum, loss) => sum + lostSaleValue(loss), 0);
-  const lossByRequest = new Map(
-    state.requests.filter((r) => r.reportedLoss).map((r) => [r.id, r.reportedLoss!]),
+  const entries = base.filter(
+    (r) =>
+      (!type || lossOrigin(r.merma!) === type) &&
+      (!article || article === r.merma!.article) &&
+      (!status || (status === 'open' ? openLoss(r) : r.merma!.state === status)),
   );
-  const groupedReports = new Map<string, { article: string; reason: string; entries: Request[] }>();
-  const addToReportGroup = (article: string, lossId: string, entry: Request) => {
-    const loss = lossByRequest.get(lossId);
-    if (!loss) return;
-    const reason = loss.reasonType ?? loss.reason;
-    const key = JSON.stringify([article, reason]);
-    const group = groupedReports.get(key) ?? { article, reason, entries: [] };
-    group.entries.push(entry);
-    groupedReports.set(key, group);
+  const pending = historical
+    ? []
+    : entries.filter(openLoss).sort((a, b) => mermaDate(state, b).localeCompare(mermaDate(state, a)));
+  const history = new Map<string, Request[]>();
+  for (const request of entries
+    .filter((r) => historical || !openLoss(r))
+    .sort((a, b) => mermaDate(state, b).localeCompare(mermaDate(state, a)))) {
+    const week = periodStart(recordBusinessDate(state, request), 'week');
+    history.set(week, [...(history.get(week) ?? []), request]);
+  }
+  const receipts = historical
+    ? []
+    : pendingReceiptReviews(state).filter(
+        (receipt) =>
+          receipt.by !== actor.id &&
+          month === recordBusinessDate(state, receipt).slice(0, 7) &&
+          (!status || status === 'open') &&
+          (!type || type === 'Daño o faltante de transporte') &&
+          (!article || Object.hasOwn(receipt.items, article)),
+      );
+  const suggestions = pending.flatMap((request) =>
+    surplusChoices(state, request, counts).map((option) => ({ request, ...option })),
+  );
+  const summary = totals(entries);
+  const liveSelected = state.requests.find((r) => r.id === selected?.id);
+  const liveDetails = state.requests.find((r) => r.id === details?.id);
+  const loss = liveSelected?.merma;
+  const choices = liveSelected ? surplusChoices(state, liveSelected, counts) : [];
+  const selectedChoice = choices.find((option) => option.count.id === surplus);
+  const start = (request: Request, action?: string, countId = '') => {
+    setSelected(request);
+    setSurplus(countId);
+    setKind(action ?? (request.merma?.article === 'cash' ? 'money' : 'product'));
   };
-  for (const entry of entries) {
-    const { article, reportedLossId } = entry.merma!;
-    if (reportedLossId) addToReportGroup(article, reportedLossId, entry);
-  }
-  if (!historical && status === 'all' && (type === 'Todas' || type === 'Reportadas')) {
-    for (const request of state.requests) {
-      if (request.status !== 'pending' || !request.reportedLoss || !inSelectedDays(request)) continue;
-      for (const component in request.reportedLoss.components)
-        if (!article || article === component) addToReportGroup(component, request.id, request);
+  const discard = async (request: Request, countId: string) => {
+    setSuggestionError('');
+    setDiscarding(request.id + countId);
+    try {
+      await app.run('v4', {
+        action: 'reconcile',
+        mermaId: request.id,
+        kind: 'discard_surplus',
+        surplusCountId: countId,
+      });
+      app.toast('Sobrante descartado.');
+    } catch (error) {
+      setSuggestionError((error as Error).message);
+    } finally {
+      setDiscarding('');
     }
+  };
+  const fields: Field[] = [];
+  if (loss && liveSelected && (kind === 'product' || (kind === 'money' && loss.article !== 'cash'))) {
+    fields.push({
+      name: 'quantity',
+      label: 'Cantidad que se recupera',
+      type: 'number',
+      min: 0.001,
+      step: '0.001',
+      value: Math.min(remainder(liveSelected), selectedChoice?.remaining ?? Infinity),
+      required: true,
+    });
   }
-  const recovered = entries.reduce(
-    (n, r) => n + r.merma!.recoveries.reduce((sum, x) => sum + x.amount, 0),
-    0,
-  );
-  const open = entries.filter((r) => ['open', 'partial'].includes(r.merma!.state)).length;
-  const m = selected?.merma;
-  const fields: Field[] = [
-    ...(kind === 'product' || kind === 'money'
-      ? [
-          {
-            name: 'quantity',
-            label: 'Cantidad que se recupera',
-            type: 'number' as const,
-            min: 0.001,
-            step: '0.001',
-            value: m ? m.quantity - m.recoveries.reduce((n, r) => n + r.quantity, 0) : 1,
-            required: true,
-          },
-        ]
-      : []),
-    ...(kind === 'money'
-      ? [
-          { name: 'amount', label: 'Dinero recibido', type: 'money' as const, required: true },
-          {
-            name: 'destination',
-            label: 'Dónde entró el dinero',
-            type: 'select' as const,
-            required: true,
-            options: [
-              ...(state.shifts.some((s) => s.status === 'open')
-                ? [{ value: 'cash', label: 'Caja del turno abierto' }]
-                : []),
-              ...state.locations.filter((l) => l.active).map((l) => ({ value: l.id, label: l.name })),
-            ],
-          },
-        ]
-      : []),
-    ...(kind === 'product' || kind === 'money'
-      ? [
-          {
-            name: 'from',
-            label: kind === 'product' ? 'De dónde volvió' : 'Quién pagó',
-            type: 'select' as const,
-            required: true,
-            options: (kind === 'product'
-              ? ['Se encontró en el local', 'Lo repuso el transportador', 'Lo repuso el proveedor']
-              : ['Cliente', 'Transportador', 'Proveedor', 'Otro']
-            ).map((value) => ({ value, label: value })),
-          },
-        ]
-      : []),
-    ...(kind === 'product' && m
-      ? [
-          {
-            name: 'surplusCountId',
-            label: 'Vincular sobrante ya contado (opcional)',
-            type: 'select' as const,
-            value: surplus,
-            options: state.counts
-              .filter(
-                (c) =>
-                  inLossPeriod(state, c.cutoffAt ?? c.at) &&
-                  availableSurplus(c.id, m.article, c.differences?.[m.article] ?? 0) > 0,
-              )
-              .map((c) => ({
-                value: c.id,
-                label: date(c.at) + ' · ' + availableSurplus(c.id, m.article, c.differences![m.article]),
-              })),
-          },
-        ]
-      : []),
-    { name: 'notes', label: 'Nota', type: 'textarea', required: true },
-  ];
-  const renderEntry = (r: Request) => {
-    const merma = r.merma!;
+  if (kind === 'money') {
+    fields.push(
+      { name: 'amount', label: 'Dinero recibido', type: 'money', required: true },
+      {
+        name: 'destination',
+        label: 'Dónde entró el dinero',
+        type: 'select',
+        required: true,
+        options: [
+          ...(state.shifts.some((s) => s.status === 'open')
+            ? [{ value: 'cash', label: 'Caja del turno abierto' }]
+            : []),
+          ...state.locations.filter((row) => row.active).map((row) => ({ value: row.id, label: row.name })),
+        ],
+      },
+    );
+  }
+  if (kind === 'money' || (kind === 'product' && !surplus)) {
+    fields.push({
+      name: 'from',
+      label: kind === 'product' ? 'De dónde volvió' : 'Quién pagó',
+      type: 'select',
+      required: true,
+      options: (kind === 'product'
+        ? ['Se encontró en el local', 'Lo repuso el transportador', 'Lo repuso el proveedor']
+        : ['Cliente', 'Transportador', 'Proveedor', 'Otro']
+      ).map((value) => ({ value, label: value })),
+    });
+  }
+  fields.push({ name: 'notes', label: 'Nota', type: 'textarea', maxLength: 1500, required: true });
+  const openDetail = (request: Request) => setDetails(request);
+  const actionOptions = (request: Request) => {
+    const m = request.merma!;
+    return [
+      ...(openLoss(request)
+        ? [
+            ...(m.article !== 'cash' ? [['product', 'Recuperar producto']] : []),
+            ['money', 'Recuperar dinero'],
+            ['loss', 'Cerrar como pérdida'],
+          ]
+        : []),
+      ...(m.state === 'lost' ? [['reopen', 'Reabrir']] : []),
+      ...(!m.emptyCup && m.article.startsWith('cup:') && Object.keys(m.components ?? {}).length > 0
+        ? [['empty', 'Vaso vacío perdido o dañado · cerrar como pérdida']]
+        : []),
+      ...(canReclassifyServedLoss(m) ? [['served', 'Corregir a vaso servido con licor']] : []),
+    ];
+  };
+  const row = (request: Request, actions = true) => {
+    const m = request.merma!;
+    const status = lossStatus(request);
+    const shift = state.shifts.find((item) => item.id === m.shiftId);
+    const showActions = actions && !historical && actor.role === 'admin';
     return (
-      <Panel key={r.id}>
-        <Badge
-          tone={
-            merma.state === 'open'
-              ? 'red'
-              : merma.state === 'partial'
-                ? 'orange'
-                : merma.state === 'reconciled'
-                  ? 'green'
-                  : 'neutral'
-          }
-        >
-          {
-            {
-              open: 'Abierta',
-              partial: 'Conciliada en parte',
-              reconciled: 'Conciliada',
-              lost: 'Cerrada como pérdida',
-            }[merma.state]
-          }
-        </Badge>
-        <h3>
-          {merma.reason ??
-            (merma.article === 'cash' ? 'Efectivo' : (names.get(merma.article) ?? merma.article))}{' '}
-          · {merma.quantity}
-        </h3>
-        <p>
-          <strong>Valor de venta {money(lostSaleValue(r))}</strong> · Costo{' '}
-          {money(merma.unitCost * merma.quantity)} · {merma.type}
-        </p>
-        <p>
-          {date(r.at)} ·{' '}
-          {merma.shiftId ? 'Turno ' + merma.shiftId.slice(0, 8) : 'Registro ' + merma.sourceId.slice(0, 8)}
-        </p>
-        <button
-          className="button secondary"
-          disabled={historical}
-          onClick={() => {
-            setSelected(r);
-            setSurplus('');
-            setKind(merma.state === 'lost' ? 'reopen' : merma.article === 'cash' ? 'money' : 'product');
-          }}
-        >
-          Conciliar
-        </button>
-        <details>
-          <summary>Historia completa</summary>
-          {merma.reportedLossId &&
-            (() => {
-              const loss = lossByRequest.get(merma.reportedLossId);
-              return loss ? (
-                <>
-                  <p>
-                    {loss.reason} · {loss.notes}
-                  </p>
-                  <ReportedLossTime loss={loss} />
-                  {loss.evidenceId && <EvidenceButton id={loss.evidenceId} />}
-                </>
-              ) : null;
-            })()}
-          {merma.history.map((h, i) => (
-            <p key={i}>
-              {date(h.at)} · {h.notes}
-            </p>
-          ))}
-          {merma.recoveries.map((h) => (
-            <p key={h.id}>
-              {date(h.at)} · {h.kind === 'money' ? 'Dinero' : 'Producto'} · {h.quantity} · {money(h.amount)} ·{' '}
-              {h.notes}
-            </p>
-          ))}
-        </details>
+      <article className="loss-row" key={request.id}>
+        <div className="loss-row-main">
+          <button type="button" className="text-button" onClick={() => openDetail(request)}>
+            {m.article === 'cash'
+              ? 'Faltante ' + money(m.quantity)
+              : itemName(m.article) + ' · ' + amountText(m.quantity)}
+          </button>
+          <small>
+            {lossOrigin(m)} · {date(mermaDate(state, request))}
+            {shift && ' · Turno ' + turnLabel(shift)}
+          </small>
+        </div>
+        <div className="loss-row-amount">
+          <strong>{money(m.quantity * m.unitCost)}</strong>
+          <small>{costStatus(request)}</small>
+          <Badge tone={status.tone}>{status.label}</Badge>
+        </div>
+        {actions && (
+          <div className="loss-row-actions">
+            {(openLoss(request) || historical) && (
+              <button
+                type="button"
+                className="button secondary small"
+                disabled={!showActions}
+                onClick={() => start(request)}
+              >
+                Conciliar
+              </button>
+            )}
+            {!openLoss(request) && m.state === 'lost' && showActions && (
+              <button
+                type="button"
+                className="button secondary small"
+                onClick={() => start(request, 'reopen')}
+              >
+                Reabrir
+              </button>
+            )}
+            <details className="loss-row-menu">
+              <summary aria-label={'Más acciones para ' + itemName(m.article)}>⋯</summary>
+              <div className="loss-menu-content">
+                <button
+                  type="button"
+                  className="text-button"
+                  onClick={(event) => {
+                    const menu = event.currentTarget.closest('details');
+                    menu?.removeAttribute('open');
+                    menu?.querySelector('summary')?.focus();
+                    openDetail(request);
+                  }}
+                >
+                  Historia completa
+                </button>
+                {showActions &&
+                  actionOptions(request)
+                    .filter(([value]) => !['product', 'reopen'].includes(value))
+                    .map(([value, label]) => (
+                      <button
+                        key={value}
+                        type="button"
+                        className="text-button"
+                        onClick={(event) => {
+                          const menu = event.currentTarget.closest('details');
+                          menu?.removeAttribute('open');
+                          menu?.querySelector('summary')?.focus();
+                          start(request, value);
+                        }}
+                      >
+                        {label}
+                      </button>
+                    ))}
+              </div>
+            </details>
+          </div>
+        )}
+      </article>
+    );
+  };
+  const renderSummary = (
+    title: string,
+    keyFor: (request: Request) => string,
+    labelFor: (id: string) => string,
+  ) => {
+    const groups = new Map<string, Request[]>();
+    for (const request of entries) {
+      const key = keyFor(request);
+      groups.set(key, [...(groups.get(key) ?? []), request]);
+    }
+    return (
+      <Panel title={title}>
+        {groups.size ? (
+          <div className="table-wrap">
+            <table className="loss-summary">
+              <thead>
+                <tr>
+                  <th scope="col">{title === 'Por tipo' ? 'Tipo' : 'Artículo'}</th>
+                  <th scope="col">Cantidad</th>
+                  <th scope="col">Costo</th>
+                  <th scope="col">Ventas perdidas</th>
+                  <th scope="col">Recuperado</th>
+                  <th scope="col">Neto</th>
+                </tr>
+              </thead>
+              <tbody>
+                {[...groups.entries()].map(([id, values]) => {
+                  const total = totals(values);
+                  return (
+                    <tr key={id}>
+                      <th scope="row">
+                        <button
+                          type="button"
+                          className="text-button"
+                          onClick={() => setDrilldown({ title: labelFor(id), ids: values.map((r) => r.id) })}
+                        >
+                          {labelFor(id)}
+                        </button>
+                      </th>
+                      <td>
+                        {id === 'cash' || id === 'Faltante de efectivo'
+                          ? money(total.quantity)
+                          : amountText(total.quantity)}
+                      </td>
+                      <td>{money(total.cost)}</td>
+                      <td>{money(total.sales)}</td>
+                      <td>{money(total.recovered)}</td>
+                      <td>{money(total.net)}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <Empty title="Sin pérdidas en este filtro" />
+        )}
       </Panel>
     );
   };
+  const from = lossTrackingFrom(state);
   return (
     <div className="page-stack">
-      <p>{OPERATING_DAY_LABEL}</p>
-      <div className="form-grid">
-        <label>
-          Desde
-          <input
-            aria-label="Desde (día operativo)"
-            type="date"
-            value={dateFrom}
-            onChange={(e) => setDateFrom(e.target.value)}
-          />
-        </label>
-        <label>
-          Hasta
-          <input
-            aria-label="Hasta (día operativo)"
-            type="date"
-            value={dateTo}
-            onChange={(e) => setDateTo(e.target.value)}
-          />
-        </label>
-      </div>
-      <LiquidAlerts />
-      <PerformanceReport />
-      <Panel title="Correcciones de bolsas y paquetes">
-        <p>Estas correcciones no cuentan como pérdidas.</p>
-        <div className="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>Fecha</th>
-                <th>Corrección</th>
-                <th>Artículo</th>
-                <th>Cantidad</th>
-              </tr>
-            </thead>
-            <tbody>
-              {state.stock
-                .filter(
-                  (m) =>
-                    ((m.reason === 'open_bag' || m.reason === 'open_candy') &&
-                      state.bags.some((b) => b.source === 'count' && b.openedAt === m.at)) ||
-                    ['open_bag_void', 'open_candy_void', 'open_package_void'].includes(m.reason),
-                )
-                .filter(
-                  (m) =>
-                    m.article.startsWith('sealed_bag:') ||
-                    m.article.startsWith('candy_pack:') ||
-                    m.article.startsWith('package:'),
-                )
-                .map((m) => (
-                  <tr key={m.id}>
-                    <td>{date(m.at)}</td>
-                    <td>
-                      {m.article.startsWith('candy_pack:')
-                        ? 'Corrección de paquetes'
-                        : 'Corrección de bolsas'}
-                    </td>
-                    <td>{articles(state).find((a) => a.id === m.article)?.name}</td>
-                    <td>{m.quantity}</td>
-                  </tr>
-                ))}
-            </tbody>
-          </table>
-        </div>
-      </Panel>
-      {from && (
-        <div className="notice info">
-          <p>
-            El registro de pérdidas empieza el {from.split('-').reverse().join('/')} (hora de Colombia). El
-            historial anterior se conserva por separado.
-          </p>
-          <button className="button secondary" onClick={() => setHistorical(!historical)}>
+      <div className="button-row">
+        <button type="button" className="button secondary" onClick={() => setFilterOpen(true)}>
+          Filtrar
+        </button>
+        <span>
+          {month && !historical ? monthLabel.format(new Date(month + '-01T12:00:00Z')) : 'Historial'} ·{' '}
+          {type || 'Todos los tipos'}
+        </span>
+        {from && (
+          <button type="button" className="text-button" onClick={() => setHistorical(!historical)}>
             {historical ? 'Volver al conteo vigente' : 'Ver historial anterior al reinicio'}
           </button>
-        </div>
-      )}
+        )}
+      </div>
       {historical && <h2>Historial anterior al reinicio · solo consulta</h2>}
-      <div className="stats-grid">
-        <Stat label="Pérdidas al costo" value={money(total)} />
-        <Stat label="Ventas perdidas (precio de venta)" value={money(lostSales)} />
-        <Stat label="Recuperado" value={money(recovered)} />
-        <Stat label="Pérdida neta" value={money(total - recovered)} />
-        <Stat label="Abiertas" value={String(open)} />
-      </div>
-      {entries.some((r) => r.merma!.costMissing) && (
-        <p className="notice warning">
-          Hay pérdidas con costos históricos pendientes. Los importes incluyen solo los componentes con costo
-          registrado.
-        </p>
-      )}
-      {!historical &&
-        hints.map((hint) => (
-          <div className="notice info" key={hint.countId + hint.articleId}>
-            Sobrante de {hint.remaining} · {names.get(hint.articleId) ?? hint.articleId}. Hay una merma
-            anterior abierta.
-            <button
-              className="button secondary"
-              onClick={() => {
-                setSelected(hint.recent);
-                setKind('product');
-                setSurplus(hint.countId);
-              }}
-            >
-              Vincular a la pérdida
-            </button>
-          </div>
-        ))}
-      <div className="tabs">
-        {['Todas', 'Cierre', 'Efectivo', 'Transporte', 'Daños', 'Dulces', 'Reportadas'].map((value) => (
-          <button key={value} className={type === value ? 'active' : ''} onClick={() => setType(value)}>
-            {value}
-          </button>
-        ))}
-      </div>
-      <div className="tabs">
-        {[
-          ['all', 'Todos los estados'],
-          ['open', 'Abiertas'],
-          ['reconciled', 'Conciliadas'],
-          ['lost', 'Cerradas como pérdida'],
-        ].map(([value, label]) => (
-          <button key={value} className={status === value ? 'active' : ''} onClick={() => setStatus(value)}>
-            {label}
-          </button>
-        ))}
-      </div>
-      <div className="table-toolbar">
-        <select
-          aria-label="Período de pérdidas y recuperaciones"
-          disabled={historical}
-          value={period}
-          onChange={(e) => {
-            setPeriod(e.target.value);
-            setDateFrom('');
-            setDateTo('');
-          }}
-        >
-          {[
-            ['day', 'Día'],
-            ['week', 'Semana'],
-            ['fortnight', 'Quincena'],
-            ['month', 'Mes'],
-          ].map(([value, label]) => (
-            <option key={value} value={value}>
-              {label}
-            </option>
-          ))}
-        </select>
-        <select aria-label="Artículo de merma" value={article} onChange={(e) => setArticle(e.target.value)}>
-          <option value="">Todos los artículos</option>
-          <option value="cash">Efectivo</option>
-          {articles(state).map((a) => (
-            <option key={a.id} value={a.id}>
-              {a.name}
-            </option>
-          ))}
-        </select>
-      </div>
-      {entries.length || groupedReports.size ? (
-        <>
-          {entries.filter((r) => !lossByRequest.has(r.merma!.reportedLossId ?? '')).map(renderEntry)}
-          {groupedReports.size > 0 && (
-            <Panel title="Pérdidas reportadas por artículo y motivo">
-              {[...groupedReports].map(([key, group]) => (
-                <details className="loss-group" key={key}>
-                  <summary>
-                    <strong>
-                      {names.get(group.article) ?? group.article} · {group.reason}
-                    </strong>
-                    {' · '}
-                    {group.entries.length} {group.entries.length === 1 ? 'reporte' : 'reportes'}
-                  </summary>
-                  {group.entries.map((entry) =>
-                    entry.merma ? (
-                      renderEntry(entry)
-                    ) : (
-                      <Panel key={entry.id}>
-                        <Badge tone="orange">Pendiente de revisión</Badge>
-                        <p>
-                          {entry.reportedLoss!.description} · {entry.reportedLoss!.notes}
-                        </p>
-                        <ReportedLossTime loss={entry.reportedLoss!} />
-                      </Panel>
-                    ),
-                  )}
-                </details>
-              ))}
-            </Panel>
+      {!historical && (
+        <Panel title="Por resolver">
+          {suggestionError && (
+            <p className="form-error" role="alert">
+              {suggestionError}
+            </p>
           )}
-        </>
-      ) : (
-        <Empty title="Sin pérdidas en este filtro" />
-      )}
-      {!historical && (type === 'Todas' || type === 'Transporte') && (
-        <Panel title="Recepciones por revisar">
-          {state.receipts
-            .filter((r) => r.v4 && inLossPeriod(state, r.at))
-            .flatMap((r) =>
-              Object.keys(r.items)
-                .filter((article) => !receiptLineReview(state, r, article))
-                .map((article) => (
-                  <div className="list-row" key={r.id + article}>
-                    <div>
-                      <strong>{names.get(article) ?? article}</strong>
-                      <small>
-                        {date(r.at)} · Dañados {r.damaged[article] ?? 0} · Faltantes{' '}
-                        {r.missing?.[article] === 'lost'
-                          ? Math.max(0, (r.expected?.[article] ?? 0) - r.items[article])
-                          : 0}
-                      </small>
-                      <div className="button-row">
-                        {r.photos?.[article]?.map((id) => (
-                          <EvidenceButton key={id} id={id} />
-                        ))}
-                      </div>
-                    </div>
-                    <button
-                      className="button secondary"
-                      disabled={r.by === actor.id}
-                      onClick={() => setReceipt({ id: r.id, article })}
-                    >
-                      {r.by === actor.id ? 'Requiere otro admin' : 'Aceptar o corregir'}
-                    </button>
-                  </div>
-                )),
-            )}
+          {!pending.length && !receipts.length && !suggestions.length ? <Empty title="Todo al día" /> : null}
+          {pending.map((request) => row(request))}
+          {receipts.map((receipt) => (
+            <ReceiptReviewCard key={receipt.id} receipt={receipt} />
+          ))}
+          {suggestions.map(({ request, count, remaining, adjustment }) => (
+            <div className="notice info" key={request.id + count.id}>
+              <p>
+                <strong>
+                  Sobrante de {amountText(remaining)} · {itemName(request.merma!.article)}
+                </strong>
+              </p>
+              <p>
+                Pérdida del turno {turnLabel(state.shifts.find((item) => item.id === request.merma?.shiftId))}{' '}
+                · Sobrante del turno {turnLabel(state.shifts.find((item) => item.id === count.shiftId))} (
+                {date(count.cutoffAt ?? count.at)}). Vincular recupera la merma con el sobrante ya contado. El
+                inventario conserva su saldo.
+              </p>
+              {adjustment && (
+                <p>
+                  Posible origen · corrección de {amountText(adjustment.quantity)} el {date(adjustment.at)}.{' '}
+                  {state.audit.find((item) => item.eventId === adjustment.eventId)?.detail}
+                </p>
+              )}
+              <div className="button-row">
+                <button
+                  type="button"
+                  className="button secondary small"
+                  onClick={() => start(request, 'product', count.id)}
+                >
+                  Vincular a la pérdida
+                </button>
+                <button
+                  type="button"
+                  className="text-button"
+                  disabled={!!discarding}
+                  onClick={() => void discard(request, count.id)}
+                >
+                  {discarding === request.id + count.id ? 'Descartando…' : 'No es la misma'}
+                </button>
+                {adjustment && (
+                  <button
+                    type="button"
+                    className="text-button"
+                    onClick={() => start(request, 'undo_correction', count.id)}
+                  >
+                    Deshacer corrección
+                  </button>
+                )}
+              </div>
+            </div>
+          ))}
         </Panel>
       )}
+      <Panel title="Historial">
+        {history.size ? (
+          [...history.entries()].map(([week, requests]) => (
+            <details className="loss-group" key={week} open={historical || undefined}>
+              <summary>
+                Semana del {dayText(week)} al {dayText(addDays(week, 6))} · {requests.length}
+              </summary>
+              {requests.map((request) => row(request))}
+            </details>
+          ))
+        ) : (
+          <Empty title="Sin pérdidas en el historial" />
+        )}
+      </Panel>
+      <div className="stats-grid">
+        <Stat label="Pérdidas al costo" value={money(summary.cost)} />
+        <Stat label="Ventas perdidas" value={money(summary.sales)} />
+        <Stat label="Recuperado" value={money(summary.recovered)} />
+        <Stat label="Pérdida neta" value={money(summary.net)} />
+      </div>
+      {renderSummary(
+        'Por tipo',
+        (r) => lossOrigin(r.merma!),
+        (value) => value,
+      )}
+      {renderSummary('Por artículo', (r) => r.merma!.article, itemName)}
       {!historical && (
+        <div className="button-row">
+          <a href="#inventory?seccion=loss&informe=correcciones">Correcciones de bolsas y paquetes</a>
+          <a href="#inventory?seccion=loss&informe=reportadas">Pérdidas reportadas por artículo y motivo</a>
+          <a href="#inventory?seccion=loss&informe=diferencias">Lo que no cuadra</a>
+        </div>
+      )}
+      {filterOpen && (
+        <Modal title="Filtrar pérdidas" onClose={() => setFilterOpen(false)}>
+          <p>{OPERATING_DAY_LABEL}</p>
+          <FieldsForm
+            fields={[
+              { name: 'month', type: 'month', label: 'Mes operativo', value: month, required: true },
+              {
+                name: 'type',
+                type: 'select',
+                label: 'Tipo',
+                value: type || 'all',
+                options: [
+                  { value: 'all', label: 'Todos los tipos' },
+                  ...[
+                    'Faltante de conteo',
+                    'Daño reportado',
+                    'Daño o faltante de transporte',
+                    'Faltante de efectivo',
+                    'Diferencia de dulces',
+                  ].map((value) => ({ value, label: value })),
+                ],
+              },
+              {
+                name: 'status',
+                type: 'select',
+                label: 'Estado',
+                value: status || 'all',
+                options: [
+                  { value: 'all', label: 'Todos los estados' },
+                  { value: 'open', label: 'Por resolver' },
+                  { value: 'lost', label: 'Cerradas como pérdida' },
+                  { value: 'reconciled', label: 'Recuperadas' },
+                ],
+              },
+              {
+                name: 'article',
+                type: 'select',
+                label: 'Artículo',
+                value: article || 'all',
+                options: [
+                  { value: 'all', label: 'Todos los artículos' },
+                  { value: 'cash', label: 'Efectivo' },
+                  ...[...names].map(([value, label]) => ({ value, label })),
+                ],
+              },
+            ]}
+            submit="Aplicar filtros"
+            onCancel={() => setFilterOpen(false)}
+            onSubmit={async (values) => {
+              setMonth(values.month);
+              setType(values.type === 'all' ? '' : values.type);
+              setStatus(values.status === 'all' ? '' : values.status);
+              setArticle(values.article === 'all' ? '' : values.article);
+              setHistorical(false);
+              setFilterOpen(false);
+            }}
+          />
+        </Modal>
+      )}
+      {drilldown && (
+        <Modal title={drilldown.title} onClose={() => setDrilldown(undefined)}>
+          {entries.filter((r) => drilldown.ids.includes(r.id)).map((r) => row(r, false))}
+        </Modal>
+      )}
+      {liveDetails && (
+        <Modal title="Historia completa" onClose={() => setDetails(undefined)}>
+          <LossHistory request={liveDetails} />
+        </Modal>
+      )}
+      {liveSelected && loss && (
+        <Modal title="Conciliar pérdida" onClose={() => setSelected(undefined)}>
+          {kind !== 'undo_correction' && (
+            <label className="field">
+              Acción
+              <select
+                value={kind}
+                onChange={(event) => {
+                  setKind(event.target.value);
+                  setSurplus('');
+                }}
+              >
+                {actionOptions(liveSelected).map(([value, label]) => (
+                  <option key={value} value={value}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          {kind === 'product' && choices.length > 0 && (
+            <label className="field">
+              Vincular sobrante ya contado (opcional)
+              <select value={surplus} onChange={(event) => setSurplus(event.target.value)}>
+                <option value="">Sin vincular</option>
+                {choices.map(({ count, remaining }) => (
+                  <option key={count.id} value={count.id}>
+                    {date(count.at)} · {amountText(remaining)}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          <p>
+            {kind === 'product' &&
+              (surplus
+                ? 'La recuperación queda vinculada al conteo. Conserva el saldo de inventario.'
+                : 'Registra el producto que volvió al local.')}
+            {kind === 'empty' &&
+              'Devuelve el líquido y los dulces descontados. Conserva el costo del envase y cierra la pérdida.'}
+            {kind === 'served' &&
+              'Actualiza la valoración al precio con licor. Descuenta los componentes pendientes de conteo.'}
+            {kind === 'undo_correction' &&
+              'Revierte la corrección con un movimiento registrado y conserva los ajustes ya reflejados en el conteo.'}
+          </p>
+          <FieldsForm
+            key={kind + surplus}
+            fields={fields}
+            submit={kind === 'undo_correction' ? 'Confirmar corrección' : 'Guardar conciliación'}
+            onSubmit={async (values) => {
+              await app.run('v4', {
+                action: 'reconcile',
+                mermaId: liveSelected.id,
+                kind,
+                ...values,
+                ...(surplus && { surplusCountId: surplus }),
+                ...(kind === 'undo_correction' && { adjustmentId: selectedChoice?.adjustment?.id }),
+              });
+              setSelected(undefined);
+            }}
+          />
+        </Modal>
+      )}
+    </div>
+  );
+}
+
+export function InventoryLossReports() {
+  const { state } = useApp().data!;
+  const names = new Map(articles(state).map((item) => [item.id, item.name]));
+  const grouped = new Map<string, { title: string; requests: Request[] }>();
+  const add = (article: string, loss: NonNullable<Request['reportedLoss']>, request: Request) => {
+    const title = (names.get(article) ?? 'Artículo archivado') + ' · ' + (loss.reasonType ?? loss.reason);
+    const group = grouped.get(title) ?? { title, requests: [] };
+    group.requests.push(request);
+    grouped.set(title, group);
+  };
+  for (const request of state.requests) {
+    if (request.reportedLoss && request.status === 'pending')
+      for (const article of Object.keys(request.reportedLoss.components))
+        add(article, request.reportedLoss, request);
+    if (request.merma?.reportedLossId && currentMerma(state, request)) {
+      const source = state.requests.find((item) => item.id === request.merma!.reportedLossId)?.reportedLoss;
+      if (source) add(request.merma.article, source, request);
+    }
+  }
+  const corrections = state.stock
+    .filter(
+      (movement) =>
+        ['open_bag_void', 'open_candy_void', 'open_package_void'].includes(movement.reason) ||
+        (['open_bag', 'open_candy'].includes(movement.reason) &&
+          state.bags.some((bag) => bag.source === 'count' && bag.openedAt === movement.at)),
+    )
+    .filter((row) => /^(sealed_bag|candy_pack|package):/.test(row.article));
+  return (
+    <div className="page-stack">
+      <LiquidAlerts />
+      <PerformanceReport />
+      <div id="correcciones" tabIndex={-1}>
+        <Panel title="Correcciones de bolsas y paquetes">
+          {corrections.length ? (
+            <div className="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th scope="col">Fecha</th>
+                    <th scope="col">Artículo</th>
+                    <th scope="col">Cantidad</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {corrections.map((row) => (
+                    <tr key={row.id}>
+                      <td>{date(row.at)}</td>
+                      <td>{names.get(row.article)}</td>
+                      <td>{amountText(row.quantity)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <Empty title="Sin correcciones registradas" />
+          )}
+        </Panel>
+      </div>
+      <div id="reportadas" tabIndex={-1}>
+        <Panel title="Pérdidas reportadas por artículo y motivo">
+          {grouped.size ? (
+            [...grouped.values()].map((group) => (
+              <details className="loss-group" key={group.title}>
+                <summary>
+                  <strong>{group.title}</strong> · {group.requests.length}
+                </summary>
+                {group.requests.map((request) =>
+                  request.merma ? (
+                    <details key={request.id} className="loss-group">
+                      <summary>Historia completa</summary>
+                      <LossHistory request={request} />
+                    </details>
+                  ) : (
+                    <p key={request.id}>
+                      <Badge tone="orange">Pendiente de revisión</Badge> {request.reportedLoss!.description}
+                    </p>
+                  ),
+                )}
+              </details>
+            ))
+          ) : (
+            <Empty title="Sin pérdidas reportadas" />
+          )}
+        </Panel>
+      </div>
+      <div id="diferencias" tabIndex={-1}>
         <Panel title="Lo que no cuadra">
           <LiquidFortnightReport state={state} />
           {state.requests
             .filter((r) => r.merma?.type === 'Dulces' && currentMerma(state, r))
             .map((r) => (
               <p key={r.id}>
-                {names.get(r.merma!.article)} · {r.merma!.quantity} · {date(r.at)}
+                {names.get(r.merma!.article)} · {amountText(lostQuantity(r))} · {date(r.at)}
               </p>
             ))}
         </Panel>
-      )}
-      {selected && (
-        <Modal title="Conciliar pérdida" onClose={() => setSelected(undefined)}>
-          <label className="field">
-            Acción
-            <select value={kind} onChange={(e) => setKind(e.target.value)}>
-              {[
-                ['product', 'Recuperar producto'],
-                ['money', 'Recuperar dinero'],
-                ['loss', 'Cerrar como pérdida'],
-                ['reopen', 'Reabrir'],
-                ...(!m?.emptyCup && m?.article.startsWith('cup:')
-                  ? [['empty', 'Vaso vacío perdido o dañado']]
-                  : []),
-                ...(m && canReclassifyServedLoss(m) ? [['served', 'Corregir a vaso servido con licor']] : []),
-              ].map(([value, label]) => (
-                <option key={value} value={value}>
-                  {label}
-                </option>
-              ))}
-            </select>
-          </label>
-          <p>
-            {kind === 'product'
-              ? 'Úsalo cuando lo que faltó volvió al local. Vincula el sobrante si ya se contó.'
-              : kind === 'money'
-                ? 'Úsalo cuando alguien pagó lo faltante. El ingreso quedará en la cuenta elegida.'
-                : kind === 'loss'
-                  ? 'Úsalo cuando ya no se va a recuperar. Puedes reabrirlo después.'
-                  : kind === 'empty'
-                    ? 'Solo se perdió el envase. Se devuelven el líquido y los dulces atribuidos al vaso servido.'
-                    : 'La merma volverá a estar disponible para conciliaciones.'}
-          </p>
-          <FieldsForm
-            key={kind}
-            fields={fields}
-            onSubmit={async (values) => {
-              await app.run('v4', { action: 'reconcile', mermaId: selected.id, kind, ...values });
-              setSelected(undefined);
-            }}
-          />
-        </Modal>
-      )}
-      {receipt && (
-        <Modal title="Revisar mercancía" onClose={() => setReceipt(undefined)}>
-          <FieldsForm
-            fields={[
-              {
-                name: 'good',
-                label: 'Dañados que en realidad llegaron bien (0 acepta la merma)',
-                type: 'number',
-                value: 0,
-                min: 0,
-                max: state.receipts.find((r) => r.id === receipt.id)?.damaged[receipt.article] ?? 0,
-                required: true,
-              },
-              { name: 'notes', label: 'Nota de revisión', type: 'textarea', required: true },
-            ]}
-            onSubmit={async (values) => {
-              await app.run('v4', {
-                action: 'review_receipt',
-                receiptId: receipt.id,
-                article: receipt.article,
-                ...values,
-              });
-              setReceipt(undefined);
-            }}
-          />
-        </Modal>
-      )}
+      </div>
     </div>
   );
 }

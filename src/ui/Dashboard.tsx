@@ -258,7 +258,7 @@ export function Dashboard() {
             </span>
           </div>
           {state.settings[0].v4Enabled && (
-            <Panel title="Pérdidas del período al costo de compra">
+            <Panel title="Pérdidas del período">
               <div className="stats-grid">
                 <Stat label="Pérdidas al costo" value={money(data.lossCost)} />
                 <Stat label="Ventas perdidas (precio de venta)" value={money(data.lostSales)} />

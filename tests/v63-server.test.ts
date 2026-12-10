@@ -1,7 +1,12 @@
 import { beforeAll, beforeEach, afterEach, it, expect } from 'vitest';
 import { PgBackend } from './support/backend.ts';
 import { createGateway } from '../src/server/gateway.ts';
-import { applyCommand, stockBalances } from '../src/domain/engine.ts';
+import {
+  applyCommand,
+  shiftCountArticles,
+  stockBalances,
+  visibleClosingPreview,
+} from '../src/domain/engine.ts';
 import { counterChanges } from '../src/server/counter-state.ts';
 import { admin, other, cashier, ids, NOW, cmd, fixture } from './support/fixture.ts';
 import type { Actor, Command, State } from '../src/domain/types.ts';
@@ -103,6 +108,68 @@ async function requested(actor: Actor = cashier) {
   expect(result.status, JSON.stringify(result)).toBe('accepted');
   return { openingId: id, requestId: result.referenceId as string };
 }
+
+it('A-11 el gateway conserva apertura, caja e inventario si se intenta cerrar antes de contar', async () => {
+  const { state } = await store.load();
+  const shift = state.shifts[0];
+  shift.blindOpening = { status: 'pending', depth: 'simple' };
+  shift.visibleClosing = true;
+  await root.db.query('update public.shifts set data=$1 where id=$2', [shift, ids.shift]);
+  const issue = async (type: Command['type'], payload: Command['payload']) =>
+    send(
+      cashier,
+      {},
+      {
+        ...cmd(type, { shiftId: ids.shift, ...payload }, cashier, {
+          at: new Date(time + 1000).toISOString(),
+          configVersion: state.settings[0].version,
+        }),
+        branchId,
+      },
+    );
+
+  const blocked = await issue('submit_closing', {});
+  expect(blocked.status).not.toBe('accepted');
+  expect(blocked.message).toMatch(/Completa la apertura/);
+  const unchanged = (await store.load()).state;
+  expect(unchanged.shifts).toEqual(state.shifts);
+  expect(unchanged.stock).toEqual(state.stock);
+  expect(unchanged.payments).toEqual(state.payments);
+
+  const items = (kind: 'opening' | 'closing') =>
+    Object.fromEntries(
+      shiftCountArticles(state, shift, kind).map(({ id }) => [id, stockBalances(state)[id] ?? 0]),
+    );
+  const opened = await issue('submit_blind_count', {
+    kind: 'opening',
+    attempt: 1,
+    cash: shift.base,
+    items: items('opening'),
+  });
+  expect(opened.status).toBe('accepted');
+  expect((await send(cashier, { action: 'start_closing', shiftId: shift.id })).status).toBe('accepted');
+  const openedState = (await store.load()).state;
+  const preview = visibleClosingPreview(openedState, openedState.shifts[0]);
+  const count = await issue('submit_blind_count', {
+    kind: 'closing',
+    attempt: 1,
+    blind: true,
+    cash: shift.base,
+    items: preview.expectedItems,
+  });
+  expect(count.status).toBe('accepted');
+  expect(
+    await issue('submit_closing', {
+      countId: count.referenceId,
+      retained: shift.base,
+      sent: 0,
+      verified: true,
+      cashTotal: 0,
+      transferTotal: 0,
+    }),
+  ).toMatchObject({ status: 'accepted' });
+  expect((await store.load()).state.shifts[0].status).toBe('closed');
+});
 
 it('cajero offline, aprobación independiente y reintento pasan por API y PostgreSQL', async () => {
   const r = await requested(),

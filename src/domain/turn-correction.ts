@@ -19,6 +19,7 @@ import {
   addMerma,
   applyV4OrderCandy,
   servedCupLoss,
+  unmeasuredServedComponents,
   v4Move,
   v4Note,
   v4Notify,
@@ -53,9 +54,10 @@ export function canApproveTurnCorrection(
   );
 }
 
-function instrumentCount(state: State, count: Count, article: string) {
+function instrumentCount(state: State, count: Count, article: string, includeMorning = true) {
   const shift = state.shifts.find((item) => item.id === count.shiftId);
   if (
+    includeMorning &&
     article.startsWith('liquid:') &&
     count.morningReadings?.tanks.some((reading) => reading.flavorId === article.slice(7))
   )
@@ -81,10 +83,11 @@ function instrumentCount(state: State, count: Count, article: string) {
   );
 }
 
-export function inventoryCountedAfter(state: State, article: string, cutoff: string) {
+export function inventoryCountedAfter(state: State, article: string, cutoff: string, includeMorning = true) {
   return (
     state.counts.some(
-      (count) => (count.cutoffAt ?? count.at) > cutoff && instrumentCount(state, count, article),
+      (count) =>
+        (count.cutoffAt ?? count.at) > cutoff && instrumentCount(state, count, article, includeMorning),
     ) ||
     (article.startsWith('liquid:') &&
       state.requests.some((request) => {
@@ -315,33 +318,30 @@ function writeTurnCorrection(ctx: V4Context, proposal: ClosingProposal, original
       for (const id of Object.keys(loss?.components ?? {})) affected.add(id);
       const unitCost = loss?.unitCost ?? (article === 'cash' ? 1 : componentCost(state, article, cutoff));
       const saleValue = loss?.saleValue ?? (article === 'cash' ? 1 : 0);
-      const deductedComponents = Object.fromEntries(
-        Object.entries(loss?.components ?? {}).filter(
-          ([id]) => !covered(id) && !(original.machineLevels && id.startsWith('liquid:')),
-        ),
-      );
+      const deductedComponents = unmeasuredServedComponents(before, original, loss?.components ?? {}, cutoff);
       for (const [id, amount] of Object.entries(deductedComponents)) {
         v4Move(ctx, id, -amount, 'merma_served', proposal.id, article);
         servedDeltas[id] = (servedDeltas[id] ?? 0) - amount;
       }
       const closed = !!finding?.closed;
-      addMerma(ctx, {
-        type: article === 'cash' ? 'Efectivo' : 'Cierre',
-        article,
-        quantity: -delta,
-        unitCost: unitCost ?? 0,
-        saleValue,
-        costMissing: loss?.costMissing ?? unitCost === null,
-        shiftId: shift.id,
-        sourceId: proposal.id,
-        posterior: proposal.posterior,
-        ...(loss && { components: loss.components, deductedComponents }),
-      });
-      if (closed) {
-        const loss = state.requests.at(-1)!.merma!;
-        loss.state = 'lost';
-        loss.history.push({ by: actor.id, at, notes: 'Cerrada porque no se puede recuperar.' });
-      }
+      addMerma(
+        ctx,
+        {
+          type: article === 'cash' ? 'Efectivo' : 'Cierre',
+          article,
+          quantity: -delta,
+          unitCost: unitCost ?? 0,
+          saleValue,
+          saleBasis: loss?.saleBasis,
+          accountingAt: cutoff,
+          costMissing: loss?.costMissing ?? unitCost === null,
+          shiftId: shift.id,
+          sourceId: proposal.id,
+          posterior: proposal.posterior,
+          ...(loss && { components: loss.components, deductedComponents, costBreakdown: loss.costBreakdown }),
+        },
+        closed ? proposal.notes : undefined,
+      );
       losses.push({
         article,
         quantity: -delta,
@@ -367,7 +367,7 @@ function writeTurnCorrection(ctx: V4Context, proposal: ClosingProposal, original
         at,
         kind: 'surplus',
         quantity: Math.min(remaining, delta),
-        amount: 0,
+        amount: Math.min(remaining, delta) * loss.unitCost,
         notes: proposal.notes,
         from: proposal.id,
       });

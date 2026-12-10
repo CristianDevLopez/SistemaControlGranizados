@@ -10,7 +10,9 @@ import { inventoryCountedAfter } from '../domain/turn-correction.ts';
 import { pendingCashExpenses } from '../domain/engine.ts';
 import { articles } from '../domain/engine.ts';
 import { closingProposal } from '../domain/v4-closing.ts';
-import { servedCupLoss } from '../domain/v4-runtime.ts';
+import { servedCupLoss, unmeasuredServedComponents } from '../domain/v4-runtime.ts';
+import { coverTurnShortage, currentMerma, lossOrigin, mermaDate } from '../domain/mermas.ts';
+import { openLoss } from '../domain/loss-surplus.ts';
 import { TurnCorrectionButton, TurnCorrectionSummary } from './TurnCorrection.tsx';
 import { ShiftAuthorization } from './ShiftAuthorization.tsx';
 import { canApproveTurnCorrection } from '../domain/turn-correction.ts';
@@ -47,6 +49,7 @@ export function V4Closing({
   const servedLoss =
     form?.kind === 'posterior' &&
     servedCupLoss(state, employee, posteriorArticle, -posteriorDelta, shift.closedAt ?? employee.at);
+  const [recoverable, setRecoverable] = useState<Record<string, boolean>>({});
   const [previewId] = useState(() => crypto.randomUUID());
   const latest = shift.v4Reviews?.at(-1);
   const submitted = shift.status === 'closed' && !shift.closingArchive;
@@ -92,6 +95,12 @@ export function V4Closing({
     cashCorrection && cashCorrection.at > (latest?.at ?? employee.at)
       ? { ...baseDisplay, expectedCash: cashCorrection.expected, difference: cashCorrection.difference }
       : baseDisplay;
+  const shortages = Object.entries({ ...display.differences, cash: display.difference ?? 0 }).filter(
+    ([, delta]) => delta < 0,
+  );
+  const posteriorDeductions = servedLoss
+    ? unmeasuredServedComponents(state, employee, servedLoss.components, shift.closedAt ?? employee.at)
+    : {};
   const attempts = (shift.blindClosing?.countIds ?? []).flatMap((id) => {
     const count = state.counts.find((item) => item.id === id && !item.revisesId);
     return count ? [count] : [];
@@ -167,16 +176,20 @@ export function V4Closing({
     setBusy(true);
     setError('');
     try {
-      await app.run('v4', {
+      const result = await app.run('v4', {
         ...payload,
         notes,
         adjust,
+        recoverable: Object.fromEntries(
+          shortages.map(([article]) => [article, recoverable[article] !== false]),
+        ),
         expectedPreview: { cash: display.expectedCash, items: display.expectedItems },
       });
       setCorrections([]);
       setItems({});
       setCash('');
-      app.toast('Cierre confirmado.');
+      setRecoverable({});
+      app.toast(result.message);
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -586,6 +599,21 @@ export function V4Closing({
               </button>
             </div>
           ))}
+          {shortages.map(([article]) => (
+            <label className="field" key={'recoverable:' + article}>
+              ¿Se puede recuperar el faltante de {names.get(article) ?? 'efectivo'}?
+              <select
+                value={recoverable[article] === false ? 'no' : 'yes'}
+                onChange={(event) => {
+                  const value = event.target.value === 'yes';
+                  setRecoverable((current) => ({ ...current, [article]: value }));
+                }}
+              >
+                <option value="yes">Sí</option>
+                <option value="no">No se puede recuperar</option>
+              </select>
+            </label>
+          ))}
           <label className="field">
             Nota del admin
             <textarea maxLength={1500} value={notes} onChange={(e) => setNotes(e.target.value)} />
@@ -677,14 +705,7 @@ export function V4Closing({
                   name: 'mermaId',
                   label: 'Merma que concilia este sobrante (opcional)',
                   type: 'select',
-                  options: state.requests
-                    .filter(
-                      (r) => r.merma && !r.merma.superseded && ['open', 'partial'].includes(r.merma.state),
-                    )
-                    .map((r) => ({
-                      value: r.id,
-                      label: r.notes + ' · ' + (names.get(r.merma!.article) ?? r.merma!.article),
-                    })),
+                  options: [],
                 },
               ]);
             }}
@@ -706,6 +727,12 @@ export function V4Closing({
           {Object.entries(latest.findings ?? {}).flatMap(([article, delta]) => {
             const cutoff = shift.closedAt ?? latest.count.at;
             const served = servedCupLoss(state, latest.count, article, -delta, cutoff);
+            const deducted = unmeasuredServedComponents(
+              state,
+              latest.count,
+              served?.components ?? {},
+              cutoff,
+            );
             return [
               ...(latest.adjustToday && article !== 'cash' && !inventoryCountedAfter(state, article, cutoff)
                 ? [
@@ -717,10 +744,9 @@ export function V4Closing({
               ...Object.entries(served?.components ?? {}).map(([component, amount]) => (
                 <p key={article + component}>
                   {names.get(component) ?? component} ·{' '}
-                  {inventoryCountedAfter(state, component, cutoff) ||
-                  (latest.count.machineLevels && component.startsWith('liquid:'))
-                    ? 'Medido en un conteo'
-                    : `Sale ${amount.toLocaleString('es-CO', { maximumFractionDigits: 2 })}`}
+                  {deducted[component]
+                    ? `Sale ${amount.toLocaleString('es-CO', { maximumFractionDigits: 2 })}`
+                    : 'Ya contado'}
                 </p>
               )),
             ];
@@ -742,13 +768,14 @@ export function V4Closing({
                   fields={[fieldNote]}
                   submit="Aprobar propuesta"
                   onSubmit={async (values) => {
-                    await app.run('v4', {
+                    const result = await app.run('v4', {
                       action: 'closing_resolve',
                       shiftId: shift.id,
                       proposalId: latest.id,
                       approve: true,
                       ...values,
                     });
+                    app.toast(result.message);
                   }}
                 />
               )}
@@ -811,16 +838,30 @@ export function V4Closing({
       {form && (
         <Modal title={form.title} onClose={() => setForm(undefined)}>
           <FieldsForm
-            fields={form.fields.map((f) => {
-              if (form.kind !== 'posterior') return f;
-              const required =
-                ['article', 'delta'].includes(f.name) && posteriorPackageHints.length > 0
-                  ? !!posteriorArticle && f.name === 'delta'
-                  : f.required;
-              return f.name === 'delta' && posteriorArticle === 'cash'
-                ? { ...f, required, type: 'money', allowNegative: true }
-                : { ...f, required };
-            })}
+            fields={form.fields
+              .filter((f) => f.name !== 'mermaId' || posteriorDelta > 0)
+              .map((f) => {
+                if (form.kind !== 'posterior') return f;
+                if (f.name === 'mermaId')
+                  return {
+                    ...f,
+                    options: state.requests
+                      .filter(
+                        (r) => r.merma?.article === posteriorArticle && openLoss(r) && currentMerma(state, r),
+                      )
+                      .map((r) => ({
+                        value: r.id,
+                        label: `${lossOrigin(r.merma!)} · ${names.get(posteriorArticle) ?? 'Efectivo'} · ${date(mermaDate(state, r))} · ${posteriorArticle === 'cash' ? money(r.merma!.quantity) : `${r.merma!.quantity} unidades`}`,
+                      })),
+                  };
+                const required =
+                  ['article', 'delta'].includes(f.name) && posteriorPackageHints.length > 0
+                    ? !!posteriorArticle && f.name === 'delta'
+                    : f.required;
+                return f.name === 'delta' && posteriorArticle === 'cash'
+                  ? { ...f, required, type: 'money', allowNegative: true }
+                  : { ...f, required };
+              })}
             onValuesChange={(v) => {
               setPosteriorArticle(v.article ?? '');
               setPosteriorDelta(Number(v.delta) || 0);
@@ -833,7 +874,11 @@ export function V4Closing({
                   ...values,
                   findings:
                     values.article && values.delta ? { [String(values.article)]: Number(values.delta) } : {},
-                  reconcileTo: values.mermaId ? { [String(values.article)]: values.mermaId } : {},
+                  reconcileTo:
+                    posteriorDelta > 0 &&
+                    state.requests.some((r) => r.id === values.mermaId && r.merma?.article === values.article)
+                      ? { [String(values.article)]: values.mermaId }
+                      : {},
                   ...(posteriorPackageHints.length > 0 && { packageHintIds: posteriorPackageHints }),
                 });
               else if (form.kind === 'reject')
@@ -889,11 +934,43 @@ export function V4Closing({
                 Pérdida de {-posteriorDelta} {posteriorDelta === -1 ? 'vaso servido' : 'vasos servidos'} de{' '}
                 {servedLoss.size.name} con licor · costo {money(servedLoss.unitCost * -posteriorDelta)} ·
                 venta {money(servedLoss.saleValue * -posteriorDelta)}.
-                {servedLoss.flavorCount > 0 &&
-                  ` Se descuentan ${(servedLoss.ouncesPerFlavor * -posteriorDelta).toLocaleString('es-CO')} oz de cada sabor sin una lectura posterior.`}
-                {servedLoss.hasCandy && ' Se descuentan los dulces de la receta.'}
+                {Object.entries(servedLoss.components).map(([article, amount]) => (
+                  <span key={article} className="loss-preview-line">
+                    {posteriorDeductions[article]
+                      ? `Se descuentan ${amount.toLocaleString('es-CO', { maximumFractionDigits: 2 })}`
+                      : 'Ya contado'}{' '}
+                    · {names.get(article) ?? article}
+                  </span>
+                ))}
               </p>
             )}
+            {form.kind === 'posterior' &&
+              packageHints
+                .filter(
+                  (hint) =>
+                    posteriorPackageHints.includes(hint.sizeId) &&
+                    hint.residualCups < 0 &&
+                    (posteriorArticle !== 'cup:' + hint.sizeId || !posteriorDelta),
+                )
+                .map((hint) => {
+                  const article = 'cup:' + hint.sizeId;
+                  const quantity = coverTurnShortage(state, shift.id, article, -hint.residualCups).uncovered;
+                  const loss = servedCupLoss(
+                    state,
+                    employee,
+                    article,
+                    quantity,
+                    shift.closedAt ?? employee.at,
+                  );
+                  return (
+                    loss && (
+                      <p className="notice info" key={hint.sizeId}>
+                        Pérdida de {quantity} · {loss.size.name} servido con licor · venta{' '}
+                        {money(loss.saleValue * quantity)} · costo {money(loss.unitCost * quantity)}.
+                      </p>
+                    )
+                  );
+                })}
           </FieldsForm>
         </Modal>
       )}

@@ -1,4 +1,5 @@
 import { expenseCustodianId } from './access.ts';
+import { expensePaymentAssignee } from './expense-payment.ts';
 import {
   isExpenseCorrection,
   planExpenseCorrection,
@@ -118,15 +119,37 @@ export function reviewInbox(state: State, actor: Actor, profiles: Profile[], ent
         'Aprobar la liquidación y registrar su pago',
         admins.filter((id) => payrollReviewAllowed(state, entry.item, id)),
       );
-    if (entry.source === 'expense')
+    if (entry.source === 'expense') {
+      const assignee = expensePaymentAssignee(entry.item);
+      const reviewsCost =
+        entry.item.status === 'pending'
+          ? admins.filter((id) => id !== expenseCustodianId(state, entry.item))
+          : [];
+      const confirm = entry.item.payment?.status === 'pending_confirmation';
       return task(
         entry,
-        'Gasto · ' + entry.item.category,
-        'Revisar y aprobar el gasto',
-        admins.filter((id) => id !== expenseCustodianId(state, entry.item)),
+        assignee === actor.id
+          ? confirm
+            ? 'Confirmar pago'
+            : 'Registrar pago'
+          : 'Gasto · ' + entry.item.category,
+        assignee === actor.id
+          ? confirm
+            ? 'Confirmar si salió de tu cuenta'
+            : 'Elegir cómo se pagó'
+          : 'Revisar y aprobar el costo',
+        [...new Set([...reviewsCost, ...(assignee ? [assignee] : [])])],
       );
+    }
     if (entry.source === 'shipment')
       return task(entry, 'Recibir mercancía', 'Registrar lo que llegó', admins);
+    if (entry.source === 'receipt')
+      return task(
+        entry,
+        'Recepción con novedades',
+        'Revisar el daño o la entrega pendiente',
+        admins.filter((id) => id !== entry.item.by),
+      );
     if (entry.source === 'sale_transfer')
       return task(
         entry,

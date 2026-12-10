@@ -59,3 +59,39 @@ it('incluye el cuadre por cuenta y sus diferencias originales en la exportación
   expect(counts).toContain('Cuenta de prueba');
   expect(counts).toContain('""' + key + '"":1000');
 });
+
+it('E-17 conserva la fecha de Colombia del arqueo después de medianoche UTC', () => {
+  const at = '2026-10-24T00:10:00.000Z';
+  const state = fixture();
+  state.counts.push({
+    id: crypto.randomUUID(),
+    by: ids.cashier,
+    kind: 'audit',
+    at,
+    shiftId: ids.shift,
+    items: {},
+    differences: {},
+    notes: '',
+    tankReadings: [
+      {
+        machineId: ids.flavor,
+        flavorId: ids.flavor,
+        zoneId: 'raya',
+        liters: 2,
+        ounces: 67.6,
+        uncertaintyOunces: 1,
+        marksVersion: 'calibración de prueba',
+        capacityLiters: 8,
+        belowMinimum: false,
+      },
+    ],
+  });
+  const files = unzipSync(exportZip({ state, profiles: [], devices: [], exportedAt: at, schemaVersion: 1 }));
+  const counts = strFromU8(files['counts.csv']);
+  expect(counts).toContain('"atColombia"');
+  expect(counts).toContain('2026-10-23T19:10:00-05:00');
+  expect(counts).toContain(at);
+  const tanks = strFromU8(files['lecturas_tanques.csv']);
+  expect(tanks).toContain('"fecha","fecha_utc"');
+  expect(tanks).toContain(`"2026-10-23T19:10:00-05:00","${at}"`);
+});

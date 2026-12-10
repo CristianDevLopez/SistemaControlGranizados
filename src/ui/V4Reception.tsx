@@ -1,8 +1,9 @@
 import { useState } from 'react';
 import { articles } from '../domain/engine.ts';
 import { candies } from '../domain/v4-catalog.ts';
-import { purchaseAdjustmentCompensations } from '../domain/expense-correction.ts';
 import { PurchaseAdjustmentHistory } from './PurchaseAdjustmentHistory.tsx';
+import { ReceiptAdjustmentChoice } from './ReceiptAdjustmentChoice.tsx';
+import { receiptReviewLabel } from '../domain/receipt-review.ts';
 import { remainingShipmentQuantity } from '../domain/v4-runtime.ts';
 import type { Shipment } from '../domain/types.ts';
 import { useApp } from '../lib/store.tsx';
@@ -25,7 +26,7 @@ export function V4Reception({
     { state, actor } = app.data!;
   const [shipment, setShipment] = useState(initialShipment);
   const [lines, setLines] = useState(() => emptyLines(initialShipment));
-  const [undoAdjustment, setUndoAdjustment] = useState(true);
+  const [undoAdjustment, setUndoAdjustment] = useState(false);
   const [notes, setNotes] = useState(''),
     [error, setError] = useState(''),
     [busy, setBusy] = useState(false),
@@ -42,14 +43,22 @@ export function V4Reception({
     setShipment(undefined);
     onClose?.();
   };
-  const adjustments = shipment
-    ? purchaseAdjustmentCompensations(
-        state,
-        Object.entries(lines).map(([article, line]) => ({ article, quantity: line.good, at: shipment.at })),
+  const movements = shipment
+    ? Object.entries(lines).flatMap(([article, line]) =>
+        line.good > 0
+          ? [
+              {
+                article,
+                quantity: line.good * (candies(state).find((c) => c.id === article)?.perBag ?? 1),
+                at: shipment.at,
+              },
+            ]
+          : [],
       )
     : [];
   const change = (id: string, value: Partial<Line>) => {
     setLines((current) => ({ ...current, [id]: { ...current[id], ...value } }));
+    if (value.good !== undefined) setUndoAdjustment(false);
     setConfirm(false);
   };
   const totals = shipment?.items.reduce(
@@ -84,7 +93,7 @@ export function V4Reception({
                   onClick={() => {
                     setShipment(s);
                     setLines(emptyLines(s));
-                    setUndoAdjustment(true);
+                    setUndoAdjustment(false);
                     setError('');
                     setNotes('');
                     setConfirm(false);
@@ -98,6 +107,26 @@ export function V4Reception({
             <Empty title="Sin envíos en camino" />
           )}
         </Panel>
+      )}
+      {!initialShipment && actor.role === 'admin' && (
+        <details className="notice">
+          <summary>Recepciones revisadas sin novedades</summary>
+          {state.receipts
+            .filter(
+              (receipt) =>
+                receiptReviewLabel(receipt) &&
+                state.shipments.some(
+                  (shipment) => shipment.id === receipt.shipmentId && shipment.status !== 'voided',
+                ),
+            )
+            .toReversed()
+            .map((receipt) => (
+              <p key={receipt.id}>
+                <a href={'#purchases?compra=' + receipt.shipmentId}>{date(receipt.at)}</a> ·{' '}
+                {receiptReviewLabel(receipt)}
+              </p>
+            ))}
+        </details>
       )}
       {!initialShipment &&
         actor.role === 'admin' &&
@@ -151,7 +180,7 @@ export function V4Reception({
                   shipmentId: shipment.id,
                   lines: payload,
                   notes,
-                  undoAdjustment: undoAdjustment && adjustments.length > 0,
+                  undoAdjustment,
                 });
                 close();
                 app.toast(result.message);
@@ -253,16 +282,15 @@ export function V4Reception({
             <p role="status">
               Llegaron bien {totals?.good} · Dañados {totals?.damaged} · Faltan {totals?.missing}
             </p>
-            {adjustments.length > 0 && (
-              <label>
-                <input
-                  type="checkbox"
-                  checked={undoAdjustment}
-                  onChange={(event) => setUndoAdjustment(event.target.checked)}
-                />
-                Deshacer ese ajuste
-              </label>
-            )}
+            <ReceiptAdjustmentChoice
+              state={state}
+              movements={movements}
+              checked={undoAdjustment}
+              onChange={(value) => {
+                setUndoAdjustment(value);
+                setConfirm(false);
+              }}
+            />
             <button className="button primary" disabled={busy}>
               {busy ? 'Guardando…' : confirm ? 'Confirmar recepción' : 'Revisar resumen'}
             </button>

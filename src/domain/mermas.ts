@@ -13,6 +13,7 @@ export function inLossPeriod(state: State, at: string) {
 export function mermaDate(state: State, request: Request): string {
   const m = request.merma;
   if (!m) return request.at;
+  if (m.accountingAt) return m.accountingAt;
   const payment = m.paymentId && state.payments.find((item) => item.id === m.paymentId);
   if (payment) return payment.at;
   const count = state.counts.find((c) => c.id === m.sourceId);
@@ -52,9 +53,25 @@ export function lostSaleValue(request: Request) {
 
 export function canReclassifyServedLoss(loss: Merma) {
   return (
+    loss.type === 'Cierre' &&
+    !loss.reportedLossId &&
+    !loss.orderId &&
     loss.article.startsWith('cup:') &&
-    (loss.emptyCup || !Object.keys(loss.components ?? {}).length || loss.saleValue <= 0)
+    loss.saleValue === 0 &&
+    (loss.emptyCup || !Object.keys(loss.components ?? {}).length)
   );
+}
+
+export function lossOrigin(loss: Merma) {
+  if (loss.article === 'cash') return 'Faltante de efectivo';
+  return {
+    Cierre: 'Faltante de conteo',
+    Efectivo: 'Faltante de efectivo',
+    Transporte: 'Daño o faltante de transporte',
+    Daños: 'Daño reportado',
+    Dulces: 'Diferencia de dulces',
+    Reportadas: 'Daño reportado',
+  }[loss.type];
 }
 
 export function turnLosses(state: State, shiftId: string, article: string) {
@@ -81,4 +98,38 @@ export function coverTurnShortage(state: State, shiftId: string, article: string
     if (!uncovered) break;
   }
   return { links, uncovered };
+}
+
+export function resolvePackageLoss(
+  state: State,
+  shiftId: string,
+  article: string,
+  packages: number,
+  openingId: string,
+  by: string,
+  at: string,
+) {
+  let remaining = packages;
+  for (const request of turnLosses(state, shiftId, article)) {
+    const loss = request.merma!;
+    if (loss.state !== 'open' && loss.state !== 'partial') continue;
+    const available = loss.quantity - loss.recoveries.reduce((sum, entry) => sum + entry.quantity, 0);
+    const quantity = Math.min(remaining, available);
+    if (quantity <= 0) continue;
+    const notes = 'El paquete se había abierto en el turno. Se explicó el faltante de paquetes.';
+    loss.recoveries.push({
+      id: `${openingId}:${request.id}`,
+      at,
+      by,
+      kind: 'surplus',
+      quantity,
+      amount: quantity * loss.unitCost,
+      notes,
+      from: openingId,
+    });
+    loss.state = quantity === available ? 'reconciled' : 'partial';
+    loss.history.push({ at, by, notes });
+    remaining -= quantity;
+    if (!remaining) break;
+  }
 }

@@ -25,6 +25,60 @@ import {
   order,
   countedItems,
 } from './support/fixture.ts';
+
+it('E-04 verifica solo transferencias pendientes anteriores a la fecha de Colombia', () => {
+  const state = fixture();
+  const transfer = {
+    orderId: crypto.randomUUID(),
+    shiftId: ids.shift,
+    cashierId: cashier.id,
+    amount: 10000,
+    type: 'cash' as const,
+    method: 'transfer' as const,
+    accountId: ids.location,
+  };
+  const prior = {
+    ...transfer,
+    id: crypto.randomUUID(),
+    eventId: crypto.randomUUID(),
+    at: '2026-10-23T04:59:00Z',
+  };
+  const current = {
+    ...transfer,
+    id: crypto.randomUUID(),
+    eventId: crypto.randomUUID(),
+    at: '2026-10-23T05:00:00Z',
+  };
+  state.payments.push(prior, current);
+  const payload = { action: 'verify_transfers_before', before: '2026-10-23', notes: 'Revisión de extracto' };
+  expect(() => run(state, 'review_shift', payload, cashier)).toThrow();
+  const approved = run(state, 'review_shift', payload, admin).state;
+  expect(approved.shifts[0].operationsReview?.verifiedTransfers).toEqual({
+    [prior.id]: { by: admin.id, at: NOW, notes: payload.notes },
+  });
+  const repeated = run(approved, 'review_shift', payload, admin).state;
+  expect(repeated.shifts[0].operationsReview).toEqual(approved.shifts[0].operationsReview);
+});
+
+it('B-12 muestra al cajero solo los proveedores activos y sus datos de compra', () => {
+  const state = fixture();
+  const supplier = {
+    id: crypto.randomUUID(),
+    name: 'Proveedor de prueba',
+    city: 'Tarazá' as const,
+    categories: ['Vasos'],
+    phone: '5550100',
+  };
+  state.settings[0].purchase = {
+    suppliers: [supplier, { ...supplier, id: crypto.randomUUID(), name: 'Archivado', active: false }],
+  };
+  expect(redactState(state, cashier, NOW).settings[0].purchase?.suppliers).toEqual([
+    { id: supplier.id, name: supplier.name, city: supplier.city, categories: supplier.categories },
+  ]);
+  expect(redactState(state, support, NOW).settings[0].purchase).toBeUndefined();
+  expect(redactState(state, admin, NOW).settings[0].purchase?.suppliers?.[0].phone).toBe(supplier.phone);
+});
+
 const promo = (extra: Partial<Promotion> = {}): Promotion => ({
   id: crypto.randomUUID(),
   name: 'Prueba',
