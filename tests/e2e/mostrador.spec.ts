@@ -1,3 +1,4 @@
+import { signInCashierOffline, signInCashierWithPin } from '../support/offline-terminal.ts';
 import { test, expect, type APIRequestContext, type Page } from '@playwright/test';
 import type { CommandType, Snapshot } from '../../src/domain/types.ts';
 import { cashier, cmd, ids } from '../support/fixture.ts';
@@ -11,31 +12,8 @@ async function enter(page: Page, admin = false) {
     await page.getByLabel('Correo electrónico').fill('admin@test.invalid');
     await page.getByLabel('Contraseña', { exact: true }).fill('test-password-only');
   } else {
-    await expect(page.getByLabel('Usuario', { exact: true })).toBeVisible();
-    await page.evaluate(async () => {
-      const response = await fetch('http://127.0.0.1:5180/dexter/test-login', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ email: 'caja@test.invalid' }),
-        }),
-        data = await response.json();
-      await new Promise<void>((resolve, reject) => {
-        const opening = indexedDB.open('dexter-v1');
-        opening.onerror = () => reject(opening.error);
-        opening.onsuccess = () => {
-          const db = opening.result,
-            tx = db.transaction('meta', 'readwrite');
-          tx.objectStore('meta').put({ key: 'device', value: data.device });
-          tx.oncomplete = () => {
-            db.close();
-            resolve();
-          };
-          tx.onerror = () => reject(tx.error);
-        };
-      });
-    });
-    await page.getByLabel('Usuario', { exact: true }).fill('caja');
-    await page.getByLabel('PIN', { exact: true }).fill('123456');
+    await signInCashierWithPin(page);
+    return;
   }
   await page.getByRole('button', { name: 'Continuar', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Hagamos un gran día.' })).toBeVisible();
@@ -192,6 +170,9 @@ test('la caja avisa cuando se acaban los vasos y registra un paquete en un toque
   await expect(page.getByRole('button').filter({ hasText: 'Sabor de prueba con licor' })).toBeEnabled();
   await open.click();
   await expect(open).toHaveCount(0);
+  await expect
+    .poll(async () => (await cashierCommands(request)).state.packages.length)
+    .toBe(before.state.packages.length + 1);
   const after = await cashierCommands(request);
   expect(after.state.packages).toHaveLength(before.state.packages.length + 1);
   expect(after.state.packages.at(-1)).toMatchObject({ sizeId: size.id });
@@ -591,10 +572,7 @@ test('la PWA sobrevive una recarga sin internet y sincroniza un combinado sin du
   await expect(page.getByText('Venta guardada en este equipo, pendiente de sincronizar')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Estado de sincronización' })).toContainText('pendientes');
   await page.reload();
-  await page.getByRole('button', { name: 'Entrar sin conexión', exact: true }).click();
-  await page.getByLabel('PIN de este equipo').fill('123456');
-  await page.getByRole('button', { name: 'Continuar', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'Hagamos un gran día.' })).toBeVisible();
+  await signInCashierOffline(page);
   await expect(page.getByRole('button', { name: 'Estado de sincronización' })).toContainText('pendientes');
   await context.setOffline(false);
   await page.getByRole('button', { name: 'Estado de sincronización' }).click();

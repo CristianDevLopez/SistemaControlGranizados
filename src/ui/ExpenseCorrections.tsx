@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { PurchaseAdjustmentHistory } from './PurchaseAdjustmentHistory.tsx';
 import { createPortal } from 'react-dom';
 import {
   canEditPurchaseItems,
@@ -6,6 +7,11 @@ import {
   expenseCorrectionLabels,
   expenseCountEffects,
   expenseMoneyEffects,
+  expenseStockChanges,
+  canChooseExpenseInventoryTiming,
+  negativePurchaseBalances,
+  purchaseAdjustmentCompensations,
+  purchaseLineAmount,
   hasExpenseInventoryChange,
   isExpenseCorrection,
   planExpenseCorrection,
@@ -32,6 +38,7 @@ import {
 } from './components.tsx';
 import { EvidenceButton } from './EvidenceButton.tsx';
 import { PurchaseForm, purchaseCategoryField, purchaseInventoryText } from './PurchaseForm.tsx';
+import { remainingMerchandise } from './Merchandise.tsx';
 
 type Target = { expense?: Expense; shipment?: Shipment };
 
@@ -79,8 +86,7 @@ function SnapshotDetails({ title, value }: { title: string; value: Snapshot }) {
         : expense?.source === 'personal'
           ? 'Bolsillo de administrador'
           : 'Pago sin registrar';
-  const amount =
-    expense?.amount ?? purchase!.items.reduce((sum, line) => sum + line.quantity * line.unitCost, 0);
+  const amount = expense?.amount ?? purchase!.items.reduce((sum, line) => sum + purchaseLineAmount(line), 0);
   return (
     <div>
       <strong>{title}</strong>
@@ -112,7 +118,7 @@ function SnapshotDetails({ title, value }: { title: string; value: Snapshot }) {
       {item.evidenceId && <EvidenceButton id={item.evidenceId} />}
       {purchase?.items.map((line) => (
         <p key={line.article}>
-          {names.get(line.article) ?? line.article} · {line.quantity} × {money(line.unitCost)}
+          {names.get(line.article) ?? line.article} · {line.quantity} · {money(purchaseLineAmount(line))}
         </p>
       ))}
       {Object.entries(value.inventory ?? {})
@@ -127,10 +133,26 @@ function SnapshotDetails({ title, value }: { title: string; value: Snapshot }) {
   );
 }
 
-function PreviewDetails({ plan }: { plan: ReturnType<typeof planExpenseCorrection> }) {
+function PreviewDetails({
+  plan,
+  timing = 'original',
+}: {
+  plan: ReturnType<typeof planExpenseCorrection>;
+  timing?: ExpenseInventoryTiming;
+}) {
   const { state } = useApp().data!;
+  const now = new Date().toISOString();
+  const moves = expenseStockChanges(plan, timing, now);
+  const outgoing = moves
+    .filter((row) => row.quantity < 0)
+    .map((row) => ({ ...row, quantity: -row.quantity }));
+  const waiting =
+    plan.nextPurchase && ['in_transit', 'partial'].includes(plan.nextPurchase.status)
+      ? remainingMerchandise(state, plan.nextPurchase)
+      : [];
   return (
     <>
+      <strong>Qué pasa al aprobar</strong>
       <SnapshotDetails title="Antes" value={readSnapshot(plan.before)} />
       <SnapshotDetails title="Después" value={readSnapshot(plan.after)} />
       {!!plan.incoming.length && (
@@ -138,6 +160,22 @@ function PreviewDetails({ plan }: { plan: ReturnType<typeof planExpenseCorrectio
           <strong>Entran al inventario</strong> · {purchaseInventoryText(state, plan.incoming)}
         </p>
       )}
+      {outgoing.length > 0 && <p>Salen del inventario · {purchaseInventoryText(state, outgoing)}</p>}
+      {waiting.length > 0 && <p>Todavía no ha llegado · {purchaseInventoryText(state, waiting)}</p>}
+      {plan.receptionDates.length > 1 &&
+        moves
+          .filter((row) => row.quantity > 0)
+          .map((row) => (
+            <p key={row.article + row.at}>
+              {date(row.at)} · {purchaseInventoryText(state, [row])}
+            </p>
+          ))}
+      {negativePurchaseBalances(state, plan, timing, now).map((row) => (
+        <p className="notice warning" key={row.article}>
+          {articles(state).find((item) => item.id === row.article)?.name ?? row.article} queda en{' '}
+          {row.balance} desde {date(row.at)}.
+        </p>
+      ))}
       <p>Mes contable {plan.businessDate.slice(0, 7)}</p>
       {expenseMoneyEffects(state, plan).map((effect) => (
         <p key={effect.id}>
@@ -179,6 +217,10 @@ function CorrectionHistory({ request }: { request: Request }) {
       {change.expenseCorrection?.stockAt && (
         <p>Fecha del ajuste de inventario · {date(change.expenseCorrection.stockAt)}</p>
       )}
+      <PurchaseAdjustmentHistory
+        state={state}
+        movements={state.stock.filter((row) => change.expenseCorrection?.compensationIds?.includes(row.id))}
+      />
       <div className="form-grid">
         <SnapshotDetails title={converting ? 'Gasto registrado' : 'Antes'} value={before} />
         <div>
@@ -198,6 +240,7 @@ export function ExpenseCorrectionReview({ request }: { request: Request }) {
   const app = useApp();
   const { actor, state } = app.data!;
   const [timing, setTiming] = useState<ExpenseInventoryTiming>('original');
+  const [undoAdjustment, setUndoAdjustment] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   let plan: ReturnType<typeof planExpenseCorrection> | undefined;
@@ -209,7 +252,9 @@ export function ExpenseCorrectionReview({ request }: { request: Request }) {
       stale = (cause as Error).message;
     }
   }
-  const counts = plan ? expenseCountEffects(state, plan, timing) : [];
+  const counts = plan ? expenseCountEffects(state, plan, timing, undoAdjustment) : [];
+  const countGroups = Map.groupBy(counts, (row) => row.countId);
+  const adjustments = plan ? purchaseAdjustmentCompensations(state, expenseStockChanges(plan, timing)) : [];
   const own = request.by === actor.id;
   const voted = request.change!.votes.some((vote) => vote.by === actor.id);
   const canApprove = plan && !own && !voted && expenseCorrectionCanApprove(state, actor.id, plan);
@@ -222,6 +267,7 @@ export function ExpenseCorrectionReview({ request }: { request: Request }) {
         approve,
         inventoryTiming: timing,
         expenseCountEffects: counts,
+        undoAdjustment,
       });
       app.toast(result.message);
     } catch (cause) {
@@ -238,42 +284,54 @@ export function ExpenseCorrectionReview({ request }: { request: Request }) {
         <>
           {plan && (
             <div>
-              {expenseMoneyEffects(state, plan).map((effect) => (
-                <p key={effect.id}>
-                  {effect.label} · {money(effect.before)} → {money(effect.after)}
-                </p>
-              ))}
+              <PreviewDetails plan={plan} timing={timing} />
             </div>
           )}
           {plan && hasExpenseInventoryChange(plan) && (
             <>
               {plan.action === 'edit' && <p>Los artículos anteriores salen en las fechas en que entraron.</p>}
-              <label className="field">
-                {plan.incoming.length ? '¿Cuándo entra al inventario?' : '¿Cuándo sale del inventario?'}
-                <select
-                  value={timing}
-                  onChange={(event) => setTiming(event.target.value as ExpenseInventoryTiming)}
-                >
-                  <option value="original">
-                    {plan.incoming.length
-                      ? 'En la fecha original · ' + date(plan.inventoryOriginalAt)
-                      : 'En la fecha en que entró'}
-                  </option>
-                  <option value="approval">En el momento de aprobar</option>
-                </select>
-              </label>
+              {plan.preserveReceptionDates && <p>La mercancía corregida conserva las fechas de recepción.</p>}
+              {canChooseExpenseInventoryTiming(plan) && (
+                <label className="field">
+                  {plan.incoming.length ? '¿Cuándo entra al inventario?' : '¿Cuándo sale del inventario?'}
+                  <select
+                    value={timing}
+                    onChange={(event) => setTiming(event.target.value as ExpenseInventoryTiming)}
+                  >
+                    <option value="original">
+                      {plan.incoming.length
+                        ? 'En la fecha original · ' + date(plan.inventoryOriginalAt)
+                        : 'En la fecha en que entró'}
+                    </option>
+                    <option value="approval">En el momento de aprobar</option>
+                  </select>
+                </label>
+              )}
+              {adjustments.length > 0 && (
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={undoAdjustment}
+                    onChange={(event) => setUndoAdjustment(event.target.checked)}
+                  />
+                  Deshacer ese ajuste
+                </label>
+              )}
               {counts.length ? (
                 <div>
                   <strong>Diferencias en conteos posteriores</strong>
-                  {counts.map((row) => (
-                    <p key={row.countId + row.article}>
+                  {[...countGroups].map(([id, rows]) => (
+                    <p key={id}>
                       {
                         { opening: 'Apertura', closing: 'Cierre', audit: 'Arqueo', receipt: 'Recepción' }[
-                          row.kind
+                          rows[0].kind
                         ]
                       }
                       {' · '}
-                      {date(row.at)} · {names.get(row.article) ?? row.article} · {row.before} → {row.after}
+                      {date(rows[0].at)}
+                      {rows.map(
+                        (row) => ` · ${names.get(row.article) ?? row.article} ${row.before} → ${row.after}`,
+                      )}
                     </p>
                   ))}
                 </div>
@@ -546,10 +604,11 @@ function CorrectionDialog({ target, onClose }: { target: Target; onClose: () => 
               key={operation}
               fields={fields}
               initialItems={editItems ? shipment.items : undefined}
+              fixedLineAmounts={!!editItems}
               paidAmount={
                 expense
                   ? (parseMoney(values.amount) ?? expense.amount)
-                  : shipment?.items.reduce((sum, line) => sum + line.quantity * line.unitCost, 0)
+                  : shipment?.items.reduce((sum, line) => sum + purchaseLineAmount(line), 0)
               }
               inventorySummary={operation === 'to_purchase'}
               onValuesChange={(next) => {

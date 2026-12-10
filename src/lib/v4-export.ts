@@ -5,6 +5,8 @@ import { isSale, salePayments } from '../domain/payment-methods.ts';
 import { componentCost } from '../domain/v4-catalog.ts';
 import { logistics } from '../domain/logistics-report.ts';
 import { expenseParts } from '../domain/expense-parts.ts';
+import { receiptLineReview } from '../domain/receipt-review.ts';
+import { purchaseLineAmount } from '../domain/expense-correction.ts';
 import { payrollAccruals } from '../domain/payroll.ts';
 import { payrollExportRows } from './payroll-files.ts';
 import { lineTotal } from '../domain/pricing.ts';
@@ -299,7 +301,7 @@ export function v4ExportRows(state: State, range?: ExportRange) {
         businessDate: recordBusinessDate(state, s),
         importe:
           state.expenses.find((expense) => expense.id === s.expenseId)?.amount ??
-          s.items.reduce((sum, item) => sum + item.quantity * item.unitCost, 0),
+          s.items.reduce((sum, item) => sum + purchaseLineAmount(item), 0),
       })),
     recepciones_detalle: selected.receipts.flatMap((r) =>
       Object.entries(r.items).map(([article, n]) => ({
@@ -309,7 +311,7 @@ export function v4ExportRows(state: State, range?: ExportRange) {
         llegaron_bien: n - (r.damaged[article] ?? 0),
         danados: r.damaged[article] ?? 0,
         faltante: r.missing?.[article],
-        revisado: r.reviewed?.[article],
+        revisado: receiptLineReview(state, r, article),
         fecha_colombia: colombiaDate(r.at),
         fecha_utc: r.at,
       })),

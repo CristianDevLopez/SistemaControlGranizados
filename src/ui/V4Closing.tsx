@@ -4,6 +4,10 @@ import { EvidenceButton } from './EvidenceButton.tsx';
 import { candyAdditions } from '../domain/additions.ts';
 import { candies } from '../domain/v4-catalog.ts';
 import { useState } from 'react';
+import { ClosingCashExpenses } from './ExpenseApproval.tsx';
+import { ClosingMerchandise } from './Merchandise.tsx';
+import { inventoryCountedAfter } from '../domain/turn-correction.ts';
+import { pendingCashExpenses } from '../domain/engine.ts';
 import { articles } from '../domain/engine.ts';
 import { closingProposal } from '../domain/v4-closing.ts';
 import { servedCupLoss } from '../domain/v4-runtime.ts';
@@ -26,7 +30,7 @@ export function V4Closing({
     { state, actor, profiles } = app.data!,
     shift = state.shifts.find((s) => s.id === count.shiftId)!;
   const employee = state.counts.find((c) => c.id === shift.closingCountId) ?? count;
-  const packageHints = closingCupPackageHints(state, shift, purchaseAdjustedCount(state, employee));
+  const packageHints = closingCupPackageHints(state, shift, employee);
   const [corrections, setCorrections] = useState<Record<string, unknown>[]>(() =>
       packageHints
         .filter((hint) => initialPackageHints.includes(hint.sizeId))
@@ -37,7 +41,7 @@ export function V4Closing({
     [notes, setNotes] = useState(''),
     [error, setError] = useState(''),
     [busy, setBusy] = useState(false);
-  const [form, setForm] = useState<{ kind: string; title: string; fields: Field[] }>();
+  const [form, setForm] = useState<{ kind: string; title: string; fields: Field[]; proposalId?: string }>();
   const [posteriorArticle, setPosteriorArticle] = useState('');
   const [posteriorDelta, setPosteriorDelta] = useState(0);
   const servedLoss =
@@ -46,6 +50,7 @@ export function V4Closing({
   const [previewId] = useState(() => crypto.randomUUID());
   const latest = shift.v4Reviews?.at(-1);
   const submitted = shift.status === 'closed' && !shift.closingArchive;
+  const pendingExpenses = pendingCashExpenses(state, shift.id).length > 0;
   const names = new Map(articles(state).map((a) => [a.id, a.name]));
   const payload = {
     action: 'closing_proposal',
@@ -120,7 +125,12 @@ export function V4Closing({
   const action = (kind: string, title: string, fields: Field[]) => {
     setPosteriorArticle('');
     setPosteriorDelta(0);
-    setForm({ kind, title, fields: [...fields, fieldNote] });
+    setForm({
+      kind,
+      title,
+      fields: [...fields, fieldNote],
+      proposalId: kind === 'reject' ? latest?.id : undefined,
+    });
   };
   const [posteriorPackageHints, setPosteriorPackageHints] = useState<string[]>([]);
   const orderOptions = state.orders
@@ -176,6 +186,8 @@ export function V4Closing({
   return (
     <div className="fields-form">
       <ShiftAuthorization shift={shift} />
+      {submitted && shift.closingReview?.status !== 'approved' && <ClosingMerchandise count={employee} />}
+      {submitted && shift.closingReview?.status !== 'approved' && <ClosingCashExpenses shiftId={shift.id} />}
       {error && (
         <p className="form-error" role="alert">
           {error}
@@ -582,7 +594,7 @@ export function V4Closing({
           <div className="button-row">
             <button
               className="button primary"
-              disabled={busy || !notes.trim() || !!previewError}
+              disabled={busy || pendingExpenses || !notes.trim() || !!previewError}
               onClick={() => void submit(true)}
             >
               {unchangedMatch ? 'Confirmar' : 'Confirmar y ajustar inventario'}
@@ -590,7 +602,7 @@ export function V4Closing({
             {!unchangedMatch && (
               <button
                 className="button secondary"
-                disabled={busy || !notes.trim() || !!previewError}
+                disabled={busy || pendingExpenses || !notes.trim() || !!previewError}
                 onClick={() => void submit(false)}
               >
                 Confirmar sin ajustar inventario
@@ -690,11 +702,29 @@ export function V4Closing({
               {names.get(id) ?? 'Efectivo'} · {n}
             </p>
           ))}
-          <p>
-            {latest.adjustToday
-              ? 'El ajuste de inventario se aplicará con fecha de aprobación.'
-              : 'Los hallazgos se concilian en Mermas.'}
-          </p>
+          <strong>Qué pasa al aprobar</strong>
+          {Object.entries(latest.findings ?? {}).flatMap(([article, delta]) => {
+            const cutoff = shift.closedAt ?? latest.count.at;
+            const served = servedCupLoss(state, latest.count, article, -delta, cutoff);
+            return [
+              ...(latest.adjustToday && article !== 'cash' && !inventoryCountedAfter(state, article, cutoff)
+                ? [
+                    <p key={article}>
+                      Inventario · {names.get(article) ?? article} · {delta}
+                    </p>,
+                  ]
+                : []),
+              ...Object.entries(served?.components ?? {}).map(([component, amount]) => (
+                <p key={article + component}>
+                  {names.get(component) ?? component} ·{' '}
+                  {inventoryCountedAfter(state, component, cutoff) ||
+                  (latest.count.machineLevels && component.startsWith('liquid:'))
+                    ? 'Medido en un conteo'
+                    : `Sale ${amount.toLocaleString('es-CO', { maximumFractionDigits: 2 })}`}
+                </p>
+              )),
+            ];
+          })}
         </div>
       )}
       {pending && (
@@ -703,18 +733,25 @@ export function V4Closing({
           administrador.
           {latest.turnCorrection && <TurnCorrectionSummary proposal={latest} />}
           {submitted && canApproveTurnCorrection(state, shift, latest, actor.id) && (
-            <FieldsForm
-              fields={[fieldNote]}
-              submit="Aprobar propuesta"
-              onSubmit={async (values) => {
-                await app.run('v4', {
-                  action: 'closing_resolve',
-                  shiftId: shift.id,
-                  approve: true,
-                  ...values,
-                });
-              }}
-            >
+            <>
+              {pendingExpenses && shift.closingReview?.status !== 'approved' ? (
+                <p>Resuelve los gastos en efectivo pendientes antes de aprobar el cierre.</p>
+              ) : (
+                <FieldsForm
+                  key={latest.id}
+                  fields={[fieldNote]}
+                  submit="Aprobar propuesta"
+                  onSubmit={async (values) => {
+                    await app.run('v4', {
+                      action: 'closing_resolve',
+                      shiftId: shift.id,
+                      proposalId: latest.id,
+                      approve: true,
+                      ...values,
+                    });
+                  }}
+                />
+              )}
               <button
                 type="button"
                 className="button secondary"
@@ -722,7 +759,7 @@ export function V4Closing({
               >
                 Rechazar con motivo
               </button>
-            </FieldsForm>
+            </>
           )}
         </div>
       )}
@@ -803,6 +840,7 @@ export function V4Closing({
                 await app.run('v4', {
                   action: 'closing_resolve',
                   shiftId: shift.id,
+                  proposalId: form.proposalId,
                   approve: false,
                   ...values,
                 });

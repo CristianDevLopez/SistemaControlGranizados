@@ -10,7 +10,7 @@ import { supplyDuration } from '../src/domain/inventory.ts';
 import { operationalAuditSelection } from '../src/domain/operational-audit.ts';
 import { approvedSupplyCounts, supplyCoverage } from '../src/domain/supply-consumption.ts';
 import { globalArticles, machines } from '../src/domain/v5-inventory.ts';
-import { admin, cashier, cmd, fixture, ids, order, run } from './support/fixture.ts';
+import { admin, cashier, cmd, fixture, ids, order, other, run } from './support/fixture.ts';
 
 it('estima la duración en unidades cerradas y no descuenta los insumos al vender', () => {
   const article = 'supply:pitillo-cuchara';
@@ -77,7 +77,7 @@ it('reserva los insumos para un arqueo global o personalizado', () => {
   expect(preview.expectedItems).not.toHaveProperty('coronita');
 });
 
-it('registra consumo entre arqueos y muestra un sobrante sin pedir reconteo', () => {
+it('registra consumo entre arqueos y conserva un excedente digitado hasta resolverlo', () => {
   const supply = 'supply:bolsa-t25';
   let state = fixture();
   state.settings[0].v4Enabled = true;
@@ -124,6 +124,7 @@ it('registra consumo entre arqueos y muestra un sobrante sin pedir reconteo', ()
   const start = '2026-12-01T16:00:00.000Z';
   const end = '2026-12-08T16:00:00.000Z';
   count(start, 4);
+  const initialFour = structuredClone(state);
   count(end, 1);
   expect(state.counts.at(-1)?.supplyObservations?.[supply]).toEqual({
     kind: 'consumption',
@@ -133,8 +134,50 @@ it('registra consumo entre arqueos y muestra un sobrante sin pedir reconteo', ()
   });
   expect(state.counts.at(-1)?.differences?.[supply]).toBe(0);
   expect(stockBalances(state)[supply]).toBe(1);
-  expect(supplyCoverage(approvedSupplyCounts(state), supply, 1, end)?.weekly).toBe(3);
+  expect(supplyCoverage(state, approvedSupplyCounts(state), supply)?.weekly).toBe(3);
   expect(state.requests.some((request) => request.merma?.article === supply)).toBe(false);
-  count('2026-12-15T16:00:00.000Z', 3);
-  expect(state.counts.at(-1)?.supplyObservations?.[supply]).toMatchObject({ kind: 'surplus', quantity: 2 });
+  state = initialFour;
+  count('2026-12-15T16:00:00.000Z', 40);
+  expect(state.counts.at(-1)?.supplyObservations?.[supply]).toMatchObject({ kind: 'surplus', quantity: 36 });
+  expect(stockBalances(state)[supply]).toBe(4);
+  const surplus = state.requests.find((request) => request.supplySurplus?.article === supply)!;
+  expect(surplus.status).toBe('pending');
+  const decidedAt = '2026-12-15T17:00:00.000Z';
+  const correct = cmd(
+    'v4',
+    {
+      action: 'resolve_supply_surplus',
+      requestId: surplus.id,
+      decision: 'correct',
+      counted: 4,
+      notes: 'Se digitó un cero extra',
+    },
+    other,
+    { at: decidedAt },
+  );
+  const corrected = applyCommand(state, correct, other, decidedAt).state;
+  expect(stockBalances(corrected)[supply]).toBe(4);
+  expect(corrected.counts).toEqual(state.counts);
+  const recount = cmd(
+    'v4',
+    {
+      action: 'resolve_supply_surplus',
+      requestId: surplus.id,
+      decision: 'recount',
+    },
+    other,
+    { at: decidedAt },
+  );
+  const scheduled = applyCommand(state, recount, other, decidedAt).state;
+  expect(scheduled.settings[0].nextOpeningAudit?.items).toEqual([supply]);
+  expect(scheduled.requests.find((row) => row.id === surplus.id)?.status).toBe('pending');
+  const resolve = cmd(
+    'v4',
+    { action: 'resolve_supply_surplus', requestId: surplus.id, decision: 'accept' },
+    other,
+    { at: decidedAt },
+  );
+  state = applyCommand(state, resolve, other, decidedAt).state;
+  expect(stockBalances(state)[supply]).toBe(40);
+  expect(state.stock.at(-1)?.at).toBe('2026-12-15T16:00:00.000Z');
 });

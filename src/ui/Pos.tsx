@@ -759,6 +759,8 @@ export function Pos() {
         </div>
         <RegisterCashExpense key={active?.id} shift={active} />
       </div>
+      {state.settings[0].v4Enabled && <MerchandiseInTransit />}
+      {state.settings[0].v4Enabled && active && <MerchandiseArrivals />}
       {state.settings[0].auditId && (
         <div className="notice warning">
           {state.settings[0].auditRequest?.opening
@@ -785,11 +787,11 @@ export function Pos() {
         !state.settings[0].auditId &&
         size &&
         usesCupPackages(size) &&
-        (actor.role === 'admin'
+        (actor.role === 'admin' || state.cupBalances
           ? (cupBalances(state)['cup:' + size.id] ?? 0) <= 0
           : state.cupsNeedingPackage?.includes(size.id)) && (
           <div className="notice warning" aria-live="polite">
-            <span>Según la app se acabaron los vasos sueltos de {size.name}.</span>
+            <span>¿Abriste un paquete nuevo de {size.name}?</span>
             {canWork(actor, state, 'inventory') ? (
               <>
                 <span>Abre un paquete nuevo y regístralo aquí. Si ya lo abriste, regístralo ahora.</span>
@@ -1368,3 +1370,4 @@ export function Pos() {
     </>
   );
 }
+import { MerchandiseArrivals, MerchandiseInTransit } from './Merchandise.tsx';

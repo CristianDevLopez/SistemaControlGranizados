@@ -193,6 +193,14 @@ Publicada para revisión en **https://dexter-granizados.vercel.app**, bajo `cris
 
 `vercel.json` configura las rutas de la app y la revalidación de `sw.js`. Dexter busca actualizaciones al abrir, al volver a primer plano, al recuperar conexión y cada minuto mientras está visible. Cuando la versión ya se descargó, **Actualizar app** aparece en la cabecera incluso con el turno abierto. La app conserva la cola y las fotos guardadas en el equipo y retoma la sincronización al volver a abrir. Para pasar desde una versión anterior que no muestra el aviso, cierra todas las ventanas y pestañas de Dexter y vuelve a abrir en el mismo navegador. Las pruebas usan el modo `e2e`; **no desplegar ese modo** ni su directorio.
 
+### GitHub Actions y publicación
+
+`Validar Dexter` comprueba formato, TypeScript, pruebas del dominio, compilación y los tres perfiles de navegador. El check agregado `checks` solo aprueba si terminaron correctamente `quality` y todas las variantes de `e2e`. Una rama se valida al abrir o actualizar su PR; `main` se vuelve a validar después de integrar. Las ejecuciones anteriores del mismo PR se cancelan cuando llega un commit nuevo.
+
+Este workflow no aplica migraciones ni publica la función de Supabase. Vercel prepara previews de las ramas, mientras `git.deploymentEnabled.main=false` conserva el dominio público hasta completar el candidato y la promoción descritos abajo. Un PR integrado o un preview `READY` todavía no acreditan la publicación conjunta de web y servidor.
+
+El repositorio es público y usa ejecutores estándar `ubuntu-latest`, cuyo tiempo de cómputo es gratuito según [GitHub](https://docs.github.com/en/actions/concepts/billing-and-usage). Los informes de fallo se conservan siete días. El workflow independiente `Respaldo cifrado Dexter` queda omitido mientras `DEXTER_BACKUPS_ENABLED` no sea `true`; habilitarlo requiere completar y verificar la configuración de [Respaldos](RESPALDOS.md).
+
 ### Publicación con candidato y promoción
 
 1. Integrar el PR con `checks` aprobado. En un checkout limpio, ejecutar `git fetch origin main` y `git switch --detach origin/main`. Registrar `git rev-parse HEAD` y comprobar que `git status --porcelain` esté vacío. Ejecutar `npm ci`, `npm run check`, `npm run build` y las pruebas de navegador del flujo afectado sobre ese commit. Para cambios de caja o sincronización, comprobar una venta entre dos equipos con historial acumulado, un reintento sin duplicados y la actualización de la PWA con un turno abierto y operaciones pendientes. Las pruebas usan PGlite y datos de ejemplo.
@@ -215,6 +223,11 @@ Publicada para revisión en **https://dexter-granizados.vercel.app**, bajo `cris
    npx vercel promote $candidato --yes --scope crisdevlopez
    ./scripts/verify-release.ps1 -ExpectedBundle $bundle
    ```
+
+   Al publicar por primera vez los reclamos de utilidades de Dexter v6.5, ejecuta
+   `select private.activate_v65_profit_claims();` como operador de la base una vez verificadas la web pública
+   y la función. Guarda el instante devuelto en la evidencia de publicación. Ese instante abre los siete
+   días de reclamo para las entregas y devoluciones antiguas. Repetir la activación conserva el plazo original.
 
 ## Migraciones y función
 

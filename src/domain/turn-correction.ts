@@ -1,6 +1,16 @@
 import { applyClosingCorrections } from './v4-closing.ts';
 import { archivedShiftReview } from './closing-archive.ts';
-import { articles, assert, cashExpected, eventId, quantity, stockBalances } from './engine.ts';
+import {
+  articles,
+  assert,
+  cashExpected,
+  closingExpectedCash,
+  eventId,
+  pendingCashExpenses,
+  quantity,
+  stockBalances,
+} from './engine.ts';
+import { businessDay } from './business-date.ts';
 import { purchaseAdjustedCount } from './expense-correction.ts';
 import { componentCost } from './v4-catalog.ts';
 import type { Count, Shift, State } from './types.ts';
@@ -84,6 +94,36 @@ export function inventoryCountedAfter(state: State, article: string, cutoff: str
   );
 }
 
+export function nextOpeningReview(state: State, shift: Shift) {
+  if (!shift.closedAt) return;
+  const next = state.shifts
+    .filter(
+      (item) => item.id !== shift.id && item.requestedAt >= shift.closedAt! && item.status !== 'rejected',
+    )
+    .sort((a, b) => a.requestedAt.localeCompare(b.requestedAt))[0];
+  if (!next || !['review', 'authorized', 'audit', 'recount'].includes(next.blindOpening?.status ?? ''))
+    return;
+  return next;
+}
+
+export function assertOpeningReviewed(state: State, shift: Shift, articles: Iterable<string>) {
+  const next = nextOpeningReview(state, shift);
+  if (!next) return;
+  const keys = new Set(articles);
+  const pending = state.counts.some(
+    (count) =>
+      count.shiftId === next.id &&
+      (count.kind === 'opening' || next.blindOpening?.auditCountIds?.includes(count.id)) &&
+      (Object.keys(count.items).some((id) => keys.has(id) && !instrumentCount(state, count, id)) ||
+        count.morningReadings?.tanks.some((reading) => keys.has('liquid:' + reading.flavorId))),
+  );
+  assert(
+    !pending,
+    `Primero resuelve el conteo de apertura del ${businessDay(next.requestedAt)}. Después corrige este turno.`,
+    'OPENING_REVIEW_REQUIRED',
+  );
+}
+
 function paymentBalances(state: State, shiftId: string) {
   const results: Record<string, number> = { cash: 0 };
   for (const payment of state.payments.filter((item) => item.shiftId === shiftId)) {
@@ -111,6 +151,16 @@ function normalizeEntries(ctx: V4Context, shift: Shift) {
       const amount = quantity(row.quantity, 'Cantidad', row.article === 'cash' ? 1_000_000_000 : 1_000_000);
       if (/^(cup|package|sealed_bag|candy_pack):/.test(row.article) || row.article === 'cash')
         assert(Number.isInteger(amount), 'Registra una cantidad entera.');
+      if (
+        row.kind === 'shortage' &&
+        state.settings[0].v5?.activatedAt &&
+        /^(sealed_bag|candy_pack):/.test(row.article)
+      ) {
+        assert(amount <= 100, 'Registra hasta 100 aperturas por artículo.');
+        for (let index = 0; index < amount; index++)
+          corrections.push({ kind: 'opening_add', article: row.article, at: shift.closedAt, notes });
+        continue;
+      }
       assert(!findings.has(row.article), 'Incluye una sola diferencia por artículo.');
       findings.set(row.article, {
         delta: row.kind === 'shortage' ? -amount : amount,
@@ -127,7 +177,14 @@ function normalizeEntries(ctx: V4Context, shift: Shift) {
       const stamp = Date.parse(row.at ?? shift.closedAt ?? '');
       assert(Number.isFinite(stamp), 'Indica una hora válida.');
       const at = new Date(stamp).toISOString();
-      for (let i = 0; i < amount; i++) corrections.push({ kind: row.kind, article: row.article, at, notes });
+      for (let i = 0; i < amount; i++)
+        corrections.push({
+          kind: row.kind,
+          article: row.article,
+          at,
+          notes,
+          packageHint: row.packageHint === true,
+        });
     } else {
       assert(['sale_add', 'sale_void', 'sale_change', 'payment'].includes(row.kind), 'Selecciona qué pasó.');
       if (row.kind === 'sale_add' || row.kind === 'payment')
@@ -186,9 +243,44 @@ function writeTurnCorrection(ctx: V4Context, proposal: ClosingProposal, original
   ]);
   const inventory: NonNullable<ClosingProposal['turnCorrection']>['inventory'] = [];
   const losses: NonNullable<ClosingProposal['turnCorrection']>['losses'] = [];
+  const matchedOpenings: NonNullable<ClosingProposal['turnCorrection']>['matchedOpenings'] = [];
+  for (const article of new Set(
+    corrections.filter((row) => row.kind === 'opening_add').map((row) => String(row.article)),
+  )) {
+    let remaining = corrections.filter((row) => row.kind === 'opening_add' && row.article === article).length;
+    for (const request of state.requests) {
+      const loss = request.merma;
+      if (
+        !loss ||
+        loss.superseded ||
+        loss.shiftId !== shift.id ||
+        loss.article !== article ||
+        !['open', 'partial'].includes(loss.state) ||
+        !remaining
+      )
+        continue;
+      const balance = loss.quantity - loss.recoveries.reduce((sum, row) => sum + row.quantity, 0);
+      const crossed = Math.min(remaining, balance);
+      if (crossed <= 0) continue;
+      loss.recoveries.push({
+        id: eventId(command, 'opening-loss:' + request.id),
+        by: actor.id,
+        at,
+        kind: 'opening',
+        quantity: crossed,
+        amount: crossed * loss.unitCost,
+        notes: 'Apertura registrada en la corrección del turno.',
+        from: proposal.id,
+      });
+      loss.state = crossed === balance ? 'reconciled' : 'partial';
+      matchedOpenings!.push({ article, quantity: crossed, lossId: request.id });
+      remaining -= crossed;
+    }
+  }
   const differences: Record<string, number> = {};
   const servedDeltas: Record<string, number> = {};
   const covered = (id: string) => inventoryCountedAfter(before, id, cutoff);
+  const affected = new Set(Object.keys(operations));
   for (const article of keys) {
     const expected = proposal.expected.items[article] ?? originalItems[article] ?? 0;
     const finding = findings.get(article);
@@ -199,6 +291,7 @@ function writeTurnCorrection(ctx: V4Context, proposal: ClosingProposal, original
     const appliedOperations = operations[article] ?? 0;
     const countAlreadyApplied = shift.v4EmployeeAdjusted && Object.hasOwn(adjusted.items, article);
     if (article !== 'cash') {
+      if (delta) affected.add(article);
       differences[article] = delta;
       const change = covered(article)
         ? 0
@@ -219,6 +312,7 @@ function writeTurnCorrection(ctx: V4Context, proposal: ClosingProposal, original
     }
     if (delta < 0) {
       const loss = servedCupLoss(state, original, article, -delta, cutoff);
+      for (const id of Object.keys(loss?.components ?? {})) affected.add(id);
       const unitCost = loss?.unitCost ?? (article === 'cash' ? 1 : componentCost(state, article, cutoff));
       const saleValue = loss?.saleValue ?? (article === 'cash' ? 1 : 0);
       const deductedComponents = Object.fromEntries(
@@ -308,7 +402,8 @@ function writeTurnCorrection(ctx: V4Context, proposal: ClosingProposal, original
     cash.before = cashExpected(before, shift.id, cutoff);
     cash.after = proposal.expected.cash;
   }
-  proposal.turnCorrection = { inventory, losses, money };
+  assertOpeningReviewed(before, shift, affected);
+  proposal.turnCorrection = { inventory, losses, money, matchedOpenings };
   proposal.count = {
     ...structuredClone(adjusted),
     id: eventId(command, 'turn-correction-count'),
@@ -345,6 +440,10 @@ export function previewTurnCorrection(ctx: V4Context) {
   assert(original, 'El turno no tiene conteo de cierre.');
   const posterior = shift.closingReview?.status === 'approved';
   assert(
+    posterior || pendingCashExpenses(state, shift.id).length === 0,
+    'Resuelve los gastos en efectivo pendientes antes de aprobar el cierre.',
+  );
+  assert(
     command.payload.action === (posterior ? 'closing_postreview' : 'closing_proposal'),
     'Cambió el estado del turno.',
   );
@@ -375,7 +474,7 @@ export function previewTurnCorrection(ctx: V4Context) {
     count: original,
     employeeCountId: original.id,
     expected: {
-      cash: cashExpected(state, shift.id, original.cutoffAt ?? original.at),
+      cash: closingExpectedCash(state, shift, original),
       items: { ...purchaseAdjustedCount(state, original).expectedItems },
     },
     adjust: true,
@@ -412,7 +511,7 @@ export function approveTurnCorrection(ctx: V4Context, shift: Shift, proposal: Cl
   applied.openingIds = [];
   applied.before = { orders: [], payments: [], stock: [], packages: [], bags: [] };
   applied.expected = {
-    cash: cashExpected(ctx.state, shift.id, original.cutoffAt ?? original.at),
+    cash: closingExpectedCash(ctx.state, shift, original),
     items: { ...purchaseAdjustedCount(ctx.state, original).expectedItems },
   };
   writeTurnCorrection({ ...ctx, command, actor: author }, applied, original, shift);

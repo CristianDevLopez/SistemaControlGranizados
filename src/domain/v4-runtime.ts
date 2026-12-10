@@ -17,12 +17,21 @@ import { hasPermission, isShiftCashier, commandPermission } from './access.ts';
 import { candies, candyRecipe, additionRecipe, componentCost, expenseCategories } from './v4-catalog.ts';
 import type { Actor, Command, Count, Order, State } from './types.ts';
 import type { Merma } from './v4-types.ts';
-import { currentMerma, inLossPeriod } from './mermas.ts';
+import { coverTurnShortage, currentMerma, inLossPeriod } from './mermas.ts';
 import { closingProposal, resolveClosing, postClosingReview } from './v4-closing.ts';
 import { processLiquidAlerts, resolveLiquidAlert, resolveLiquidAlertWithReading } from './liquid-alerts.ts';
 import { applyOpeningVoid } from './opening-void.ts';
-import { applyExpenseCorrection, type ExpenseInventoryTiming } from './expense-correction.ts';
+import {
+  applyExpenseCorrection,
+  compensatePurchaseStock,
+  purchaseAdjustedCount,
+  type ExpenseInventoryTiming,
+} from './expense-correction.ts';
 import { isPayrollCategory } from './payroll.ts';
+import { resolveSupplySurplus } from './supply-consumption.ts';
+import { inventoryCountedAfter } from './turn-correction.ts';
+import { canReclassifyServedLoss, mermaDate } from './mermas.ts';
+import { receiptLineReview } from './receipt-review.ts';
 
 export type V4Context = {
   state: State;
@@ -33,6 +42,7 @@ export type V4Context = {
   approvedClosing?: boolean;
   expenseInventoryTiming?: ExpenseInventoryTiming;
   expenseCountEffects?: unknown;
+  expenseUndoAdjustment?: boolean;
 };
 export function v4Note(value: unknown) {
   assert(
@@ -125,7 +135,7 @@ export function servedCupLoss(state: State, count: Count, article: string, cups:
     saleValue: size.alcoholPrice ?? size.plainPrice ?? 0,
   };
 }
-export function countMermas(ctx: V4Context, count: Count, sourceId: string) {
+export function countMermas(ctx: V4Context, count: Count, sourceId: string, closingVerification = false) {
   const differences = { ...count.differences, ...(count.difference ? { cash: count.difference } : {}) };
   for (const [article, delta] of Object.entries(differences)) {
     if (delta >= 0) continue;
@@ -134,7 +144,12 @@ export function countMermas(ctx: V4Context, count: Count, sourceId: string) {
       (article.startsWith('sealed_bag:') || article.startsWith('candy_pack:'))
     )
       continue;
-    const loss = servedCupLoss(ctx.state, count, article, -delta);
+    const shortage =
+      count.shiftId && article !== 'cash' && closingVerification
+        ? coverTurnShortage(ctx.state, count.shiftId, article, -delta).uncovered
+        : -delta;
+    if (!shortage) continue;
+    const loss = servedCupLoss(ctx.state, count, article, shortage);
     const components = loss?.components ?? {};
     const deductedComponents = Object.fromEntries(
       Object.entries(components).filter(([key]) => !count.machineLevels || !key.startsWith('liquid:')),
@@ -145,7 +160,7 @@ export function countMermas(ctx: V4Context, count: Count, sourceId: string) {
     addMerma(ctx, {
       type: article === 'cash' ? 'Efectivo' : 'Cierre',
       article,
-      quantity: -delta,
+      quantity: shortage,
       costMissing: loss?.costMissing ?? cost === null,
       unitCost: cost ?? 0,
       saleValue: article === 'cash' ? 1 : (loss?.saleValue ?? 0),
@@ -251,6 +266,20 @@ export function finishV4(before: State, state: State, command: Command, actor: A
   )
     return;
   const ctx = { state, command, actor, at };
+  if (command.type === 'v4' && command.payload.action === 'review_receipt') {
+    const audit = state.audit.find((item) => item.eventId === command.id);
+    if (audit) {
+      const { receiptId, article, good, notes } = command.payload;
+      audit.referenceId = String(receiptId);
+      audit.detail = 'Recepción revisada · ' + v4Note(notes);
+      audit.receiptReview = {
+        receiptId: String(receiptId),
+        article: String(article),
+        good: Number(good ?? 0),
+        notes: v4Note(notes),
+      };
+    }
+  }
   if (!staged?.turnCorrection) applyV4OrderCandy(before, ctx);
   for (const request of state.requests.filter(
     (r) =>
@@ -327,7 +356,7 @@ export function finishV4(before: State, state: State, command: Command, actor: A
           : (opening.differences?.[article] ?? delta),
       ]),
     );
-    countMermas(ctx, verified, proposal.id);
+    countMermas(ctx, verified, proposal.id, true);
   }
   for (const transfer of state.transfers) {
     const old = before.transfers.find((t) => t.id === transfer.id);
@@ -496,7 +525,7 @@ export function finishV4(before: State, state: State, command: Command, actor: A
       notices[0].text = 'Cierre enviado · ' + (differences.join(', ') || 'sin diferencias');
     }
   }
-  if (command.type === 'create_shipment')
+  if (command.type === 'create_shipment' && state.shipments.at(-1)?.status === 'in_transit')
     v4Notify(
       ctx,
       'envio_creado',
@@ -749,7 +778,30 @@ export function applyV4(ctx: V4Context): {
       message: 'Lo que llegó bien ya está en el inventario. Los dañados y lo que faltó los revisa un admin.',
     };
   }
+  if (p.action === 'receive_before_closing') {
+    assert(actor.role === 'admin', 'La recepción retroactiva requiere un administrador.', 'FORBIDDEN');
+    const shift = state.shifts.find((item) => item.id === p.shiftId && item.status === 'closed');
+    const count = state.counts.find((item) => item.id === shift?.closingCountId);
+    const shipment = state.shipments.find((item) => item.id === p.shipmentId);
+    assert(
+      count && shipment && shipment.at <= (count.cutoffAt ?? count.at),
+      'La compra debe ser anterior al conteo.',
+    );
+    const remaining = remainingShipmentQuantity(state, shipment, p.article);
+    const current = purchaseAdjustedCount(state, count);
+    assert(
+      remaining > 0 && (current.differences?.[p.article] ?? 0) >= remaining,
+      'El sobrante ya no coincide con el envío.',
+    );
+    receivePurchase(ctx, shipment.id, {
+      effectiveAt: shipment.at,
+      lines: { [p.article]: { good: remaining, missing: 'later' } },
+      undoAdjustment: p.undoAdjustment !== false,
+    });
+    return { message: 'Recepción registrada a la hora de la compra. Se recalculó el cierre.' };
+  }
   assert(actor.role === 'admin', 'Esta operación requiere un administrador.', 'FORBIDDEN');
+  if (p.action === 'resolve_supply_surplus') return resolveSupplySurplus(ctx);
   if (['candy', 'recipe'].includes(p.action) && p.effectiveOn) {
     assert(/^\d{4}-\d{2}-\d{2}$/.test(p.effectiveOn), 'Fecha de vigencia inválida.');
     const effectiveAt = new Date(p.effectiveOn + 'T00:00:00-05:00').toISOString();
@@ -1035,31 +1087,87 @@ export function applyV4(ctx: V4Context): {
   }
   return { message: 'Cambio guardado.' };
 }
+export function remainingShipmentQuantity(
+  state: State,
+  shipment: State['shipments'][number],
+  article: string,
+) {
+  const prior = state.receipts
+    .filter((row) => row.shipmentId === shipment.id)
+    .reduce(
+      (sum, row) =>
+        sum +
+        (row.items[article] ?? 0) +
+        (row.missing?.[article] === 'lost'
+          ? Math.max(0, (row.expected?.[article] ?? 0) - (row.items[article] ?? 0))
+          : 0),
+      0,
+    );
+  return Math.max(0, (shipment.items.find((line) => line.article === article)?.quantity ?? 0) - prior);
+}
+
+export function merchandiseArrivals(state: State, actor: Actor) {
+  if (state.merchandiseArrivals) return state.merchandiseArrivals;
+  const active = state.shifts.find((item) => item.status === 'open');
+  const prior = state.shifts
+    .filter((item) => item.closedAt && item.id !== active?.id)
+    .map((item) => item.closedAt!)
+    .sort()
+    .at(-1);
+  return state.receipts.flatMap((receipt) => {
+    const at = receipt.recordedAt ?? receipt.at;
+    if (
+      (prior && at <= prior) ||
+      receipt.deviceId === actor.deviceId ||
+      state.shipments.some((item) => item.id === receipt.shipmentId && item.status === 'voided')
+    )
+      return [];
+    const items = Object.fromEntries(
+      Object.entries(receipt.items).flatMap(([article, total]) => {
+        const good = total - (receipt.damaged[article] ?? 0);
+        return good > 0 ? [[article, good]] : [];
+      }),
+    );
+    return Object.keys(items).length ? [{ id: receipt.id, at, items }] : [];
+  });
+}
+
 function receive(ctx: V4Context) {
+  receivePurchase(ctx, ctx.command.payload.shipmentId, {
+    lines: ctx.command.payload.lines as Parameters<typeof receivePurchase>[2]['lines'],
+    undoAdjustment: ctx.command.payload.undoAdjustment === true,
+  });
+}
+
+export function receivePurchase(
+  ctx: V4Context,
+  shipmentId: unknown,
+  options: {
+    effectiveAt?: string;
+    immediate?: boolean;
+    undoAdjustment?: boolean;
+    lines?: Record<
+      string,
+      { good?: number; damaged?: number; missing?: 'later' | 'lost'; photos?: string[] }
+    >;
+  },
+) {
   const { state, command, actor, at } = ctx,
     p = command.payload as Record<string, any>;
   const shipment = state.shipments.find(
-    (s) => s.id === p.shipmentId && (s.status === 'in_transit' || s.status === 'partial'),
+    (s) => s.id === shipmentId && (s.status === 'in_transit' || s.status === 'partial'),
   );
   assert(shipment, 'Envío pendiente no disponible.');
-  const previous = state.receipts.filter((r) => r.shipmentId === shipment.id);
   const items: Record<string, number> = {},
     damaged: Record<string, number> = {},
     expected: Record<string, number> = {},
     photos: Record<string, string[]> = {};
   const missing: Record<string, 'later' | 'lost'> = {};
   for (const line of shipment.items) {
-    const prior = previous.reduce(
-      (n, r) =>
-        n +
-        (r.items[line.article] ?? 0) +
-        (r.missing?.[line.article] === 'lost'
-          ? Math.max(0, (r.expected?.[line.article] ?? 0) - (r.items[line.article] ?? 0))
-          : 0),
-      0,
-    );
-    const remaining = Math.max(0, line.quantity - prior),
-      input = p.lines?.[line.article] ?? {};
+    const remaining = remainingShipmentQuantity(state, shipment, line.article),
+      input = options.immediate
+        ? { good: remaining }
+        : (options.lines?.[line.article] ?? { missing: 'later' });
     const good = quantity(input.good ?? 0, 'Llegaron bien', remaining, true),
       bad = quantity(input.damaged ?? 0, 'Dañados', remaining - good, true);
     assert(
@@ -1094,7 +1202,10 @@ function receive(ctx: V4Context) {
     id,
     shipmentId: shipment.id,
     by: actor.id,
-    at,
+    at: options.effectiveAt ?? at,
+    recordedAt: at,
+    deviceId: actor.deviceId,
+    ...(options.immediate && { immediate: true }),
     items,
     damaged,
     expected,
@@ -1104,14 +1215,23 @@ function receive(ctx: V4Context) {
     evidenceId: Object.values(photos).flat()[0] ?? '',
     notes: String(p.notes ?? ''),
   });
-  for (const [article, total] of Object.entries(items))
-    v4Move(
+  const movements = Object.entries(items).map(([article, total]) => ({
+    article,
+    quantity: (total - damaged[article]) * (candies(state).find((c) => c.id === article)?.perBag ?? 1),
+    at: options.effectiveAt ?? at,
+  }));
+  if (options.undoAdjustment)
+    compensatePurchaseStock(
       ctx,
-      article,
-      (total - damaged[article]) * (candies(state).find((c) => c.id === article)?.perBag ?? 1),
-      'receipt',
+      movements.map((row) => ({ ...row, at: options.effectiveAt ?? shipment.at })),
       id,
+      options.effectiveAt ? undefined : at,
     );
+  for (const movement of movements) {
+    const previous = state.stock.length;
+    v4Move({ ...ctx, at: movement.at }, movement.article, movement.quantity, 'receipt', id);
+    if (state.stock.length > previous) state.stock.at(-1)!.recordedAt = at;
+  }
   shipment.status = Object.entries(expected).every(
     ([article, n]) => items[article] >= n || missing[article] === 'lost',
   )
@@ -1139,11 +1259,14 @@ function reviewReceipt(ctx: V4Context) {
   const article = String(p.article),
     bad = receipt.damaged[article] ?? 0;
   assert(Object.hasOwn(receipt.items, article), 'Artículo no recibido.');
-  assert(!receipt.reviewed?.[article], 'Esta línea ya se revisó.');
+  assert(!receiptLineReview(state, receipt, article), 'Esta línea ya se revisó.');
   const good = quantity(p.good ?? 0, 'Dañados corregidos a buenos', bad, true),
     notes = v4Note(p.notes);
   const factor = candies(state).find((c) => c.id === article)?.perBag ?? 1;
-  v4Move(ctx, article, good * factor, 'receipt_correction', receipt.id);
+  if (good) {
+    v4Move({ ...ctx, at: receipt.at }, article, good * factor, 'receipt_correction', receipt.id);
+    state.stock.at(-1)!.recordedAt = at;
+  }
   const shipment = state.shipments.find((s) => s.id === receipt.shipmentId)!;
   const lost =
     receipt.missing?.[article] === 'lost'
@@ -1159,8 +1282,7 @@ function reviewReceipt(ctx: V4Context) {
       receiptId: receipt.id,
       sourceId: receipt.id,
     });
-  (receipt.reviewed ??= {})[article] = { by: actor.id, at, good, notes };
-  v4Notify(ctx, 'recepcion_resuelta', 'Recepción revisada por ' + actor.name, receipt.id);
+  v4Notify(ctx, 'recepcion_resuelta', 'Recepción revisada', receipt.id);
   for (const n of state.notifications.filter((n) => n.referenceId === receipt.id))
     n.resolved = { by: actor.name, at };
 }
@@ -1175,6 +1297,39 @@ function reconcile(ctx: V4Context) {
   if (p.kind === 'loss' || p.kind === 'reopen') {
     m.state = p.kind === 'loss' ? 'lost' : 'open';
     m.history.push({ by: actor.id, at, notes });
+  } else if (p.kind === 'served') {
+    assert(canReclassifyServedLoss(m), 'La pérdida ya figura como vaso servido.');
+    const shift = state.shifts.find((item) => item.id === m.shiftId);
+    const count =
+      state.counts.find((item) => item.id === shift?.closingCountId) ??
+      state.counts.find((item) => item.id === m.sourceId);
+    assert(count, 'El conteo original de la pérdida no está disponible.');
+    const cutoff = count.cutoffAt ?? shift?.closedAt ?? mermaDate(state, request);
+    const served = servedCupLoss(state, count, m.article, m.quantity, cutoff);
+    assert(served?.saleValue, 'El tamaño no tiene un precio de venta disponible.');
+    const returned = m.recoveries
+      .filter((item) => item.kind === 'product')
+      .reduce((sum, item) => sum + item.quantity, 0);
+    const already = m.emptyCup ? {} : (m.deductedComponents ?? {});
+    const deductions = Object.fromEntries(
+      Object.entries(served.components).filter(
+        ([article]) =>
+          !inventoryCountedAfter(state, article, cutoff) &&
+          !(article.startsWith('liquid:') && count.machineLevels) &&
+          !already[article],
+      ),
+    );
+    for (const [article, amount] of Object.entries(deductions))
+      v4Move(ctx, article, -amount * Math.max(0, 1 - returned / m.quantity), 'merma_served', request.id);
+    m.components = served.components;
+    m.deductedComponents = { ...already, ...deductions };
+    m.emptyCup = false;
+    m.unitCost = served.unitCost;
+    m.saleValue = served.saleValue;
+    m.costMissing = served.costMissing;
+    for (const recovery of m.recoveries)
+      if (recovery.kind === 'product') recovery.amount = recovery.quantity * m.unitCost;
+    m.history.push({ by: actor.id, at, notes: 'Pérdida corregida a vaso servido · ' + notes });
   } else if (p.kind === 'empty') {
     assert(m.article.startsWith('cup:') && !m.emptyCup, 'Selecciona una merma de vaso servido.');
     const recovered = m.recoveries.filter((r) => r.kind === 'product').reduce((n, r) => n + r.quantity, 0);
@@ -1183,6 +1338,7 @@ function reconcile(ctx: V4Context) {
     m.emptyCup = true;
     const cupCost = componentCost(state, m.article, request.at);
     m.unitCost = cupCost ?? 0;
+    m.saleValue = 0;
     m.costMissing = cupCost === null;
     for (const recovery of m.recoveries)
       if (recovery.kind === 'product') recovery.amount = recovery.quantity * m.unitCost;

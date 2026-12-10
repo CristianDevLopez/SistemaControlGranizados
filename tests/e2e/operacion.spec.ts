@@ -1,4 +1,5 @@
 import { enterVisibleClosing, submitCashDistribution } from '../support/visible-closing.ts';
+import { readFile, readdir } from 'node:fs/promises';
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
 import { decodeGeneratedQr } from '../support/qr.ts';
 import { admin, cashier, other, support, cmd, ids } from '../support/fixture.ts';
@@ -1325,6 +1326,37 @@ test('comparte un QR legible y canjea dos de tres cortesías sin consumir la sob
     coupons[0].code,
   );
   await page.getByRole('dialog').getByRole('button', { name: 'Cerrar', exact: true }).click();
+  const build = '.local/e2e-dist';
+  const worker = await readFile(build + '/sw.js', 'utf8');
+  const assets = await readdir(build + '/assets');
+  const readerChunks: string[] = [];
+  for (const asset of assets.filter((item) => item.startsWith('esm-') && item.endsWith('.js'))) {
+    const contents = await readFile(build + '/assets/' + asset, 'utf8');
+    if (/BrowserQRCodeReader|TRY_HARDER/.test(contents)) readerChunks.push(asset);
+  }
+  expect(readerChunks).toHaveLength(2);
+  for (const asset of readerChunks) expect(worker).toContain('assets/' + asset);
+  const withoutReader = await browser.newContext({
+    viewport: page.viewportSize() ?? undefined,
+    serviceWorkers: 'block',
+  });
+  try {
+    const fallback = await withoutReader.newPage();
+    for (const asset of readerChunks) await fallback.route('**/assets/' + asset, (route) => route.abort());
+    await login(fallback, 'admin@test.invalid');
+    await nav(fallback, 'Promociones');
+    await fallback
+      .getByRole('row')
+      .filter({ hasText: coupons[0].code })
+      .getByRole('button', { name: 'Ver QR y compartir', exact: true })
+      .click();
+    await expect(fallback.getByRole('dialog').getByRole('img')).toBeVisible();
+    const downloaded = fallback.waitForEvent('download');
+    await fallback.getByRole('button', { name: 'Descargar QR', exact: true }).click();
+    expect((await downloaded).suggestedFilename()).toBe('cupon-' + coupons[0].code + '.png');
+  } finally {
+    await withoutReader.close();
+  }
   const cash = await browser.newPage({ viewport: page.viewportSize() ?? undefined });
   try {
     await login(cash, 'caja@test.invalid');

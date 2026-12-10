@@ -1,16 +1,31 @@
 import { useState } from 'react';
 import { articles } from '../domain/engine.ts';
 import { candies } from '../domain/v4-catalog.ts';
+import { purchaseAdjustmentCompensations } from '../domain/expense-correction.ts';
+import { PurchaseAdjustmentHistory } from './PurchaseAdjustmentHistory.tsx';
+import { remainingShipmentQuantity } from '../domain/v4-runtime.ts';
 import type { Shipment } from '../domain/types.ts';
 import { useApp } from '../lib/store.tsx';
 import { Empty, Modal, Panel, date } from './components.tsx';
 
 type Line = { good: number; damaged: number; missing: 'later' | 'lost'; files: File[] };
-export function V4Reception() {
+const emptyLines = (shipment?: Shipment) =>
+  Object.fromEntries(
+    (shipment?.items ?? []).map((item): [string, Line] => [
+      item.article,
+      { good: 0, damaged: 0, missing: 'later', files: [] },
+    ]),
+  );
+
+export function V4Reception({
+  initialShipment,
+  onClose,
+}: { initialShipment?: Shipment; onClose?: () => void } = {}) {
   const app = useApp(),
-    { state } = app.data!;
-  const [shipment, setShipment] = useState<Shipment>();
-  const [lines, setLines] = useState<Record<string, Line>>({});
+    { state, actor } = app.data!;
+  const [shipment, setShipment] = useState(initialShipment);
+  const [lines, setLines] = useState(() => emptyLines(initialShipment));
+  const [undoAdjustment, setUndoAdjustment] = useState(true);
   const [notes, setNotes] = useState(''),
     [error, setError] = useState(''),
     [busy, setBusy] = useState(false),
@@ -22,22 +37,17 @@ export function V4Reception() {
     ]),
   );
   const waiting = state.shipments.filter((s) => s.status === 'in_transit' || s.status === 'partial');
-  const remaining = (s: Shipment, article: string) =>
-    Math.max(
-      0,
-      (s.items.find((i) => i.article === article)?.quantity ?? 0) -
-        state.receipts
-          .filter((r) => r.shipmentId === s.id)
-          .reduce(
-            (n, r) =>
-              n +
-              (r.items[article] ?? 0) +
-              (r.missing?.[article] === 'lost'
-                ? Math.max(0, (r.expected?.[article] ?? 0) - (r.items[article] ?? 0))
-                : 0),
-            0,
-          ),
-    );
+  const remaining = (s: Shipment, article: string) => remainingShipmentQuantity(state, s, article);
+  const close = () => {
+    setShipment(undefined);
+    onClose?.();
+  };
+  const adjustments = shipment
+    ? purchaseAdjustmentCompensations(
+        state,
+        Object.entries(lines).map(([article, line]) => ({ article, quantity: line.good, at: shipment.at })),
+      )
+    : [];
   const change = (id: string, value: Partial<Line>) => {
     setLines((current) => ({ ...current, [id]: { ...current[id], ...value } }));
     setConfirm(false);
@@ -56,40 +66,62 @@ export function V4Reception() {
     { good: 0, damaged: 0, missing: 0 },
   );
   return (
-    <Panel title="Recibir mercancía">
-      {waiting.length ? (
-        waiting.map((s) => (
-          <div className="list-row" key={s.id}>
-            <div>
-              <strong>
-                {s.from} · {s.items.length} artículos
-              </strong>
-              <small>Salida {date(s.at)}</small>
-            </div>
-            <button
-              className="button secondary"
-              disabled={!app.online}
-              onClick={() => {
-                setShipment(s);
-                setLines(
-                  Object.fromEntries(
-                    s.items.map((i) => [i.article, { good: 0, damaged: 0, missing: 'later', files: [] }]),
-                  ),
-                );
-                setError('');
-                setNotes('');
-                setConfirm(false);
-              }}
-            >
-              Recibir
-            </button>
-          </div>
-        ))
-      ) : (
-        <Empty title="Sin envíos en camino" />
+    <>
+      {!initialShipment && (
+        <Panel title="Recibir mercancía">
+          {waiting.length ? (
+            waiting.map((s) => (
+              <div className="list-row" key={s.id}>
+                <div>
+                  <strong>
+                    {s.from} · {s.items.length} artículos
+                  </strong>
+                  <small>Salida {date(s.at)}</small>
+                </div>
+                <button
+                  className="button secondary"
+                  disabled={!app.online}
+                  onClick={() => {
+                    setShipment(s);
+                    setLines(emptyLines(s));
+                    setUndoAdjustment(true);
+                    setError('');
+                    setNotes('');
+                    setConfirm(false);
+                  }}
+                >
+                  Recibir
+                </button>
+              </div>
+            ))
+          ) : (
+            <Empty title="Sin envíos en camino" />
+          )}
+        </Panel>
       )}
+      {!initialShipment &&
+        actor.role === 'admin' &&
+        state.receipts.some((receipt) =>
+          state.stock.some((row) => row.referenceId === receipt.id && row.adjustmentId),
+        ) && (
+          <Panel title="Recepciones con ajustes">
+            {state.receipts.toReversed().map((receipt) => {
+              const movements = state.stock.filter(
+                (row) => row.referenceId === receipt.id && row.adjustmentId,
+              );
+              return (
+                movements.length > 0 && (
+                  <div key={receipt.id}>
+                    <p>Recepción · {date(receipt.at)}</p>
+                    <PurchaseAdjustmentHistory state={state} movements={movements} />
+                  </div>
+                )
+              );
+            })}
+          </Panel>
+        )}
       {shipment && (
-        <Modal title="Recibir mercancía" onClose={() => !busy && setShipment(undefined)}>
+        <Modal title="Recibir mercancía" onClose={() => !busy && close()}>
           <form
             className="fields-form"
             onSubmit={async (e) => {
@@ -119,8 +151,9 @@ export function V4Reception() {
                   shipmentId: shipment.id,
                   lines: payload,
                   notes,
+                  undoAdjustment: undoAdjustment && adjustments.length > 0,
                 });
-                setShipment(undefined);
+                close();
                 app.toast(result.message);
               } catch (failure) {
                 setError((failure as Error).message);
@@ -220,12 +253,22 @@ export function V4Reception() {
             <p role="status">
               Llegaron bien {totals?.good} · Dañados {totals?.damaged} · Faltan {totals?.missing}
             </p>
+            {adjustments.length > 0 && (
+              <label>
+                <input
+                  type="checkbox"
+                  checked={undoAdjustment}
+                  onChange={(event) => setUndoAdjustment(event.target.checked)}
+                />
+                Deshacer ese ajuste
+              </label>
+            )}
             <button className="button primary" disabled={busy}>
               {busy ? 'Guardando…' : confirm ? 'Confirmar recepción' : 'Revisar resumen'}
             </button>
           </form>
         </Modal>
       )}
-    </Panel>
+    </>
   );
 }

@@ -298,7 +298,7 @@ test('acciones agrupadas, programación editable y validación de hora de sorpre
   await page.getByRole('button', { name: 'Editar', exact: true }).click();
   await expect(dialog.getByLabel('Alcance')).toHaveValue('custom');
   await expect(dialog.getByRole('checkbox', { name: 'Contar efectivo', exact: true })).not.toBeChecked();
-  await dialog.getByRole('checkbox', { name: /Ojo de Diablo/ }).uncheck();
+  await dialog.getByRole('checkbox', { name: 'Bolsas · Ojo de Diablo', exact: true }).uncheck();
   await dialog.getByRole('button', { name: 'Guardar programación', exact: true }).click();
   await expect
     .poll(async () => (await snapshot(request)).state.settings[0].nextOpeningAudit?.items.length)

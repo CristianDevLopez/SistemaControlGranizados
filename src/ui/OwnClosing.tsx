@@ -7,6 +7,7 @@ import {
   closingNeedsRecount,
   countHasDifferences,
   paymentsByMethod,
+  pendingCashExpenses,
 } from '../domain/engine.ts';
 import type { Count } from '../domain/types.ts';
 import { useApp } from '../lib/store.tsx';
@@ -63,6 +64,11 @@ export function OwnClosing({ requestsOnly = false, day }: { requestsOnly?: boole
           );
           if (!count) return null;
           const summary = state.ownTurnSummary?.find((item) => item.shiftId === shift.id);
+          const localExpenses = pendingCashExpenses(state, shift.id);
+          const pending = summary?.pendingCashExpenses ?? {
+            count: localExpenses.length,
+            amount: localExpenses.reduce((total, expense) => total + expense.amount, 0),
+          };
           const recorded = actor.role === 'admin' ? paymentsByMethod(state, shift.id) : undefined;
           const totals =
             actor.role === 'admin'
@@ -111,6 +117,13 @@ export function OwnClosing({ requestsOnly = false, day }: { requestsOnly?: boole
                   : 'Tu conteo cuadra. Sigue con la entrega de efectivo.'}
               </p>
               {shift.closingReview?.status === 'pending' && <p>Cierre pendiente de aprobación.</p>}
+              {pending.count > 0 && (
+                <p className="notice warning">
+                  Hay {pending.count}{' '}
+                  {pending.count === 1 ? 'gasto en efectivo por aprobar' : 'gastos en efectivo por aprobar'} (
+                  {money(pending.amount)}). Un admin revisa el cierre.
+                </p>
+              )}
               {summary?.handoffs.map((item) => (
                 <p key={item.id}>
                   {item.destination}

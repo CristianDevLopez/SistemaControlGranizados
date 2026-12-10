@@ -131,7 +131,13 @@ it('deja una propuesta pendiente sin mutar negocio y rechazarla no crea una bols
   const rejected = run(
     pending,
     'v4',
-    { action: 'closing_resolve', shiftId: ids.shift, approve: false, notes: 'No aprobado' },
+    {
+      action: 'closing_resolve',
+      shiftId: ids.shift,
+      proposalId: pending.shifts[0].v4Reviews!.at(-1)!.id,
+      approve: false,
+      notes: 'No aprobado',
+    },
     other,
   ).state;
   expect(rejected.bags).toEqual([]);
@@ -150,7 +156,13 @@ it('re-ejecuta una propuesta pendiente una sola vez al aprobarla', () => {
   const approved = run(
     pending,
     'v4',
-    { action: 'closing_resolve', shiftId: ids.shift, approve: true, notes: 'Confirmado' },
+    {
+      action: 'closing_resolve',
+      shiftId: ids.shift,
+      proposalId: pending.shifts[0].v4Reviews!.at(-1)!.id,
+      approve: true,
+      notes: 'Confirmado',
+    },
     other,
   ).state;
 
@@ -163,10 +175,16 @@ it('re-ejecuta una propuesta pendiente una sola vez al aprobarla', () => {
     run(
       approved,
       'v4',
-      { action: 'closing_resolve', shiftId: ids.shift, approve: true, notes: 'Duplicado' },
+      {
+        action: 'closing_resolve',
+        shiftId: ids.shift,
+        proposalId: pending.shifts[0].v4Reviews!.at(-1)!.id,
+        approve: true,
+        notes: 'Duplicado',
+      },
       other,
     ),
-  ).toThrow(/pendiente/);
+  ).toThrow(/propuesta de cierre cambió/);
 });
 
 it('no anula una segunda bolsa cuando opening_remove ya explica el sobrante', () => {
@@ -206,7 +224,13 @@ it('no anula una segunda bolsa cuando opening_remove ya explica el sobrante', ()
   const approved = run(
     pending,
     'v4',
-    { action: 'closing_resolve', shiftId: ids.shift, approve: true, notes: 'Confirmado' },
+    {
+      action: 'closing_resolve',
+      shiftId: ids.shift,
+      proposalId: pending.shifts[0].v4Reviews!.at(-1)!.id,
+      approve: true,
+      notes: 'Confirmado',
+    },
     other,
   ).state;
   expect(approved.bags[0].voidedAt).toBeTruthy();
@@ -250,7 +274,13 @@ it('ejecuta una sola vez los efectos tardíos de una anulación al aprobar el ci
   const approved = run(
     pending,
     'v4',
-    { action: 'closing_resolve', shiftId: ids.shift, approve: true, notes: 'Confirmado' },
+    {
+      action: 'closing_resolve',
+      shiftId: ids.shift,
+      proposalId: pending.shifts[0].v4Reviews!.at(-1)!.id,
+      approve: true,
+      notes: 'Confirmado',
+    },
     other,
   ).state;
   expect(approved.orders.find((o) => o.id === created.order.id)?.status).toBe('voided');
@@ -284,7 +314,13 @@ it('un cierre aprobado infiere paquete de dulce sin pérdida y sin tocar negocio
   const approved = run(
     pending,
     'v4',
-    { action: 'closing_resolve', shiftId: ids.shift, approve: true, notes: 'Verificado' },
+    {
+      action: 'closing_resolve',
+      shiftId: ids.shift,
+      proposalId: pending.shifts[0].v4Reviews!.at(-1)!.id,
+      approve: true,
+      notes: 'Verificado',
+    },
     other,
   ).state;
   expect(

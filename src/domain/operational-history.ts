@@ -26,6 +26,7 @@ export function operationalHistory(
         needed.has(row.eventId) ||
         latestIds.has(row.id) ||
         !!row.inventoryAdjustment ||
+        !!row.receiptReview ||
         !!row.purchaseDownloads,
     ),
     parameters: state.parameters.filter((row) => row.kind === 'catalog' && versions.has(row.version)),

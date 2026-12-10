@@ -164,6 +164,11 @@ it('verifica transferencias por separado y aplica cambios de medio sin editar el
 });
 
 it('confirma un canje parcial de tres códigos con la venta y preserva el no utilizado en PostgreSQL', async () => {
+  const pending = (await db.load()).state.expenses.filter((item) => item.status === 'pending');
+  for (const expense of pending)
+    expect((await execute('approve_expense', { expenseId: expense.id, approve: true }, other)).status).toBe(
+      'accepted',
+    );
   const prior = (await db.load()).state;
   const original = prior.counts.find((item) => item.id === prior.shifts[0].closingCountId)!;
   const preview = closingPreview(prior, ids.shift, original);

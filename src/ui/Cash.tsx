@@ -32,6 +32,7 @@ import { auditCanCount } from '../domain/operational-audit.ts';
 import { VisibleClosing } from './VisibleClosing.tsx';
 import { OwnClosing } from './OwnClosing.tsx';
 import { RegisterCashExpense } from './RegisterCashExpense.tsx';
+import { MerchandiseArrivals, useMerchandiseBeforeCount } from './Merchandise.tsx';
 import { ClosingComparison, closingHasDifferences, type ClosingValues } from './ClosingReview.tsx';
 import {
   Badge,
@@ -552,7 +553,10 @@ function OpeningCountDialog({
 }
 
 function employeeShiftStatus(shift: Shift) {
-  if (shift.closingReview?.automatic) return 'Cierre automático';
+  if (shift.closingReview?.automatic)
+    return shift.blindOpening?.status === 'authorized'
+      ? 'Cierre automático · Apertura con diferencia en revisión'
+      : 'Cierre automático';
   if (shift.closingReview?.status === 'pending') return 'Cierre por aprobar';
   if (shift.blindOpening?.status === 'review') return 'Apertura por autorizar';
   if (shift.blindOpening?.status === 'recount' || shift.blindClosing?.status === 'recount')
@@ -602,6 +606,7 @@ function EmployeeCash() {
   const canStart = actor.primary && actor.role !== 'apoyo' && hasPermission(actor, 'shifts');
   const sharedRegister = !!actor.registerAuthorizedBy;
   const [count, setCount] = useState<EmployeeCountKind | null>(null);
+  const { beforeCount, merchandisePrompt } = useMerchandiseBeforeCount();
   const [employeeTab, setEmployeeTab] = useState<'current' | 'history'>('current');
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState('');
@@ -617,6 +622,8 @@ function EmployeeCash() {
     !auditId;
   return (
     <div className="page-stack">
+      {merchandisePrompt}
+      {state.settings[0].v4Enabled && <MerchandiseArrivals />}
       <div className="page-toolbar">
         <h2>{sharedRegister ? 'Caja del local' : 'Mi turno'}</h2>
         {!active && canStart && (
@@ -629,21 +636,25 @@ function EmployeeCash() {
               !!state.registerClosingPending ||
               (sharedRegister && !!state.sharedShift)
             }
-            onClick={async () => {
-              setStarting(true);
-              setError('');
-              try {
-                const result = await app.run('request_shift', {}, { onlineOnly: true });
-                app.toast(
-                  sharedRegister
-                    ? result.message
-                    : 'Solicitud enviada. Un administrador debe autorizar la apertura.',
-                );
-              } catch (e) {
-                setError((e as Error).message);
-              } finally {
-                setStarting(false);
-              }
+            onClick={() => {
+              const request = async () => {
+                setStarting(true);
+                setError('');
+                try {
+                  const result = await app.run('request_shift', {}, { onlineOnly: true });
+                  app.toast(
+                    sharedRegister
+                      ? result.message
+                      : 'Solicitud enviada. Un administrador debe autorizar la apertura.',
+                  );
+                } catch (e) {
+                  setError((e as Error).message);
+                } finally {
+                  setStarting(false);
+                }
+              };
+              if (state.settings[0].nextOpeningAudit?.scope) beforeCount(request);
+              else void request();
             }}
           >
             <Plus size={17} />
@@ -744,7 +755,7 @@ function EmployeeCash() {
 
               {active.status === 'open' && owns && (
                 <div className="button-row">
-                  {opening === 'audit' ? (
+                  {opening === 'audit' || active.blindOpening?.audit ? (
                     <button
                       className="button primary"
                       disabled={!app.online}
@@ -768,7 +779,7 @@ function EmployeeCash() {
                         <button
                           className="button primary"
                           disabled={!app.online}
-                          onClick={() => setCount('opening')}
+                          onClick={() => beforeCount(() => setCount('opening'))}
                         >
                           {opening === 'recount' ? 'Volver a contar la apertura' : 'Contar apertura'}
                         </button>
@@ -777,16 +788,18 @@ function EmployeeCash() {
                         <button
                           className="button primary"
                           disabled={!app.online}
-                          onClick={async () => {
-                            setError('');
-                            try {
-                              if (state.settings[0].v4Enabled && !active.v4ClosingStarted)
-                                await app.run('v4', { action: 'start_closing', shiftId: active.id });
-                              setCount('closing');
-                            } catch (error) {
-                              setError((error as Error).message);
-                            }
-                          }}
+                          onClick={() =>
+                            beforeCount(async () => {
+                              setError('');
+                              try {
+                                if (state.settings[0].v4Enabled && !active.v4ClosingStarted)
+                                  await app.run('v4', { action: 'start_closing', shiftId: active.id });
+                                setCount('closing');
+                              } catch (error) {
+                                setError((error as Error).message);
+                              }
+                            })
+                          }
                         >
                           {recount
                             ? 'Este será tu segundo conteo'
@@ -986,7 +999,7 @@ export function Cash({ onRequests }: { onRequests: () => void }) {
       : !!state.paymentChangeOrderIds?.length);
   return (
     <div className="page-stack">
-      {active?.v5GlobalStatus === 'counting' && (
+      {(active?.v5GlobalStatus === 'counting' || active?.v5GlobalStatus === 'due') && (
         <button className="button primary" onClick={() => setGlobalOpen(true)}>
           Contar arqueo global
         </button>
@@ -1014,6 +1027,7 @@ function AdminCash() {
     owns = hasPermission(actor, 'shifts') && isShiftCashier({ ...actor, online: app.online }, active),
     directOpening = admin && app.online;
   const { auditId, auditRequest, nextOpeningAudit } = state.settings[0];
+  const { beforeCount, merchandisePrompt } = useMerchandiseBeforeCount();
   const operationalAudit =
     auditRequest?.scope && auditCanCount({ ...actor, online: app.online }, auditRequest, active)
       ? auditRequest
@@ -1046,6 +1060,8 @@ function AdminCash() {
 
   return (
     <div className="page-stack">
+      {merchandisePrompt}
+      {state.settings[0].v4Enabled && <MerchandiseArrivals />}
       <div className="page-toolbar">
         <div>
           <h2>Turno y efectivo</h2>
@@ -1057,25 +1073,28 @@ function AdminCash() {
             disabled={
               !!auditId || !hasPermission(actor, 'shifts') || (admin && !app.online && !actor.primary)
             }
-            onClick={() =>
-              directOpening
-                ? setForm({
-                    title: 'Iniciar caja',
-                    type: 'request_shift',
-                    fields: [
-                      {
-                        name: 'base',
-                        label: 'Base inicial (se utilizará el saldo físico anterior cuando exista)',
-                        type: 'money',
-                        value: 0,
-                        min: 0,
-                        required: true,
-                      },
-                      openingItemsField(state),
-                    ],
-                  })
-                : void act('request_shift')
-            }
+            onClick={() => {
+              const request = () =>
+                directOpening
+                  ? setForm({
+                      title: 'Iniciar caja',
+                      type: 'request_shift',
+                      fields: [
+                        {
+                          name: 'base',
+                          label: 'Base inicial (se utilizará el saldo físico anterior cuando exista)',
+                          type: 'money',
+                          value: 0,
+                          min: 0,
+                          required: true,
+                        },
+                        openingItemsField(state),
+                      ],
+                    })
+                  : void act('request_shift');
+              if (nextOpeningAudit?.scope) beforeCount(request);
+              else request();
+            }}
           >
             <Plus size={17} />
             {directOpening || (admin && !actor.primary) ? 'Iniciar caja' : 'Solicitar turno'}
@@ -1163,7 +1182,7 @@ function AdminCash() {
                   active.status === 'open' &&
                   owns &&
                   !auditId &&
-                  active.blindOpening?.status === 'audit' && (
+                  (active.blindOpening?.status === 'audit' || active.blindOpening?.audit) && (
                     <button className="button primary" onClick={() => setCount('opening_audit')}>
                       Presentar arqueo de apertura
                     </button>
@@ -1172,7 +1191,10 @@ function AdminCash() {
                   <>
                     {!active.openingCountId &&
                       !['review', 'audit'].includes(active.blindOpening?.status ?? '') && (
-                        <button className="button secondary" onClick={() => setCount('opening')}>
+                        <button
+                          className="button secondary"
+                          onClick={() => beforeCount(() => setCount('opening'))}
+                        >
                           <ClipboardCheck size={17} />
                           {active.blindOpening?.status === 'recount'
                             ? 'Volver a contar la apertura'
@@ -1182,11 +1204,17 @@ function AdminCash() {
                     {(!shiftBlocksSales(active) || recount || active.v4ClosingStarted) && (
                       <button
                         className="button primary"
-                        onClick={async () => {
-                          if (state.settings[0].v4Enabled)
-                            await app.run('v4', { action: 'start_closing', shiftId: active.id });
-                          setCount('closing');
-                        }}
+                        onClick={() =>
+                          beforeCount(async () => {
+                            try {
+                              if (state.settings[0].v4Enabled)
+                                await app.run('v4', { action: 'start_closing', shiftId: active.id });
+                              setCount('closing');
+                            } catch (failure) {
+                              setError((failure as Error).message);
+                            }
+                          })
+                        }
                       >
                         {recount || active.blindClosing?.countIds?.length
                           ? 'Este será tu segundo conteo'

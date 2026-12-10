@@ -24,6 +24,7 @@ type PurchaseRow = {
   article: string;
   quantity: number | '';
   unitCost: number | null;
+  fixedAmount?: number;
 };
 
 const newRow = (id: number): PurchaseRow => ({ id, article: '', quantity: 1, unitCost: null });
@@ -62,12 +63,14 @@ export function PurchaseForm({
   paidAmount,
   initialItems,
   inventorySummary = false,
+  fixedLineAmounts = false,
   onSubmit,
   ...form
 }: Omit<ComponentProps<typeof FieldsForm>, 'onSubmit' | 'children'> & {
   paidAmount?: number;
   initialItems?: ShipmentLine[];
   inventorySummary?: boolean;
+  fixedLineAmounts?: boolean;
   onSubmit: (values: Record<string, unknown>, items: ShipmentLine[]) => Promise<unknown>;
 }) {
   const { state } = useApp().data!;
@@ -93,10 +96,10 @@ export function PurchaseForm({
       <FieldsForm
         {...form}
         onSubmit={async (values) => {
-          const items = rows.map(({ article, quantity, unitCost }) => {
+          const items = rows.map(({ article, quantity, unitCost, fixedAmount }) => {
             if (!article || quantity === '' || unitCost === null)
               throw new Error('Completa el artículo, la cantidad y el costo unitario de cada fila.');
-            return { article, quantity, unitCost };
+            return { article, quantity, unitCost, ...(fixedAmount !== undefined && { fixedAmount }) };
           });
           await onSubmit(values, items);
         }}
@@ -149,10 +152,19 @@ export function PurchaseForm({
                   <MoneyInput
                     required
                     preview={false}
-                    amount={row.unitCost}
+                    amount={row.unitCost === null ? null : Math.round(row.unitCost)}
                     onChange={(_, unitCost) => update(row.id, { unitCost })}
                   />
                 </label>
+                {fixedLineAmounts && (
+                  <label>
+                    Importe fijado de la línea
+                    <MoneyInput
+                      amount={row.fixedAmount ?? null}
+                      onChange={(_, fixedAmount) => update(row.id, { fixedAmount: fixedAmount ?? undefined })}
+                    />
+                  </label>
+                )}
                 <button
                   className="icon-button"
                   type="button"

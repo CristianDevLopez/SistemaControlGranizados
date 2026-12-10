@@ -79,6 +79,7 @@ it('cambia tamaño y receta y permite rechazar toda la corrección sin dejar mov
     {
       action: 'closing_resolve',
       shiftId: ids.shift,
+      proposalId: s.shifts[0].v4Reviews!.at(-1)!.id,
       approve: false,
       notes: 'La cámara confirmó el tamaño original',
     },
@@ -114,7 +115,13 @@ it('una venta de cierre incluye los dulces de la adición y los devuelve al anul
   s = run(
     s,
     'v4',
-    { action: 'closing_resolve', shiftId: ids.shift, approve: true, notes: 'Venta verificada' },
+    {
+      action: 'closing_resolve',
+      shiftId: ids.shift,
+      proposalId: s.shifts[0].v4Reviews!.at(-1)!.id,
+      approve: true,
+      notes: 'Venta verificada',
+    },
     other,
   ).state;
   expect(s.orders[0].candyConsumption?.['supply:minichicles']).toBe(3);
@@ -156,12 +163,29 @@ it('la revisión posterior exige otra persona y solo ajusta hoy cuando se solici
     admin,
   ).state;
   expect(() =>
-    run(s, 'v4', { action: 'closing_resolve', shiftId: ids.shift, approve: true, notes: 'Confirmo' }, admin),
+    run(
+      s,
+      'v4',
+      {
+        action: 'closing_resolve',
+        shiftId: ids.shift,
+        proposalId: s.shifts[0].v4Reviews!.at(-1)!.id,
+        approve: true,
+        notes: 'Confirmo',
+      },
+      admin,
+    ),
   ).toThrow();
   s = run(
     s,
     'v4',
-    { action: 'closing_resolve', shiftId: ids.shift, approve: true, notes: 'Prueba verificada' },
+    {
+      action: 'closing_resolve',
+      shiftId: ids.shift,
+      proposalId: s.shifts[0].v4Reviews!.at(-1)!.id,
+      approve: true,
+      notes: 'Prueba verificada',
+    },
     other,
   ).state;
   expect(stockBalances(s)[article]).toBe(before);

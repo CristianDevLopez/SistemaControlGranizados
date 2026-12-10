@@ -272,6 +272,7 @@ export function FieldsForm({
   onCancel,
   initial = {},
   onValuesChange,
+  submitDisabled = false,
 }: {
   fields: Field[];
   onSubmit: (values: Record<string, any>) => Promise<unknown>;
@@ -280,6 +281,7 @@ export function FieldsForm({
   onCancel?: () => void;
   initial?: Record<string, unknown>;
   onValuesChange?: (values: Record<string, any>) => void;
+  submitDisabled?: boolean;
 }) {
   const app = useApp();
   const [enteredValues, setValues] = useState<Record<string, any>>(() =>
@@ -303,6 +305,7 @@ export function FieldsForm({
       className="fields-form"
       onSubmit={async (e) => {
         e.preventDefault();
+        if (busy || submitDisabled) return;
         setError('');
         setBusy(true);
         try {
@@ -435,7 +438,7 @@ export function FieldsForm({
             Cancelar
           </button>
         )}
-        <button className="button primary" disabled={busy}>
+        <button className="button primary" disabled={busy || submitDisabled}>
           {busy ? <LoaderCircle className="spin" size={18} /> : null}
           {busy ? 'Guardando…' : submit}
         </button>

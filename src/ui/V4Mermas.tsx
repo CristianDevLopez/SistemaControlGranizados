@@ -2,8 +2,15 @@ import { operatingDay, recordBusinessDate, OPERATING_DAY_LABEL } from '../domain
 import { PerformanceReport } from './PerformanceReport.tsx';
 import { useState } from 'react';
 import { articles } from '../domain/engine.ts';
+import { receiptLineReview } from '../domain/receipt-review.ts';
 import { businessDay, periodStart } from '../domain/business-date.ts';
-import { currentMerma, inLossPeriod, lossTrackingFrom } from '../domain/mermas.ts';
+import {
+  canReclassifyServedLoss,
+  currentMerma,
+  inLossPeriod,
+  lossTrackingFrom,
+  lostSaleValue,
+} from '../domain/mermas.ts';
 import type { Request } from '../domain/types.ts';
 import { useApp } from '../lib/store.tsx';
 import { Badge, Empty, FieldsForm, Modal, Panel, Stat, date, money, type Field } from './components.tsx';
@@ -71,6 +78,7 @@ export function V4Mermas() {
         (status === 'open' ? ['open', 'partial'].includes(r.merma.state) : r.merma.state === status)),
   );
   const total = entries.reduce((n, r) => n + r.merma!.quantity * r.merma!.unitCost, 0);
+  const lostSales = entries.reduce((sum, loss) => sum + lostSaleValue(loss), 0);
   const lossByRequest = new Map(
     state.requests.filter((r) => r.reportedLoss).map((r) => [r.id, r.reportedLoss!]),
   );
@@ -193,12 +201,13 @@ export function V4Mermas() {
           }
         </Badge>
         <h3>
-          {merma.article === 'cash' ? 'Efectivo' : (names.get(merma.article) ?? merma.article)} ·{' '}
-          {merma.quantity}
+          {merma.reason ??
+            (merma.article === 'cash' ? 'Efectivo' : (names.get(merma.article) ?? merma.article))}{' '}
+          · {merma.quantity}
         </h3>
         <p>
-          Costo {money(merma.unitCost * merma.quantity)} · Valor de venta{' '}
-          {money(merma.saleValue * merma.quantity)} · {merma.type}
+          <strong>Valor de venta {money(lostSaleValue(r))}</strong> · Costo{' '}
+          {money(merma.unitCost * merma.quantity)} · {merma.type}
         </p>
         <p>
           {date(r.at)} ·{' '}
@@ -325,7 +334,8 @@ export function V4Mermas() {
       )}
       {historical && <h2>Historial anterior al reinicio · solo consulta</h2>}
       <div className="stats-grid">
-        <Stat label="Pérdidas del período" value={money(total)} />
+        <Stat label="Pérdidas al costo" value={money(total)} />
+        <Stat label="Ventas perdidas (precio de venta)" value={money(lostSales)} />
         <Stat label="Recuperado" value={money(recovered)} />
         <Stat label="Pérdida neta" value={money(total - recovered)} />
         <Stat label="Abiertas" value={String(open)} />
@@ -445,7 +455,7 @@ export function V4Mermas() {
             .filter((r) => r.v4 && inLossPeriod(state, r.at))
             .flatMap((r) =>
               Object.keys(r.items)
-                .filter((article) => !r.reviewed?.[article])
+                .filter((article) => !receiptLineReview(state, r, article))
                 .map((article) => (
                   <div className="list-row" key={r.id + article}>
                     <div>
@@ -499,6 +509,7 @@ export function V4Mermas() {
                 ...(!m?.emptyCup && m?.article.startsWith('cup:')
                   ? [['empty', 'Vaso vacío perdido o dañado']]
                   : []),
+                ...(m && canReclassifyServedLoss(m) ? [['served', 'Corregir a vaso servido con licor']] : []),
               ].map(([value, label]) => (
                 <option key={value} value={value}>
                   {label}

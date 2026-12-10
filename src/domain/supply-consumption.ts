@@ -1,5 +1,7 @@
 import { isConsumableSupply } from './supplies.ts';
 import { isGlobalCountApproved } from './v5-inventory.ts';
+import { assert, eventId, quantity } from './engine.ts';
+import { v4Move, v4Note, type V4Context } from './v4-runtime.ts';
 import type { Count, State } from './types.ts';
 
 export type SupplyObservation = {
@@ -7,21 +9,22 @@ export type SupplyObservation = {
   quantity: number;
   from?: string;
   to: string;
+  pending?: boolean;
+  corrected?: number;
 };
 
 const cutoff = (count: Count) => count.cutoffAt ?? count.at;
 const day = 86400000;
 
 export function recordSupplyObservations(state: State, count: Count) {
-  if (!count.global) return;
-  const globals = state.counts
-    .filter((item) => cutoff(item) < cutoff(count) && isGlobalCountApproved(state, item))
-    .sort((a, b) => cutoff(b).localeCompare(cutoff(a)));
+  const earlier = approvedSupplyCounts(state).filter((item) => cutoff(item) < cutoff(count));
   for (const [article, actual] of Object.entries(count.items)) {
     if (!isConsumableSupply(state, article)) continue;
     const difference = actual - (count.expectedItems?.[article] ?? 0);
     if (!difference) continue;
-    const previous = globals.find((item) => Object.hasOwn(item.items, article));
+    const previous = earlier.find(
+      (item) => Object.hasOwn(item.items, article) && !item.supplyObservations?.[article]?.pending,
+    );
     (count.supplyObservations ??= {})[article] = {
       kind: difference < 0 ? 'consumption' : 'surplus',
       quantity: Math.abs(difference),
@@ -33,13 +36,75 @@ export function recordSupplyObservations(state: State, count: Count) {
 }
 
 export function approvedSupplyCounts(state: State) {
+  const surplusByCount = new Map<string, NonNullable<Count['supplyObservations']>>();
+  const counts = new Map(state.counts.map((count) => [count.id, count]));
+  for (const request of state.requests) {
+    const result = supplySurplusObservation(request, counts.get(request.referenceId ?? ''));
+    if (!result) continue;
+    const [article, observation] = result;
+    const entries = surplusByCount.get(request.referenceId!) ?? {};
+    entries[article] = observation;
+    surplusByCount.set(request.referenceId!, entries);
+  }
   return state.counts
-    .filter((count) => isGlobalCountApproved(state, count))
+    .filter(
+      (count) =>
+        isGlobalCountApproved(state, count) ||
+        (!!count.auditScope &&
+          state.requests.some(
+            (request) =>
+              request.referenceId === count.id && request.status === 'approved' && !request.supplySurplus,
+          )),
+    )
+    .map((count) => {
+      const observations = surplusByCount.get(count.id);
+      return observations
+        ? { ...count, supplyObservations: { ...count.supplyObservations, ...observations } }
+        : count;
+    })
     .sort((a, b) => cutoff(b).localeCompare(cutoff(a)));
 }
 
-export function supplyCoverage(counts: Count[], article: string, balance: number, today: string) {
-  const [last, previous] = counts.filter((count) => Object.hasOwn(count.items, article));
+function supplySurplusObservation(request: State['requests'][number], count?: Count) {
+  const surplus = request.supplySurplus;
+  if (!surplus || !count) return;
+  const article = surplus.article;
+  const original = count.supplyObservations?.[article];
+  const delta =
+    surplus.corrected === undefined
+      ? surplus.quantity
+      : surplus.corrected - (count.expectedItems?.[article] ?? count.items[article] - surplus.quantity);
+  return [
+    article,
+    {
+      kind: delta < 0 ? 'consumption' : 'surplus',
+      quantity: Math.abs(delta),
+      from: original?.from,
+      to: cutoff(count),
+      pending: surplus.corrected === undefined,
+      corrected: surplus.corrected,
+    },
+  ] as const;
+}
+
+export function effectiveSupplyObservations(state: State, count: Count) {
+  return {
+    ...count.supplyObservations,
+    ...Object.fromEntries(
+      state.requests.flatMap((request) => {
+        if (request.referenceId !== count.id) return [];
+        const result = supplySurplusObservation(request, count);
+        return result ? [result] : [];
+      }),
+    ),
+  };
+}
+
+export function supplyCoverage(state: State, counts: Count[], article: string) {
+  const measured = counts.filter(
+    (count) => Object.hasOwn(count.items, article) && !count.supplyObservations?.[article]?.pending,
+  );
+  const [last, previous] = measured;
   if (!last) return undefined;
   const days = previous && (Date.parse(cutoff(last)) - Date.parse(cutoff(previous))) / day;
   const consumption = last.supplyObservations?.[article];
@@ -49,9 +114,133 @@ export function supplyCoverage(counts: Count[], article: string, balance: number
       : 0
     : Math.max(0, (last.expectedItems?.[article] ?? last.items[article]) - last.items[article]);
   const weekly = days && days > 0 ? (estimatedUse * 7) / days : undefined;
+  const anchor = measured.find((count) => count.global);
+  const purchases = anchor
+    ? state.stock
+        .filter(
+          (move) =>
+            move.article === article &&
+            move.at > cutoff(anchor) &&
+            ['receipt', 'receipt_correction', 'expense_purchase', 'purchase_reversal'].includes(move.reason),
+        )
+        .reduce((total, move) => total + move.quantity, 0)
+    : 0;
+  const counted = anchor ? (anchor.supplyObservations?.[article]?.corrected ?? anchor.items[article]) : 0;
   const until =
-    weekly && weekly > 0
-      ? new Date(Date.parse(today) + ((Math.max(0, balance) * 7) / weekly) * day).toISOString()
+    anchor && weekly && weekly > 0
+      ? new Date(
+          Date.parse(cutoff(anchor)) + ((Math.max(0, counted + purchases) * 7) / weekly) * day,
+        ).toISOString()
       : undefined;
-  return { quantity: last.items[article], at: cutoff(last), weekly, until };
+  return {
+    quantity: last.supplyObservations?.[article]?.corrected ?? last.items[article],
+    at: cutoff(last),
+    weekly,
+    until,
+  };
+}
+
+export function supplyAuditAdjustment(ctx: V4Context, count: Count, article: string, delta: number) {
+  const { state, actor, command, at } = ctx;
+  if (!isConsumableSupply(state, article)) return delta;
+  const pending = state.requests.filter(
+    (request) =>
+      request.status === 'pending' &&
+      request.supplySurplus?.article === article &&
+      !!request.supplySurplus.recountAt &&
+      count.auditMoment === 'next_opening' &&
+      request.supplySurplus.recountAt <= cutoff(count),
+  );
+  for (const request of pending) {
+    request.status = 'approved';
+    request.reviewedBy = actor.id;
+    request.reviewedAt = at;
+    request.resolutionId = count.id;
+    request.resolutionNotes = 'Resuelto con el conteo de apertura.';
+  }
+  if (delta <= 0 || pending.length) return delta;
+  state.requests.push({
+    id: eventId(command, 'supply-surplus:' + article),
+    type: 'difference',
+    referenceId: count.id,
+    status: 'pending',
+    at,
+    by: actor.id,
+    notes: 'Revisar insumo con más de lo esperado',
+    supplySurplus: { article, quantity: delta },
+  });
+  return 0;
+}
+
+export function resolveSupplySurplus(ctx: V4Context) {
+  const { state, actor, command, at } = ctx;
+  const { requestId, decision } = command.payload;
+  const request = state.requests.find((row) => row.id === requestId && row.status === 'pending');
+  const surplus = request?.supplySurplus;
+  const count = state.counts.find((row) => row.id === request?.referenceId);
+  assert(request && surplus && count, 'El excedente ya no está pendiente.');
+  assert(
+    decision === 'accept' || decision === 'correct' || decision === 'recount',
+    'Elige cómo resolver el excedente.',
+  );
+  const article = surplus.article;
+  if (decision === 'recount') {
+    assert(!surplus.recountAt, 'El recuento ya quedó programado.');
+    const settings = state.settings[0];
+    const scheduled = (settings.nextOpeningAudit ??= {
+      id: eventId(command, 'supply-recount'),
+      scope: 'custom',
+      mode: 'full',
+      cash: false,
+      by: actor.id,
+      at,
+      items: [],
+      payments: [],
+    });
+    if (!scheduled.global && scheduled.scope !== 'global' && !scheduled.items.includes(article))
+      scheduled.items.push(article);
+    if (scheduled.scope !== 'global' && !scheduled.global) scheduled.scope = 'custom';
+    surplus.recountAt = at;
+    return { referenceId: request.id, message: 'Recuento programado para la próxima apertura.' };
+  }
+  const notes = decision === 'correct' ? v4Note(command.payload.notes) : 'Excedente confirmado.';
+  const corrected =
+    decision === 'correct'
+      ? quantity(command.payload.counted, 'Cantidad contada', 1_000_000, true)
+      : count.items[article];
+  assert(Number.isInteger(corrected), 'Registra una cantidad entera.');
+  const expected = count.expectedItems?.[article] ?? count.items[article] - surplus.quantity;
+  const countedAt = cutoff(count);
+  const reportedAt = count.receivedAt ?? count.at;
+  const lateAdjustments = state.stock
+    .filter(
+      (row) =>
+        row.article === article &&
+        ['supply_count_resolution', 'supply_count_resolution_offset'].includes(row.reason) &&
+        row.at <= countedAt &&
+        (row.recordedAt ?? row.at) >= reportedAt &&
+        !count.stockEventIds?.includes(row.eventId),
+    )
+    .reduce((sum, row) => sum + row.quantity, 0);
+  const delta = corrected - expected - lateAdjustments;
+  const next = approvedSupplyCounts(state).findLast(
+    (row) =>
+      cutoff(row) > countedAt &&
+      Object.hasOwn(row.items, article) &&
+      !row.supplyObservations?.[article]?.pending,
+  );
+  surplus.corrected = corrected;
+  if (delta) {
+    v4Move({ ...ctx, at: countedAt }, article, delta, 'supply_count_resolution', request.id);
+    state.stock.at(-1)!.recordedAt = at;
+    if (next) {
+      v4Move({ ...ctx, at: cutoff(next) }, article, -delta, 'supply_count_resolution_offset', request.id);
+      state.stock.at(-1)!.recordedAt = at;
+    }
+  }
+  request.status = 'approved';
+  request.reviewedBy = actor.id;
+  request.reviewedAt = at;
+  request.resolutionNotes = notes;
+  return { referenceId: request.id, message: 'Excedente de insumo revisado.' };
 }

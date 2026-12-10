@@ -7,11 +7,16 @@ import {
   effectiveOpeningMovements,
 } from './opening-void.ts';
 import { businessDay } from './business-date.ts';
+import { purchaseAdjustedCount } from './expense-correction.ts';
 import { tankReading, legacyTankReading } from './tank-levels.ts';
 import { assert, articles, eventId, quantity, stockBalances, cashExpected } from './engine.ts';
 import { candies, componentCost } from './v4-catalog.ts';
 import { hasPermission } from './access.ts';
-import { recordSupplyObservations } from './supply-consumption.ts';
+import {
+  effectiveSupplyObservations,
+  recordSupplyObservations,
+  supplyAuditAdjustment,
+} from './supply-consumption.ts';
 import { v4Move, v4Note, v4Notify, addMerma, type V4Context } from './v4-runtime.ts';
 import type { State, Count, Shift } from './types.ts';
 
@@ -177,10 +182,11 @@ export function applyInventoryV5(ctx: V4Context) {
       Object.entries(items).map(([id, n]) => [id, n - (balances[id] ?? 0)]),
     );
     const id = eventId(command, 'global-count');
+    const openingAudit = !shift.openingAuthorization && !shift.openingCountId;
     const count: Count = {
       id,
-      kind: shift.openingCountId ? 'audit' : 'opening',
-      ...(!shift.openingCountId && shift.blindOpening?.depth && { auditMoment: 'next_opening' }),
+      kind: openingAudit ? 'opening' : 'audit',
+      ...(openingAudit && shift.blindOpening?.depth && { auditMoment: 'next_opening' }),
       global: true,
       openingVoidEventIds: [...new Set(state.stock.filter((m) => m.openingId).map((m) => m.eventId))],
       globalBatchId: previous[0] ?? id,
@@ -224,7 +230,8 @@ export function applyInventoryV5(ctx: V4Context) {
     });
     shift.v5GlobalRequestId = requestId;
     shift.v5GlobalStatus = 'review';
-    shift.blindOpening = { ...shift.blindOpening, status: 'review' };
+    if (!shift.openingAuthorization && ['pending', 'recount'].includes(shift.blindOpening?.status ?? ''))
+      shift.blindOpening = { ...shift.blindOpening, status: 'review', reviewReason: 'audit' };
     return { referenceId: id, message: 'Arqueo enviado. Otro administrador debe aprobarlo.' };
   }
   if (p.action === 'register_article') {
@@ -271,16 +278,30 @@ export function applyInventoryV5(ctx: V4Context) {
     if (p.approve !== true) {
       shift.v5GlobalRequestId = undefined;
       shift.v5GlobalCountIds = [];
-      shift.blindOpening = { ...shift.blindOpening, status: 'pending' };
+      shift.v5GlobalStatus = 'due';
+      if (
+        !shift.openingAuthorization &&
+        shift.blindOpening?.reviewReason === 'audit' &&
+        !shift.openingCountId
+      )
+        shift.blindOpening = { ...shift.blindOpening, status: 'pending' };
       return { message: 'Arqueo rechazado. El responsable debe contar de nuevo.' };
     }
-    const sealedBagDeltas = reconcileSealedBags(ctx, count);
+    const adjusted = purchaseAdjustedCount(state, count);
+    const sealedBagDeltas = reconcileSealedBags(ctx, adjusted);
     for (const [article, n] of Object.entries(count.items)) {
-      const difference = n - (count.expectedItems?.[article] ?? 0);
-      v4Move(ctx, article, difference - (sealedBagDeltas[article] ?? 0), 'audit_adjustment', count.id);
+      const difference = n - (adjusted.expectedItems?.[article] ?? 0);
+      v4Move(
+        ctx,
+        article,
+        supplyAuditAdjustment(ctx, count, article, difference) - (sealedBagDeltas[article] ?? 0),
+        'audit_adjustment',
+        count.id,
+      );
     }
     shift.v5GlobalStatus = 'approved';
-    if (!shift.openingCountId) {
+    const openingAudit = count.kind === 'opening' && !shift.openingAuthorization;
+    if (openingAudit && !shift.openingCountId) {
       shift.openingCountId = count.id;
       shift.base = count.cash ?? 0;
     } else if (count.difference && count.difference < 0)
@@ -296,7 +317,7 @@ export function applyInventoryV5(ctx: V4Context) {
     const prior = state.shifts.find((s) => s.id === shift.reconcileClosingId);
     if (prior?.closingReview?.inventoryVerification?.status === 'pending')
       prior.closingReview.inventoryVerification = { status: 'verified', countId: count.id };
-    if (count.auditMoment === 'next_opening') {
+    if (openingAudit && count.auditMoment === 'next_opening') {
       shift.blindOpening = {
         ...shift.blindOpening,
         status: 'review',
@@ -305,7 +326,11 @@ export function applyInventoryV5(ctx: V4Context) {
       };
       ((shift.operationsReview ??= {}).countResolutions ??= {})[count.id] = { at, by: actor.id, notes };
       v4Notify(ctx, 'apertura_diferencias', 'Apertura por autorizar · arqueo de apertura.', shift.id);
-    } else {
+    } else if (
+      !shift.openingAuthorization &&
+      shift.blindOpening?.reviewReason === 'audit' &&
+      shift.blindOpening.status === 'review'
+    ) {
       shift.blindOpening = { ...shift.blindOpening, status: 'reviewed' };
     }
     if (p.reference === true) setInventoryReference(ctx, count);
@@ -700,6 +725,9 @@ export function setInventoryReference(ctx: V4Context, count: Count) {
   );
   const wasActive = !!config.activatedAt;
   const items: Record<string, number> = { ...count.items, copita: 0 };
+  for (const [article, observation] of Object.entries(effectiveSupplyObservations(state, count)))
+    if (observation.pending) items[article] = count.expectedItems?.[article] ?? 0;
+    else if (observation.corrected !== undefined) items[article] = observation.corrected;
   for (const c of candies(state))
     items[c.id] = wasActive
       ? (count.expectedItems?.[c.id] ?? 0) +

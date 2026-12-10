@@ -1,4 +1,12 @@
-import { assert, articles, cashExpected, eventId, money, quantity } from './engine.ts';
+import {
+  assert,
+  articles,
+  closingExpectedCash,
+  eventId,
+  money,
+  pendingCashExpenses,
+  quantity,
+} from './engine.ts';
 import {
   v4Move,
   v4Note,
@@ -14,11 +22,16 @@ import type { Count, Order, Shift, State } from './types.ts';
 import { priceAdditions, additionsTotal } from './additions.ts';
 import { hasAlcohol, liquidPortions } from './flavors.ts';
 import { candyRecipe, additionRecipe, componentCost } from './v4-catalog.ts';
-import { isGlobalCountApproved, presentations, packageArticle, reconcileSealedBags } from './v5-inventory.ts';
+import { presentations, packageArticle, reconcileSealedBags } from './v5-inventory.ts';
 import { candies } from './v4-catalog.ts';
 import { purchaseAdjustedCount } from './expense-correction.ts';
 import { closingCupPackageHints, packageHintCorrections } from './closing-hints.ts';
-import { approveTurnCorrection, stageTurnCorrection } from './turn-correction.ts';
+import {
+  approveTurnCorrection,
+  assertOpeningReviewed,
+  inventoryCountedAfter,
+  stageTurnCorrection,
+} from './turn-correction.ts';
 import { isConsumableSupply } from './supplies.ts';
 
 function restoreState(target: State, snapshot: State) {
@@ -39,6 +52,10 @@ export function closingProposal(ctx: V4Context) {
     'Falta enviar el cierre. El cajero debe confirmar la entrega de efectivo en Turno y caja.',
   );
   assert(shift.cashierId !== actor.id, 'Otro administrador debe revisar el cierre.', 'FORBIDDEN');
+  assert(
+    pendingCashExpenses(state, shift.id).length === 0,
+    'Resuelve los gastos en efectivo pendientes antes de aprobar el cierre.',
+  );
   if (ctx.approvedClosing) assert(staged?.stagedCommand, 'La propuesta pendiente no tiene comando original.');
   assert(
     ctx.approvedClosing || !shift.v4Reviews?.some((r) => r.status !== 'rejected'),
@@ -67,7 +84,7 @@ export function closingProposal(ctx: V4Context) {
     paymentIds: [],
     before: { orders: [], payments: [], stock: [], packages: [], bags: [] },
     expected: {
-      cash: cashExpected(state, shift.id, employee.cutoffAt ?? employee.at),
+      cash: closingExpectedCash(state, shift, employee),
       items: { ...adjustedEmployee.expectedItems },
     },
     adjust: p.adjust !== false,
@@ -144,7 +161,7 @@ export function closingProposal(ctx: V4Context) {
       cutoffAt: employee.cutoffAt ?? employee.at,
       expectedItems: proposal.expected.items,
     });
-    for (const [article, delta] of Object.entries(employee.differences ?? {}))
+    for (const [article, delta] of Object.entries(adjustedEmployee.differences ?? {}))
       v4Move(ctx, article, delta - (correctedBags[article] ?? 0), 'approved_employee_count', proposal.id);
     shift.v4EmployeeAdjusted = true;
     proposal.appliedEmployeeCount = true;
@@ -169,6 +186,14 @@ export function closingProposal(ctx: V4Context) {
   }
   state.counts.push(proposal.count);
   if (proposal.adjust) countMermas(ctx, proposal.count, id);
+  else if (
+    proposal.count.difference &&
+    proposal.count.difference < 0 &&
+    state.expenses.some(
+      (expense) => expense.shiftId === shift.id && expense.source === 'cash' && expense.status === 'rejected',
+    )
+  )
+    countMermas(ctx, { ...proposal.count, differences: {} }, id);
   proposal.stockIds = state.stock.filter((m) => !oldStock.has(m.id)).map((m) => m.id);
   proposal.orderIds = state.orders.filter((o) => !oldOrders.has(o.id)).map((o) => o.id);
   proposal.paymentIds = state.payments.filter((x) => !oldPayments.has(x.id)).map((x) => x.id);
@@ -235,6 +260,16 @@ export function applyClosingCorrections(
     new Set(references).size === references.length,
     'Incluye una sola corrección por venta o apertura en cada propuesta.',
   );
+  const packageHints = closingCupPackageHints(state, shift, employee, proposal.id);
+  for (const article of new Set(
+    corrections.filter((row) => row.packageHint === true).map((row) => row.article),
+  )) {
+    const hint = packageHints.find((row) => 'package:' + row.sizeId === article);
+    const requested = corrections.filter(
+      (row) => row.kind === 'opening_add' && row.article === article,
+    ).length;
+    assert(hint && requested <= hint.packages, 'La pista de paquetes ya no coincide con el conteo.');
+  }
   for (let index = 0; index < corrections.length; index++) {
     const c = corrections[index];
     v4Note(c.notes);
@@ -273,6 +308,24 @@ export function applyClosingCorrections(
       } else if (c.article.startsWith('package:')) {
         const size = state.sizes.find((s) => c.article === 'package:' + s.id);
         assert(size, 'Tamaño desconocido.');
+        const need = packageHints.find((hint) => hint.sizeId === size.id)?.packages ?? 0;
+        const alreadyRecorded = state.packages.some(
+          (item) =>
+            item.sizeId === size.id &&
+            item.shiftId === shift.id &&
+            !item.voidedAt &&
+            !proposal.openingIds.includes(item.id) &&
+            item.openedAt === c.at &&
+            !!item.recordedAt &&
+            item.recordedAt >= (shift.closedAt ?? at),
+        );
+        const requestedAtSameTime = corrections.filter(
+          (item) => item.kind === 'opening_add' && item.article === c.article && item.at === c.at,
+        ).length;
+        assert(
+          !alreadyRecorded || need >= requestedAtSameTime,
+          'Ya se registró un paquete a esa hora. Indica la hora del nuevo paquete.',
+        );
         v4Move(ctx, c.article, -1, 'closing_opening', id, String(index));
         v4Move(
           ctx,
@@ -286,6 +339,7 @@ export function applyClosingCorrections(
           id: openingId,
           sizeId: size.id,
           units: state.settings[0].cupPackageUnits,
+          recordedAt: at,
           by: actor.id,
           openedAt: c.at,
           shiftId: shift.id,
@@ -578,9 +632,25 @@ export function resolveClosing(ctx: V4Context) {
     p = command.payload as Record<string, any>;
   const shift = state.shifts.find((s) => s.id === p.shiftId),
     proposal = shift?.v4Reviews?.at(-1);
-  assert(shift && proposal?.status === 'pending', 'Propuesta pendiente no disponible.');
+  assert(
+    shift && proposal?.status === 'pending' && proposal.id === p.proposalId,
+    'La propuesta de cierre cambió. Abre la revisión vigente.',
+    'CLOSING_CHANGED',
+  );
   assert(proposal.by !== actor.id, 'Otro administrador debe resolver tu propuesta.', 'FORBIDDEN');
   assert(shift.cashierId !== actor.id, 'No puedes confirmar tu propio cierre.', 'FORBIDDEN');
+  if (p.approve === true) {
+    assert(
+      !!proposal.posterior === (shift.closingReview?.status === 'approved'),
+      'Cambió el estado del cierre. Abre la revisión vigente.',
+      'CLOSING_CHANGED',
+    );
+    if (!proposal.posterior)
+      assert(
+        pendingCashExpenses(state, shift.id).length === 0,
+        'Resuelve los gastos en efectivo pendientes antes de aprobar el cierre.',
+      );
+  }
   proposal.reviewedBy = actor.id;
   proposal.reviewedAt = at;
   proposal.reviewNotes = v4Note(p.notes);
@@ -636,6 +706,22 @@ export function resolveClosing(ctx: V4Context) {
     assert(typeof p.approve === 'boolean', 'Selecciona aprobar o rechazar.');
     proposal.status = p.approve ? 'approved' : 'rejected';
     if (p.approve) {
+      const affected = new Set(Object.keys(proposal.findings ?? {}).filter((key) => key !== 'cash'));
+      for (const [article, delta] of Object.entries(proposal.findings ?? {}))
+        for (const id of Object.keys(servedCupLoss(state, proposal.count, article, -delta)?.components ?? {}))
+          affected.add(id);
+      for (const item of proposal.corrections) {
+        const article = String(item.article);
+        affected.add(article);
+        if (article.startsWith('package:')) affected.add('cup:' + article.slice(8));
+      }
+      assertOpeningReviewed(state, shift, affected);
+      const hints = closingCupPackageHints(state, shift, proposal.count, proposal.id);
+      for (const article of new Set(proposal.corrections.map((item) => item.article))) {
+        const hint = hints.find((item) => 'package:' + item.sizeId === article);
+        const requested = proposal.corrections.filter((item) => item.article === article).length;
+        assert(hint && requested <= hint.packages, 'La pista de paquetes ya no coincide con el conteo.');
+      }
       for (const [index, correction] of proposal.corrections.entries()) {
         const size = state.sizes.find((item) => correction.article === 'package:' + item.id);
         assert(correction.kind === 'opening_add' && size && shift.closedAt, 'Apertura de paquete inválida.');
@@ -647,6 +733,7 @@ export function resolveClosing(ctx: V4Context) {
           units,
           by: proposal.by,
           openedAt: shift.closedAt,
+          recordedAt: at,
           shiftId: shift.id,
         });
         proposal.openingIds.push(id);
@@ -656,9 +743,7 @@ export function resolveClosing(ctx: V4Context) {
         ] as const) {
           const counted =
             Object.hasOwn(proposal.count.items, article) ||
-            state.counts.some(
-              (item) => (item.cutoffAt ?? item.at) > shift.closedAt! && Object.hasOwn(item.items, article),
-            );
+            inventoryCountedAfter(state, article, shift.closedAt!);
           if (!counted) v4Move(ctx, article, amount, 'closing_opening', id);
         }
       }
@@ -669,24 +754,11 @@ export function resolveClosing(ctx: V4Context) {
           const cutoff = shift.closedAt ?? proposal.count.cutoffAt ?? proposal.count.at;
           const loss = servedCupLoss(state, proposal.count, article, -delta, cutoff);
           const deductedComponents = Object.fromEntries(
-            Object.entries(loss?.components ?? {}).filter(([id]) => {
-              if (!id.startsWith('liquid:')) return true;
-              const flavorId = id.slice(7);
-              return (
-                !state.counts.some(
-                  (count) =>
-                    (count.cutoffAt ?? count.at) > cutoff &&
-                    ((isGlobalCountApproved(state, count) && Object.hasOwn(count.items, id)) ||
-                      count.morningReadings?.tanks.some((reading) => reading.flavorId === flavorId)),
-                ) &&
-                !state.requests.some(
-                  (request) =>
-                    request.liquidAlert?.flavorId === flavorId &&
-                    !!request.liquidAlert.reading &&
-                    request.liquidAlert.reading.measuredAt > cutoff,
-                )
-              );
-            }),
+            Object.entries(loss?.components ?? {}).filter(
+              ([id]) =>
+                !inventoryCountedAfter(state, id, cutoff) &&
+                !(proposal.count.machineLevels && id.startsWith('liquid:')),
+            ),
           );
           for (const [id, amount] of Object.entries(deductedComponents))
             v4Move(ctx, id, -amount, 'merma_served', proposal.id, article);
@@ -728,7 +800,11 @@ export function resolveClosing(ctx: V4Context) {
           });
           loss.state = delta >= remaining ? 'reconciled' : 'partial';
         }
-        if (proposal.adjustToday && article !== 'cash')
+        if (
+          proposal.adjustToday &&
+          article !== 'cash' &&
+          !inventoryCountedAfter(state, article, shift.closedAt ?? proposal.count.at)
+        )
           v4Move(ctx, article, delta, 'posterior_review', proposal.id);
       }
     v4Notify(

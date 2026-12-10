@@ -589,7 +589,7 @@ export function App() {
               actor.role === 'admin' ? (
                 <Control
                   key={openSyncReviews ? 'sync' : (openRequestCategory ?? 'shifts')}
-                  initialCategory={openSyncReviews ? 'sync' : (openRequestCategory ?? 'shifts')}
+                  initialCategory={openSyncReviews ? 'sync' : (openRequestCategory ?? undefined)}
                   onHistory={() => navigate('review')}
                 />
               ) : (

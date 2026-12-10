@@ -66,35 +66,37 @@ export async function couponImage(code: string, greeting: string, benefit: strin
   }
   context.fillText('Vence ' + expiry, width / 2, y + 12);
 
-  const [{ BrowserQRCodeReader }, { DecodeHintType }] = await Promise.all([
-    import('@zxing/browser'),
-    import('@zxing/library'),
-  ]);
-  const scanner = new BrowserQRCodeReader();
-  const thoroughScanner = new BrowserQRCodeReader(new Map([[DecodeHintType.TRY_HARDER, true]]));
-  const readable = () => {
-    try {
-      return (
-        scanner.decodeFromCanvas(canvas).getText() === code &&
-        thoroughScanner.decodeFromCanvas(canvas).getText() === code
-      );
-    } catch {
-      return false;
-    }
-  };
-  // The scanner may pick a pattern inside the code as an alignment mark. Try another valid mask.
-  if (!readable()) {
-    const alternate = document.createElement('canvas');
-    let matched = false;
-    for (const maskPattern of [0, 1, 2, 3, 4, 5, 6, 7] as const) {
-      await QRCode.toCanvas(alternate, code, { ...qrOptions, maskPattern });
-      context.drawImage(alternate, qrX, qrY);
-      if (readable()) {
-        matched = true;
-        break;
+  const reader = await Promise.all([import('@zxing/browser'), import('@zxing/library')]).catch(
+    () => undefined,
+  );
+  if (reader) {
+    const [{ BrowserQRCodeReader }, { DecodeHintType }] = reader;
+    const scanner = new BrowserQRCodeReader();
+    const thoroughScanner = new BrowserQRCodeReader(new Map([[DecodeHintType.TRY_HARDER, true]]));
+    const readable = () => {
+      try {
+        return (
+          scanner.decodeFromCanvas(canvas).getText() === code &&
+          thoroughScanner.decodeFromCanvas(canvas).getText() === code
+        );
+      } catch {
+        return false;
       }
+    };
+    // The scanner may pick a pattern inside the code as an alignment mark. Try another valid mask.
+    if (!readable()) {
+      const alternate = document.createElement('canvas');
+      let matched = false;
+      for (const maskPattern of [0, 1, 2, 3, 4, 5, 6, 7] as const) {
+        await QRCode.toCanvas(alternate, code, { ...qrOptions, maskPattern });
+        context.drawImage(alternate, qrX, qrY);
+        if (readable()) {
+          matched = true;
+          break;
+        }
+      }
+      if (!matched) context.drawImage(qr, qrX, qrY);
     }
-    if (!matched) context.drawImage(qr, qrX, qrY);
   }
 
   return new Promise<File>((resolve, reject) => {

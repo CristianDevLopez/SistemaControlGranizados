@@ -4,11 +4,14 @@ import {
   cashExpected,
   closingPaymentMethods,
   paymentsByMethod,
+  pendingCashExpenses,
   cupBalances,
   usesCupPackages,
 } from './engine.ts';
 import { shiftSales } from './turn-review.ts';
 import { todayData } from './today.ts';
+import { merchandiseArrivals } from './v4-runtime.ts';
+import { isPendingProfitAttempt, isProfitLine } from './profit-distributions.ts';
 
 import { initialState } from './initial.ts';
 import { openingBlock } from './opening-void.ts';
@@ -161,13 +164,18 @@ export function employeeView(full: State, actor: Actor, at = new Date().toISOStr
     hasPermission(actor, 'inventory') &&
     (record.shiftId ? record.shiftId === active.id : !!active.openedAt && record.openedAt >= active.openedAt);
   if (active && !settings.auditId && !shiftBlocksSales(active)) {
-    if (full.cupsNeedingPackage) {
-      safe.cupsNeedingPackage = full.cupsNeedingPackage;
-    } else if (!full.sharedShift && !full.ownTurnSummary) {
+    if (full.cupBalances || (!full.sharedShift && !full.ownTurnSummary)) {
       const balances = cupBalances(full);
+      safe.cupBalances = Object.fromEntries(
+        full.sizes
+          .filter((size) => size.active && usesCupPackages(size))
+          .map((size) => ['cup:' + size.id, balances['cup:' + size.id] ?? 0]),
+      );
       safe.cupsNeedingPackage = full.sizes
-        .filter((size) => size.active && usesCupPackages(size) && (balances['cup:' + size.id] ?? 0) <= 0)
+        .filter((size) => (safe.cupBalances!['cup:' + size.id] ?? Infinity) <= 0)
         .map((size) => size.id);
+    } else if (full.cupsNeedingPackage) {
+      safe.cupsNeedingPackage = full.cupsNeedingPackage;
     }
   }
   const audit = settings.auditRequest;
@@ -294,6 +302,7 @@ export function employeeView(full: State, actor: Actor, at = new Date().toISOStr
           closingFlow: shift.closingFlow,
           closingReview: shift.closingReview && {
             status: shift.closingReview.status,
+            ...(shift.closingReview.automatic && { automatic: true, at: shift.closingReview.at }),
             notes: shift.closingReview.notes,
             ...(shift.blindOpening?.depth || shift.visibleClosing
               ? { countId: shift.closingReview.countId }
@@ -344,7 +353,8 @@ export function employeeView(full: State, actor: Actor, at = new Date().toISOStr
   safe.pendingSyncReviewIds =
     full.pendingSyncReviewIds ??
     syncReviews.filter((request) => request.status === 'pending').map((request) => request.id);
-  if (settings.v4Enabled && hasPermission(actor, 'inventory')) {
+  if (settings.v4Enabled) {
+    safe.merchandiseArrivals = merchandiseArrivals(full, actor);
     safe.shipments = full.shipments
       .filter((s) => s.status === 'in_transit' || s.status === 'partial')
       .map((s) => ({
@@ -460,14 +470,14 @@ export function employeeView(full: State, actor: Actor, at = new Date().toISOStr
         safe.cashProfitShares =
           full.cashProfitShares ??
           full.transfers.flatMap((item) => {
-            const share = item.profitShare;
             if (
-              !share ||
-              item.status !== 'requested' ||
-              share.approvals.length !== 2 ||
-              (share.returnsFunds ? item.to : item.from) !== drawer
+              !isProfitLine(item) ||
+              !isPendingProfitAttempt(full, item) ||
+              item.profitShare.approvals.length !== 2 ||
+              (item.profitShare.returnsFunds ? item.to : item.from) !== drawer
             )
               return [];
+            const share = item.profitShare;
             return [
               {
                 id: item.id,
@@ -577,6 +587,7 @@ export function employeeView(full: State, actor: Actor, at = new Date().toISOStr
       .filter((shift) => ['open', 'closed', 'provisional'].includes(shift.status) || shift.closingFlow)
       .map((shift) => {
         const totals = paymentsByMethod(full, shift.id);
+        const pending = pendingCashExpenses(full, shift.id);
         return {
           shiftId: shift.id,
           cards: turnMoneyCards(full, shift),
@@ -594,7 +605,7 @@ export function employeeView(full: State, actor: Actor, at = new Date().toISOStr
           })),
           expectedCash:
             !shift.blindOpening || ['matched', 'authorized', 'reviewed'].includes(shift.blindOpening.status)
-              ? cashExpected(full, shift.id)
+              ? cashExpected(full, shift.id) - pending.reduce((sum, expense) => sum + expense.amount, 0)
               : undefined,
           expenses: full.expenses
             .filter(
@@ -603,6 +614,10 @@ export function employeeView(full: State, actor: Actor, at = new Date().toISOStr
                 (expense.status === 'approved' || expense.status === 'pending'),
             )
             .reduce((total, expense) => total + expense.amount, 0),
+          pendingCashExpenses: {
+            count: pending.length,
+            amount: pending.reduce((total, expense) => total + expense.amount, 0),
+          },
           handoffs: full.transfers
             .filter(
               (transfer) =>

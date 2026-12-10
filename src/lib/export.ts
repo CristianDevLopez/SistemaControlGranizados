@@ -449,7 +449,7 @@ export function exportZip(
       ],
     ),
   );
-  const supplyNames = new Map(supplies(input.state).map((item) => [item.id, item.name]));
+  const supplyCatalog = new Map(supplies(input.state).map((item) => [item.id, item]));
   files['consumo_insumos.csv'] = strToU8(
     csv(
       approvedSupplyCounts(input.state).flatMap((count) =>
@@ -457,17 +457,18 @@ export function exportZip(
           observation.kind === 'consumption'
             ? [
                 {
-                  insumo: count.itemLabels?.[id] ?? supplyNames.get(id) ?? id,
+                  insumo: count.itemLabels?.[id] ?? supplyCatalog.get(id)?.name ?? id,
+                  unidad: supplyCatalog.get(id)?.unit,
                   cantidad: observation.quantity,
                   desde: observation.from,
                   hasta: observation.to,
-                  arqueo: count.id,
+                  arqueo: count.cutoffAt ?? count.at,
                 },
               ]
             : [],
         ),
       ),
-      ['insumo', 'cantidad', 'desde', 'hasta', 'arqueo'],
+      ['insumo', 'unidad', 'cantidad', 'desde', 'hasta', 'arqueo'],
     ),
   );
   files['perdidas_reportadas.csv'] = strToU8(

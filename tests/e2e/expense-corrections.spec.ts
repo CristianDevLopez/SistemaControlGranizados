@@ -86,6 +86,213 @@ test('caja conserva acceso al turno sin ver controles de corrección administrat
   await expect(page.getByRole('button', { name: 'Registrar gasto', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Corregir', exact: true })).toHaveCount(0);
 });
+
+test('A-18 y A-20 corrige mercancía recibida por tandas con un faltante definitivo', async ({
+  page,
+  browser,
+  request,
+}) => {
+  test.setTimeout(90000);
+  const { state } = await snapshot(request);
+  const old = 'package:' + state.sizes[0].id;
+  const replacement = 'package:' + state.sizes[1].id;
+  const supplier = 'Proveedor ficticio por tandas';
+  const shipmentId = await execute(
+    request,
+    'create_shipment',
+    {
+      from: 'Medellín',
+      paidWith: 'treasury',
+      locationId: ids.location,
+      supplier,
+      items: [{ article: old, quantity: 10, unitCost: 1000 }],
+    },
+    admin,
+  );
+  for (const [good, missing] of [
+    [2, 'later'],
+    [3, 'lost'],
+  ] as const)
+    await execute(
+      request,
+      'v4',
+      {
+        action: 'receive',
+        shipmentId,
+        notes: 'Parte del pedido no llegó',
+        lines: { [old]: { good, missing } },
+      },
+      admin,
+    );
+  const receipts = (await snapshot(request)).state.receipts;
+  await execute(
+    request,
+    'v4',
+    {
+      action: 'review_receipt',
+      receiptId: receipts.at(-1)!.id,
+      article: old,
+      good: 0,
+      notes: 'Faltante definitivo',
+    },
+    other,
+  );
+  const reviewed = (await snapshot(request)).state;
+  expect(reviewed.receipts).toEqual(receipts);
+  expect(reviewed.audit.find((row) => row.receiptReview?.receiptId === receipts.at(-1)!.id)).toMatchObject({
+    by: other.id,
+    receiptReview: { article: old, good: 0, notes: 'Faltante definitivo' },
+  });
+
+  await login(page);
+  await navigate(page, 'Compras y gastos');
+  await page
+    .getByRole('row', { name: new RegExp(supplier) })
+    .getByRole('button', { name: 'Corregir', exact: true })
+    .click();
+  const correction = page.getByRole('dialog', { name: 'Corregir compra' });
+  await correction.getByRole('combobox', { name: 'Artículo', exact: true }).selectOption(replacement);
+  await correction.getByRole('spinbutton', { name: 'Cantidad', exact: true }).fill('3');
+  await correction.getByLabel('Motivo de la corrección').fill('El paquete registrado era de otro tamaño.');
+  await correction.getByRole('button', { name: 'Ver vista previa' }).click();
+  await expect(correction.getByText(/3 paquetes de vasos/).first()).toBeVisible();
+  await correction.getByRole('button', { name: 'Enviar corrección' }).click();
+  await expect(correction).toHaveCount(0);
+
+  const context = await browser.newContext({ viewport: page.viewportSize() ?? undefined });
+  try {
+    const reviewer = await context.newPage();
+    await login(reviewer, other);
+    await review(reviewer);
+    await expect(
+      reviewer.getByText('La mercancía corregida conserva las fechas de recepción.'),
+    ).toBeVisible();
+    await expect(reviewer.getByLabel('¿Cuándo entra al inventario?')).toHaveCount(0);
+    await reviewer.getByRole('button', { name: 'Aprobar', exact: true }).click();
+    await expect.poll(async () => stockBalances((await snapshot(request)).state)[replacement]).toBe(3);
+
+    await page.reload();
+    await navigate(page, 'Compras y gastos');
+    await page
+      .getByRole('row', { name: new RegExp(supplier) })
+      .getByRole('button', { name: 'Corregir', exact: true })
+      .click();
+    await correction.getByRole('spinbutton', { name: 'Cantidad', exact: true }).fill('10');
+    await correction.getByLabel('Motivo de la corrección').fill('La factura registra diez paquetes.');
+    await correction.getByRole('button', { name: 'Ver vista previa' }).click();
+    await expect(correction.getByText(/2 paquetes de vasos/).first()).toBeVisible();
+    await correction.getByRole('button', { name: 'Enviar corrección' }).click();
+    await expect(correction).toHaveCount(0);
+    await reviewer.reload();
+    await review(reviewer);
+    await reviewer.getByRole('button', { name: 'Aprobar', exact: true }).click();
+    await expect.poll(async () => stockBalances((await snapshot(request)).state)[replacement]).toBe(5);
+    const after = (await snapshot(request)).state;
+    expect(stockBalances(after)[old]).toBe(0);
+    const moves = after.stock.filter((row) => row.referenceId === shipmentId && row.article === replacement);
+    expect(moves).toHaveLength(4);
+    expect(
+      receipts.map((receipt) =>
+        moves.filter((row) => row.at === receipt.at).reduce((total, row) => total + row.quantity, 0),
+      ),
+    ).toEqual([2, 3]);
+    expect(after.receipts).toEqual(receipts);
+    expect(after.requests.filter((row) => row.merma?.receiptId === receipts.at(-1)!.id)).toEqual(
+      reviewed.requests.filter((row) => row.merma?.receiptId === receipts.at(-1)!.id),
+    );
+  } finally {
+    await context.close();
+  }
+});
+for (const existingSize of [false, true])
+  test(`A-18 y A-20 reclasifica cuatro paquetes entre las tandas, tamaño existente=${existingSize}`, async ({
+    page,
+    browser,
+    request,
+  }) => {
+    test.setTimeout(90000);
+    const { state } = await snapshot(request);
+    const old = 'package:' + state.sizes[0].id;
+    const replacement = 'package:' + state.sizes[1].id;
+    const supplier = 'Tienda ficticia de reclasificación';
+    const shipmentId = await execute(
+      request,
+      'create_shipment',
+      {
+        from: 'Medellín',
+        paidWith: 'treasury',
+        locationId: ids.location,
+        supplier,
+        items: [
+          { article: old, quantity: 10, unitCost: 1000 },
+          ...(existingSize ? [{ article: replacement, quantity: 2, unitCost: 1000 }] : []),
+        ],
+      },
+      admin,
+    );
+    for (const good of [3, 7])
+      await execute(
+        request,
+        'v4',
+        {
+          action: 'receive',
+          shipmentId,
+          lines: {
+            [old]: { good, missing: 'later' },
+            ...(existingSize ? { [replacement]: { good: good === 3 ? 2 : 0, missing: 'later' } } : {}),
+          },
+        },
+        admin,
+      );
+    const receipts = (await snapshot(request)).state.receipts;
+    await login(page);
+    await navigate(page, 'Compras y gastos');
+    await page
+      .getByRole('row', { name: new RegExp(supplier) })
+      .getByRole('button', { name: 'Corregir', exact: true })
+      .click();
+    const correction = page.getByRole('dialog', { name: 'Corregir compra' });
+    await correction.getByRole('spinbutton', { name: 'Cantidad', exact: true }).first().fill('6');
+    if (!existingSize) await correction.getByRole('button', { name: 'Agregar artículo' }).click();
+    await correction
+      .getByRole('combobox', { name: 'Artículo', exact: true })
+      .last()
+      .selectOption(replacement);
+    await correction
+      .getByRole('spinbutton', { name: 'Cantidad', exact: true })
+      .last()
+      .fill(existingSize ? '6' : '4');
+    await correction.getByRole('textbox', { name: 'Costo unitario', exact: true }).last().fill('1.000');
+    await correction.getByLabel('Motivo de la corrección').fill('Cuatro paquetes eran de otro tamaño.');
+    await correction.getByRole('button', { name: 'Ver vista previa' }).click();
+    await expect(correction.getByText(/Entran al inventario.*4 paquetes/)).toBeVisible();
+    await correction.getByRole('button', { name: 'Enviar corrección' }).click();
+    await expect(correction).toHaveCount(0);
+
+    const context = await browser.newContext({ viewport: page.viewportSize() ?? undefined });
+    try {
+      const reviewer = await context.newPage();
+      await login(reviewer, other);
+      await review(reviewer);
+      await reviewer.getByRole('button', { name: 'Aprobar', exact: true }).click();
+      await expect
+        .poll(async () => stockBalances((await snapshot(request)).state)[replacement])
+        .toBe(existingSize ? 6 : 4);
+      const after = (await snapshot(request)).state;
+      expect(stockBalances(after)).toMatchObject({ [old]: 6, [replacement]: existingSize ? 6 : 4 });
+      expect(after.receipts).toEqual(receipts);
+      expect(
+        receipts.map(({ at }) =>
+          after.stock
+            .filter((row) => row.referenceId === shipmentId && row.article === replacement && row.at === at)
+            .reduce((sum, row) => sum + row.quantity, 0),
+        ),
+      ).toEqual([2, 2]);
+    } finally {
+      await context.close();
+    }
+  });
+
 async function navigate(page: Page, name: string) {
   await expect(page.locator('.app-shell')).toBeVisible();
   const menu = page.getByRole('button', { name: 'Abrir menú', exact: true });
@@ -265,7 +472,7 @@ test('convierte, rechaza, revierte y anula desde compras o desde un turno cerrad
     await login(reviewer, other);
     await review(reviewer);
     await expect(reviewer.getByText('Diferencias en conteos posteriores')).toBeVisible();
-    await expect(reviewer.getByText(/Cierre · .* Paquetes · .* · 0 → -2/)).toBeVisible();
+    await expect(reviewer.getByText(/Cierre · .* Paquetes · .* 0 → -2/)).toBeVisible();
     await reviewer.getByLabel('¿Cuándo entra al inventario?').selectOption('approval');
     await expect(
       reviewer.getByText('No cambian las diferencias de los conteos ya registrados.'),
@@ -351,7 +558,7 @@ test('convierte, rechaza, revierte y anula desde compras o desde un turno cerrad
     await purchase.getByRole('button', { name: 'Enviar corrección' }).click();
     await reviewer.reload();
     await reviewer.getByRole('button', { name: /^Otros admins ·/ }).click();
-    await expect(reviewer.getByLabel('¿Cuándo sale del inventario?')).toHaveValue('original');
+    await expect(reviewer.getByLabel('¿Cuándo sale del inventario?')).toHaveCount(0);
     await reviewer.getByRole('button', { name: 'Aprobar', exact: true }).click();
     await expect
       .poll(async () => stockBalances((await snapshot(request)).state)[replacement] ?? 0)

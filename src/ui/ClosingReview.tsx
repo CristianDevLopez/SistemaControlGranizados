@@ -1,10 +1,12 @@
 import { V4Closing } from './V4Closing.tsx';
+import { ClosingCashExpenses } from './ExpenseApproval.tsx';
 import { useState } from 'react';
 import {
   adjustedClosingArticles,
   closingPreview,
   isLegacyCoolerArticle,
   approvedInventoryUpdatesSince,
+  pendingCashExpenses,
 } from '../domain/engine.ts';
 import type { ClosingPreview, Count } from '../domain/types.ts';
 import { useApp } from '../lib/store.tsx';
@@ -29,6 +31,7 @@ function LegacyClosingConfirmation({ count, blocked }: { count: Count; blocked: 
   const app = useApp();
   const { state, actor } = app.data!;
   const shift = state.shifts.find((item) => item.id === count.shiftId)!;
+  blocked ||= pendingCashExpenses(state, shift.id).length > 0;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const expected = closingPreview(state, shift.id, count);
@@ -98,6 +101,7 @@ function LegacyClosingConfirmation({ count, blocked }: { count: Count; blocked: 
         }
       }}
     >
+      <ClosingCashExpenses shiftId={shift.id} />
       <div className="table-wrap">
         <table>
           <thead>

@@ -4,7 +4,13 @@ import { GlobalCountExpected } from './V5Inventory.tsx';
 import { operatingDay, shiftBusinessDate, OPERATING_DAY_LABEL } from '../domain/operating-day.ts';
 import { V4Closing } from './V4Closing.tsx';
 import { ShiftAuthorization } from './ShiftAuthorization.tsx';
-import { cupPackageHints, previousShiftForOpening } from '../domain/closing-hints.ts';
+import {
+  openingCupPackageHints,
+  openingReviewCount,
+  previousShiftForOpening,
+} from '../domain/closing-hints.ts';
+import { ShiftTransfers } from './ShiftTransfers.tsx';
+import { recognizedTurnLoss } from '../domain/mermas.ts';
 import { orderedFlavors } from '../domain/flavors.ts';
 import { useState } from 'react';
 import type { Shift } from '../domain/types.ts';
@@ -32,7 +38,6 @@ import {
   reviewIsPending,
   saleExplanations,
   shiftSales,
-  shiftTransfers,
 } from '../domain/turn-review.ts';
 import type { CommandType, Count, Payment } from '../domain/types.ts';
 import { useApp } from '../lib/store.tsx';
@@ -138,10 +143,6 @@ export function TurnReview({
     shift && counted ? saleExplanations(state, reconciledCount(state, shift, counted)) : [];
   const sales = shift ? shiftSales(state, shift) : undefined;
   const openings = shift ? inventoryOpenings(state, shift) : [];
-  const transfers = shift ? shiftTransfers(state, shift) : [];
-  const awaitsVerification = transfers.some(
-    (payment) => !shift?.operationsReview?.verifiedTransfers?.[payment.id],
-  );
   const orders = state.orders.filter((order) => order.shiftId === shift?.id);
   const canReviewPayments = !archived && (!shift?.closingFlow || shift.closingReview?.status !== 'approved');
   const awaitsPaymentChanges = state.requests.some(
@@ -160,19 +161,13 @@ export function TurnReview({
   const priorCount = state.counts.find(
     (item) => item.id === (priorShift?.closingReview?.countId ?? priorShift?.closingCountId),
   );
-  const openingCount = state.counts.find(
-    (item) =>
-      item.id ===
-      (shift?.blindOpening?.auditCountIds?.at(-1) ??
-        shift?.openingCountId ??
-        shift?.blindOpening?.countIds?.at(-1)),
-  );
+  const openingCount = shift && openingReviewCount(state, shift);
   const updatedOpeningItems = openingCount
     ? approvedInventoryUpdatesSince(state, openingCount)
     : new Set<string>();
   const liveBalances = openingCount && updatedOpeningItems.size ? stockBalances(state) : {};
   const firstOpening = state.counts.find((item) => item.id === shift?.blindOpening?.countIds?.[0]);
-  const openingHints = openingCount && priorShift ? cupPackageHints(state, openingCount, firstOpening) : [];
+  const openingHints = shift ? openingCupPackageHints(state, shift, openingCount) : [];
   const openingApproval = (): Action | null => {
     if (
       !shift ||
@@ -196,7 +191,7 @@ export function TurnReview({
           type: 'select',
           required: true,
           options: [
-            { value: 'previous_shortage', label: 'Faltó en el turno anterior: crear la pérdida a ese turno' },
+            { value: 'previous_shortage', label: 'Faltó en el turno anterior' },
             {
               value: 'count_error',
               label:
@@ -204,13 +199,17 @@ export function TurnReview({
             },
           ],
         },
-        {
-          name: 'cash',
-          label: 'Efectivo realmente contado',
-          type: 'money',
-          value: openingCount.cash,
-          required: true,
-        },
+        ...(openingCount.cash === undefined
+          ? []
+          : [
+              {
+                name: 'cash',
+                label: 'Efectivo realmente contado',
+                type: 'money' as const,
+                value: openingCount.cash,
+                required: true,
+              },
+            ]),
         ...Object.entries(openingCount.items)
           .filter(([key]) => !isLegacyCoolerArticle(key))
           .map(([key, value]): Field => ({
@@ -256,6 +255,7 @@ export function TurnReview({
       ? initialPackageHint.sizeId
       : undefined;
   const [action, setAction] = useState<Action | null>(() => (initialOpeningHint ? openingApproval() : null));
+  const [openingResolution, setOpeningResolution] = useState<Record<string, unknown>>({});
   const [selectedOpeningHints, setSelectedOpeningHints] = useState<string[]>(() =>
     initialOpeningHint ? [initialOpeningHint] : [],
   );
@@ -464,6 +464,7 @@ export function TurnReview({
         (state.settings[0].v4Enabled && shift.closingCountId ? (
           <Modal title="Revisión del cierre" onClose={onClose ?? (() => setSelected(null))}>
             <TurnOverview shift={shift} />
+            <ShiftTransfers shift={shift} archived={archived} />
             <V4Closing
               count={state.counts.find((c) => c.id === shift.closingCountId)!}
               initialPackageHints={
@@ -598,13 +599,8 @@ export function TurnReview({
                 ['pending', 'returned'].includes(shift.closingReview?.status ?? '') &&
                 counted && (
                   <>
-                    {awaitsVerification && <p>Verifica las transferencias del turno.</p>}
                     {awaitsPaymentChanges && <p>Resuelve los cambios de medio de pago.</p>}
-                    <ClosingConfirmation
-                      key={counted.id}
-                      count={counted}
-                      blocked={awaitsVerification || awaitsPaymentChanges}
-                    />
+                    <ClosingConfirmation key={counted.id} count={counted} blocked={awaitsPaymentChanges} />
                   </>
                 )}
               {shift.closingReview?.inventoryVerification?.status === 'pending' && (
@@ -652,65 +648,7 @@ export function TurnReview({
                   {shift.operationsReview.camera.notes}
                 </p>
               )}
-              <details open>
-                <summary>Transferencias del turno</summary>
-                {transfers.length ? (
-                  <ul>
-                    {transfers.map((payment) => {
-                      const verified = shift.operationsReview?.verifiedTransfers?.[payment.id];
-                      return (
-                        <li key={payment.id}>
-                          <strong>#{orderName(payment.orderId)}</strong>
-                          {' · '}
-                          {state.locations.find((location) => location.id === payment.accountId)?.name ??
-                            'Transferencia'}{' '}
-                          · {money(payment.amount)}
-                          {payment.reference && ` · Ref. ${payment.reference}`}{' '}
-                          {verified ? (
-                            <Badge tone={verified.missing ? 'red' : 'green'}>
-                              {verified.missing ? 'Marcada como no recibida por' : 'Verificada por'}{' '}
-                              {name(verified.by)}
-                            </Badge>
-                          ) : (
-                            <Badge tone="orange">Sin verificar</Badge>
-                          )}{' '}
-                          {canReviewPayments && (!verified || verified.missing) && (
-                            <button
-                              className="button small secondary"
-                              onClick={() =>
-                                void run('review_shift', {
-                                  shiftId: shift.id,
-                                  paymentId: payment.id,
-                                  action: 'verify_transfer',
-                                })
-                              }
-                            >
-                              Marcar verificada · No mueve plata
-                            </button>
-                          )}
-                          {canReviewPayments && (!verified || !verified.missing) && (
-                            <button
-                              className="button small secondary"
-                              onClick={() =>
-                                void run('review_shift', {
-                                  shiftId: shift.id,
-                                  paymentId: payment.id,
-                                  action: 'verify_transfer',
-                                  missing: true,
-                                })
-                              }
-                            >
-                              No llegó · Registra faltante de plata
-                            </button>
-                          )}
-                        </li>
-                      );
-                    })}
-                  </ul>
-                ) : (
-                  <p>Sin transferencias registradas.</p>
-                )}
-              </details>
+              <ShiftTransfers shift={shift} archived={archived} />
               <details open>
                 <summary>Solicitudes y explicaciones</summary>
                 {state.requests
@@ -1162,10 +1100,15 @@ export function TurnReview({
       {action && (
         <Modal title={action.title} onClose={() => setAction(null)}>
           <FieldsForm
-            fields={action.fields}
+            key={action.title}
+            fields={action.fields.filter(
+              (field) =>
+                !field.name.startsWith('reconcile:') || openingResolution.resolution !== 'count_error',
+            )}
             onCancel={() => setAction(null)}
+            onValuesChange={setOpeningResolution}
             onSubmit={async (values) => {
-              if (action.command === 'review_blind_opening')
+              if (action.command === 'review_blind_opening' && values.resolution !== 'count_error')
                 values.reconcileTo = Object.fromEntries(
                   Object.entries(values)
                     .filter(([k, v]) => k.startsWith('reconcile:') && v)
@@ -1188,6 +1131,41 @@ export function TurnReview({
               setAction(null);
             }}
           >
+            {action.payload?.action === 'approve_count' &&
+              openingCount &&
+              priorShift &&
+              openingResolution.resolution === 'previous_shortage' && (
+                <div>
+                  <strong>Qué pasa al aprobar</strong>
+                  {Object.entries(openingCount.items).flatMap(([article, counted]) => {
+                    const amount = Math.max(
+                      0,
+                      (openingCount.expectedItems?.[article] ?? 0) -
+                        Number(openingResolution[article] ?? counted),
+                    );
+                    const crossed = Math.min(amount, recognizedTurnLoss(state, priorShift.id, article));
+                    const label = openingCount.itemLabels?.[article] ?? article;
+                    return [
+                      ...(crossed
+                        ? [
+                            <p key={article + ':cross'}>
+                              Se cruza con la pérdida del cierre del {date(priorShift.closedAt)} · {label} ·{' '}
+                              {crossed}
+                            </p>,
+                          ]
+                        : []),
+                      ...(amount > crossed
+                        ? [
+                            <p key={article + ':new'}>
+                              Crea la pérdida de {amount - crossed} · {label} · Turno del{' '}
+                              {date(priorShift.closedAt)}
+                            </p>,
+                          ]
+                        : []),
+                    ];
+                  })}
+                </div>
+              )}
             {action.payload?.action === 'approve_count' &&
               app.data!.actor.role === 'admin' &&
               openingHints.map((hint) => (
@@ -1232,6 +1210,10 @@ function turnDates(shift: Shift) {
 }
 
 function turnStatus(shift: Shift) {
+  if (shift.closingReview?.automatic)
+    return shift.blindOpening?.status === 'authorized'
+      ? 'Cierre automático · Apertura con diferencia en revisión'
+      : 'Cierre automático';
   if (shift.v4Reviews?.at(-1)?.posterior) return 'Con revisión posterior';
   if (shift.closingReview?.status === 'pending' || shift.closingReview?.status === 'returned')
     return 'Cierre por aprobar';

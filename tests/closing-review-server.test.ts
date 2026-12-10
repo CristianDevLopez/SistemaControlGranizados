@@ -322,6 +322,9 @@ it('agrega paquetes, confirma con traslado en camino y atribuye el arqueo al cie
   expect(receiverCount.cash).toBe(preview.expectedCash);
   expect((await request('export', {}, admin)).status).toBe(200);
 
+  for (const expense of updated.expenses.filter((row) => row.shiftId === shiftId && row.status === 'pending'))
+    await accepted('approve_expense', { expenseId: expense.id, approve: true }, other);
+
   expect((await send('approve_closing', { shiftId, cash: sent - 1 }, other)).message).toMatch(
     /cubrir el traslado/,
   );

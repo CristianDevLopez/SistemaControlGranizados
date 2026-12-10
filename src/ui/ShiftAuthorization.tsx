@@ -1,7 +1,7 @@
 import { articles, countHasDifferences } from '../domain/engine.ts';
 import type { Shift } from '../domain/types.ts';
 import { useApp } from '../lib/store.tsx';
-import { date } from './components.tsx';
+import { date, money } from './components.tsx';
 
 const reasons = {
   first: 'Coincidió al primer conteo',
@@ -58,7 +58,25 @@ export function ShiftAuthorization({ shift }: { shift: Shift }) {
       )}
       {(authorization?.mode === 'contingency' || (!authorization && shift.offlineAuthorizedBy)) && (
         <p>
-          Autorizada por contingencia{authorization && ' · ' + date(authorization.at)} · Pendiente de revisión
+          Autorizada por contingencia por {name(authorization?.by ?? shift.offlineAuthorizedBy ?? '')}
+          {authorization && ' · ' + date(authorization.at)}
+          {opening?.status !== 'reviewed' && ' · Pendiente de revisión'}
+        </p>
+      )}
+      {shift.openingInventoryReview && (
+        <>
+          <p>
+            Inventario ajustado por {name(shift.openingInventoryReview.by)} ·{' '}
+            {date(shift.openingInventoryReview.at)}
+            {shift.openingInventoryReview.notes && ' · ' + shift.openingInventoryReview.notes}
+          </p>
+          {adjustment(shift.openingInventoryReview.items)}
+        </>
+      )}
+      {authorization?.mode === 'contingency' && opening?.status === 'reviewed' && oldOpening && (
+        <p>
+          Contingencia revisada por {name(oldOpening.by)} · {date(oldOpening.at)}
+          {oldOpening.notes && ' · ' + oldOpening.notes}
         </p>
       )}
       {!authorization && oldOpening && ['authorized', 'reviewed'].includes(opening?.status ?? '') && (
@@ -79,6 +97,13 @@ export function ShiftAuthorization({ shift }: { shift: Shift }) {
       {opening?.status === 'review' && (
         <p>Apertura por autorizar{opening.reviewReason && ' · ' + reasons[opening.reviewReason]}</p>
       )}
+      {shift.cashCorrections
+        ?.filter((entry) => entry.label)
+        .map((entry) => (
+          <p key={entry.eventId}>
+            {entry.label} · Diferencia {money(entry.difference)} · {name(entry.by)} · {date(entry.at)}
+          </p>
+        ))}
       {closing?.automatic && (
         <p>
           Cierre automático · {reasons.first}

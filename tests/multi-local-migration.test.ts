@@ -2,6 +2,76 @@ import { expect, it } from 'vitest';
 import { PGlite } from '@electric-sql/pglite';
 import { readFile, readdir } from 'node:fs/promises';
 import { admin, ids } from './support/fixture.ts';
+import { PgBackend } from './support/backend.ts';
+import { locationBalance } from '../src/domain/engine.ts';
+import { canClaimProfit, isProfitLine } from '../src/domain/profit-distributions.ts';
+
+it('A-40 la migración conserva los saldos y solo la activación abre siete días de reclamo', async () => {
+  const name = '20261209200506_dexter_v65_profit_claims.sql';
+  const backend = await PgBackend.create({ beforeMigration: name });
+  try {
+    const branch = (await backend.platform(admin.id, 'access')).legacyBranchId;
+    for (const amount of [100000, 800000]) {
+      const id = crypto.randomUUID();
+      await backend.db.query('insert into public.transfers(id,branch_id,data) values($1,$2,$3)', [
+        id,
+        branch,
+        {
+          id,
+          type: 'profit',
+          status: 'in_transit',
+          from: ids.location,
+          to: 'partner',
+          amount,
+          recipientId: admin.id,
+          executedAt: '2026-11-20T12:00:00Z',
+          at: '2026-11-20T12:00:00Z',
+          profitShare: { period: '2026-11' },
+        },
+      ]);
+    }
+    const store = backend.forBranch(branch);
+    const original = await store.load();
+    const migrate = await readFile(new URL('../supabase/migrations/' + name, import.meta.url), 'utf8');
+    await backend.db.exec(migrate);
+    const after = await store.load();
+    expect(after.state.settings[0].profitClaimsPublishedAt).toBeUndefined();
+    expect(after.revision).toBe(original.revision + 1);
+    expect(
+      after.state.transfers.map((row) => [row.status, row.profitShare?.legacyClaim, row.executedAt]),
+    ).toEqual([
+      ['confirmed', true, '2026-11-20T12:00:00Z'],
+      ['confirmed', true, '2026-11-20T12:00:00Z'],
+    ]);
+    expect(locationBalance(after.state, ids.location)).toBe(locationBalance(original.state, ids.location));
+    await backend.db.exec(migrate);
+    expect(await store.load()).toEqual(after);
+    const legacy = after.state.transfers.filter(isProfitLine);
+    expect(
+      legacy.every((line) => !canClaimProfit(after.state, line, admin.id, new Date().toISOString())),
+    ).toBe(true);
+    await expect(
+      backend.db.exec('set role authenticated; select private.activate_v65_profit_claims();'),
+    ).rejects.toThrow(/permission denied/);
+    await backend.db.exec('select private.activate_v65_profit_claims();');
+    const published = await store.load();
+    const from = published.state.settings[0].profitClaimsPublishedAt!;
+    expect(from).toBeTruthy();
+    expect(published.state.transfers).toEqual(after.state.transfers);
+    const fromMs = Date.parse(from);
+    const closeMs = fromMs + 7 * 86400000;
+    for (const line of legacy) {
+      expect(canClaimProfit(published.state, line, admin.id, new Date(fromMs - 1).toISOString())).toBe(false);
+      expect(canClaimProfit(published.state, line, admin.id, from)).toBe(true);
+      expect(canClaimProfit(published.state, line, admin.id, new Date(closeMs - 1).toISOString())).toBe(true);
+      expect(canClaimProfit(published.state, line, admin.id, new Date(closeMs).toISOString())).toBe(false);
+    }
+    await backend.db.exec('select private.activate_v65_profit_claims();');
+    expect(await store.load()).toEqual(published);
+  } finally {
+    await backend.db.close();
+  }
+}, 60000);
 it('la migración asigna el negocio existente al local principal sin reescribir sus eventos ni perder la revisión', async () => {
   const db = new PGlite();
   try {

@@ -1,6 +1,8 @@
 import { expenseParts, logisticsKind } from './expense-parts.ts';
+import { purchaseContributions, purchaseLineAmount } from './expense-correction.ts';
 import { recordBusinessDate } from './operating-day.ts';
 import { logisticsRules, orderLogistics } from './purchase-logistics.ts';
+import { receiptLineReview } from './receipt-review.ts';
 import type { State } from './types.ts';
 
 export const logisticsLabels = {
@@ -23,23 +25,44 @@ export function logistics(state: State, month?: string) {
   const shipments = state.shipments
     .filter((shipment) => shipment.status !== 'voided')
     .map((shipment) => {
-      const replaced = shipment.directPurchase || shipment.inventoryReplaced;
-      const receipts = replaced ? [] : (receiptsByShipment.get(shipment.id) ?? []);
-      const sent = shipment.items.reduce((sum, item) => sum + item.quantity * item.unitCost, 0);
-      let received = replaced ? sent : 0;
+      const receipts = receiptsByShipment.get(shipment.id) ?? [];
+      const sent = shipment.items.reduce((sum, item) => sum + purchaseLineAmount(item), 0);
+      let received = shipment.directPurchase ? sent : 0;
       let losses = 0;
-      for (const { article, unitCost } of shipment.items) {
-        for (const receipt of receipts) {
-          const total = receipt.items[article] ?? 0;
-          const bad = Math.max(0, (receipt.damaged[article] ?? 0) - (receipt.reviewed?.[article]?.good ?? 0));
-          const lost =
-            receipt.missing?.[article] === 'lost'
-              ? Math.max(0, (receipt.expected?.[article] ?? 0) - total)
-              : 0;
-          received += (total - bad) * unitCost;
-          losses += (bad + lost) * unitCost;
+      if (shipment.inventoryReplaced) {
+        const stock = purchaseContributions(state, shipment);
+        received = shipment.items.reduce(
+          (amount, item) =>
+            amount +
+            (purchaseLineAmount(item) *
+              stock
+                .filter((row) => row.article === item.article)
+                .reduce((sum, row) => sum + row.quantity, 0)) /
+              item.quantity,
+          0,
+        );
+        const receiptIds = new Set(receipts.map((row) => row.id));
+        for (const { merma } of state.requests)
+          if (merma?.receiptId && receiptIds.has(merma.receiptId) && !merma.superseded)
+            losses += merma.quantity * merma.unitCost;
+      } else if (!shipment.directPurchase)
+        for (const item of shipment.items) {
+          const { article } = item;
+          const unitCost = purchaseLineAmount(item) / item.quantity;
+          for (const receipt of receipts) {
+            const total = receipt.items[article] ?? 0;
+            const bad = Math.max(
+              0,
+              (receipt.damaged[article] ?? 0) - (receiptLineReview(state, receipt, article)?.good ?? 0),
+            );
+            const lost =
+              receipt.missing?.[article] === 'lost'
+                ? Math.max(0, (receipt.expected?.[article] ?? 0) - total)
+                : 0;
+            received += (total - bad) * unitCost;
+            losses += (bad + lost) * unitCost;
+          }
         }
-      }
       const bags = shipment.items.reduce(
         (sum, item) => sum + (item.article.startsWith('sealed_bag:') ? item.quantity : 0),
         0,
