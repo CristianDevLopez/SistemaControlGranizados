@@ -1506,82 +1506,111 @@ test.each([false, true])(
   },
 );
 
-test('conserva un reparto histórico contabilizado en la fecha de aprobación', () => {
-  let state = fixture();
-  state.settings[0].v4Enabled = true;
-  const [a, b] = state.sizes.map(({ id }) => 'package:' + id);
-  const line = (article: string, quantity: number) => ({ article, quantity, unitCost: 1000 });
-  state = run(
-    state,
-    'create_shipment',
-    {
-      from: 'Medellín',
-      supplier: 'Compra ficticia',
-      paidWith: 'treasury',
-      locationId: ids.location,
-      items: [line(a, 5), line(b, 2)],
-    },
-    admin,
-  ).state;
-  const shipmentId = state.shipments[0].id;
-  state = atCommand(
-    state,
-    'v4',
-    {
-      action: 'receive',
-      shipmentId,
-      lines: { [a]: { good: 5 }, [b]: { good: 2 } },
-    },
-    admin,
-    after,
-  ).state;
-  const approve = (items: ReturnType<typeof line>[], version: number, at: string) => {
-    const proposal = atCommand(
+test.each([false, true])(
+  'conserva un reparto histórico contabilizado en la fecha de aprobación, varias tandas=%s',
+  (split) => {
+    let state = fixture();
+    state.settings[0].v4Enabled = true;
+    const secondAt = '2026-10-24T17:00:00.000Z';
+    const historicalAt = '2026-10-25T17:00:00.000Z';
+    const bQuantity = split ? 3 : 2;
+    const [a, b] = state.sizes.map(({ id }) => 'package:' + id);
+    const line = (article: string, quantity: number) => ({ article, quantity, unitCost: 1000 });
+    state = run(
+      state,
+      'create_shipment',
+      {
+        from: 'Medellín',
+        supplier: 'Compra ficticia',
+        paidWith: 'treasury',
+        locationId: ids.location,
+        items: [line(a, 5), line(b, bQuantity)],
+      },
+      admin,
+    ).state;
+    const shipmentId = state.shipments[0].id;
+    state = atCommand(
       state,
       'v4',
       {
-        action: 'correct_expense',
-        expenseId: state.expenses[0].id,
-        operation: 'edit',
-        version,
-        reason: 'Edición ficticia de otra línea',
-        items,
+        action: 'receive',
+        shipmentId,
+        lines: { [a]: { good: split ? 1 : 5, missing: 'later' }, [b]: { good: bQuantity } },
       },
       admin,
-      at,
-    );
-    state = atCommand(
-      proposal.state,
-      'resolve_change',
-      {
-        requestId: proposal.result.referenceId,
-        approve: true,
-        inventoryTiming: 'original',
-        expenseCountEffects: [],
-      },
-      other,
-      at,
+      after,
     ).state;
-  };
-  const received = structuredClone(state.receipts);
-  approve([line(a, 4), line(b, 2)], 0, later);
-  // Recreate the historical debit/re-credit posted under the shipment, not a receipt review.
-  const reversal = state.stock.find(
-    (row) => row.referenceId === shipmentId && row.article === a && row.quantity === -1,
-  )!;
-  reversal.quantity = -5;
-  state.stock.push({
-    ...reversal,
-    id: crypto.randomUUID(),
-    at: later,
-    reason: 'expense_purchase',
-    quantity: 4,
-  });
-  const stockLength = state.stock.length;
-  approve([line(a, 4), line(b, 1)], 1, '2026-10-24T18:00:00.000Z');
-  expect(state.stock.slice(stockLength).map(({ article, quantity, at }) => [article, quantity, at])).toEqual([
-    [b, -1, after],
-  ]);
-  expect(stockBalances(state)).toMatchObject({ [a]: 4, [b]: 1 });
-  expect(state.receipts).toEqual(received);
-});
+    if (split) {
+      state = atCommand(
+        state,
+        'v4',
+        { action: 'receive', shipmentId, lines: { [a]: { good: 4 } } },
+        admin,
+        secondAt,
+      ).state;
+    }
+    const approve = (items: ReturnType<typeof line>[], version: number, at: string) => {
+      const proposal = atCommand(
+        state,
+        'v4',
+        {
+          action: 'correct_expense',
+          expenseId: state.expenses[0].id,
+          operation: 'edit',
+          version,
+          reason: 'Edición ficticia de otra línea',
+          items,
+        },
+        admin,
+        at,
+      );
+      state = atCommand(
+        proposal.state,
+        'resolve_change',
+        {
+          requestId: proposal.result.referenceId,
+          approve: true,
+          inventoryTiming: 'original',
+          expenseCountEffects: [],
+        },
+        other,
+        at,
+      ).state;
+    };
+    const received = structuredClone(state.receipts);
+    approve([line(a, 4), line(b, bQuantity)], 0, historicalAt);
+    // Recreate the historical debit/re-credit posted under the shipment, not a receipt review.
+    const reversal = state.stock.find(
+      (row) => row.referenceId === shipmentId && row.article === a && row.quantity === -1,
+    )!;
+    const receiptDebits = split
+      ? [
+          { at: after, quantity: -1 },
+          { at: secondAt, quantity: -4 },
+        ]
+      : [{ at: after, quantity: -5 }];
+    state.stock = state.stock.filter((row) => row.id !== reversal.id);
+    for (const debit of receiptDebits) {
+      state.stock.push({ ...reversal, ...debit, id: crypto.randomUUID() });
+    }
+    state.stock.push({
+      ...reversal,
+      id: crypto.randomUUID(),
+      at: historicalAt,
+      reason: 'expense_purchase',
+      quantity: 4,
+    });
+    const stockLength = state.stock.length;
+    approve([line(a, 4), line(b, bQuantity - 1)], 1, '2026-10-26T18:00:00.000Z');
+    expect(
+      state.stock.slice(stockLength).map(({ article, quantity, at }) => [article, quantity, at]),
+    ).toEqual([[b, -1, after]]);
+    expect(stockBalances(state)).toMatchObject({ [a]: 4, [b]: bQuantity - 1 });
+    expect(
+      state.stock.find(
+        (row) => row.referenceId === shipmentId && row.article === a && row.at === historicalAt,
+      )?.quantity,
+    ).toBe(4);
+    expect(state.receipts).toEqual(received);
+  },
+);

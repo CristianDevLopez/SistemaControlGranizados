@@ -242,9 +242,19 @@ function receivedPurchaseChanges(
     matches.push({ at, quantity: row.quantity });
     datedRecoveries.set(key, matches);
   }
+  const unusedByArticle = new Map(
+    [...byArticle].map(([article, rows]) => [
+      article,
+      new Map(rows.map(({ at, quantity }) => [at, quantity])),
+    ]),
+  );
   const consume = (article: string, at: string, amount: number) => {
     const quantity = Math.min(amount, receivedCapacity(article, availableByDate.get(at) ?? 0));
-    if (quantity > 1e-7) availableByDate.set(at, availableByDate.get(at)! - quantity);
+    if (quantity > 1e-7) {
+      availableByDate.set(at, availableByDate.get(at)! - quantity);
+      const own = unusedByArticle.get(article);
+      if (own?.has(at)) own.set(at, Math.max(0, own.get(at)! - quantity));
+    }
     return quantity;
   };
   const fixed = posted
@@ -261,16 +271,21 @@ function receivedPurchaseChanges(
       entry.remaining -= consume(row.article, recovery.at, Math.min(entry.remaining, recovery.quantity));
     }
   }
+  const consumeOwn = (article: string, at: string, amount: number) =>
+    consume(article, at, Math.min(amount, unusedByArticle.get(article)?.get(at) ?? 0));
+  for (const entry of fixed) entry.remaining -= consumeOwn(entry.row.article, entry.row.at, entry.remaining);
+  // Older shipment corrections lack a receipt reference. Reserve each article's own
+  // physical units across all receipts before any row can borrow another article's units.
+  for (const entry of fixed) {
+    for (const at of unusedByArticle.get(entry.row.article)?.keys() ?? []) {
+      if (entry.remaining <= 1e-7) break;
+      entry.remaining -= consumeOwn(entry.row.article, at, entry.remaining);
+    }
+  }
   for (const entry of fixed) entry.remaining -= consume(entry.row.article, entry.row.at, entry.remaining);
   for (const { row, remaining } of fixed) {
-    // Older shipment corrections lack a receipt reference. Charge the net amount against
-    // surviving capacity, preferring receipts of that article, without moving the ledger date.
     let pending = remaining;
-    const dates = new Set([
-      ...(byArticle.get(row.article) ?? []).map(({ at }) => at),
-      ...availableByDate.keys(),
-    ]);
-    for (const at of dates) {
+    for (const at of availableByDate.keys()) {
       if (pending <= 1e-7) break;
       pending -= consume(row.article, at, pending);
     }
