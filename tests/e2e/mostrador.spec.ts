@@ -170,6 +170,9 @@ test('la caja avisa cuando se acaban los vasos y registra un paquete en un toque
   await expect(page.getByRole('button').filter({ hasText: 'Sabor de prueba con licor' })).toBeEnabled();
   await open.click();
   await expect(open).toHaveCount(0);
+  await expect
+    .poll(async () => (await cashierCommands(request)).state.packages.length)
+    .toBe(before.state.packages.length + 1);
   const after = await cashierCommands(request);
   expect(after.state.packages).toHaveLength(before.state.packages.length + 1);
   expect(after.state.packages.at(-1)).toMatchObject({ sizeId: size.id });

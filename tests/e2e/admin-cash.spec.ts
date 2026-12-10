@@ -101,6 +101,7 @@ for (const account of [
     await enterVisibleClosing(page, '26.000', { 'Cuenta de prueba': '0' }, { Coronitas: '3' });
     await submitCashDistribution(page, '26.000');
     await nav(page, 'Revisiones');
+    await page.getByRole('button', { name: /^Caja ·/ }).click();
     await page.getByRole('button', { name: 'Revisar turno', exact: true }).click();
     await expect(page.getByRole('dialog')).toContainText('Otro administrador debe confirmar tu cierre.');
     await expect(

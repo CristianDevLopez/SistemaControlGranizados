@@ -569,7 +569,7 @@ test('el reinicio de mermas separa el historial del conteo vigente', async ({ pa
   await login(page);
   await nav(page, 'Revisiones');
   await page.getByRole('button', { name: 'Pérdidas y recuperaciones', exact: true }).click();
-  const total = page.locator('.stat').filter({ hasText: 'Pérdidas del período' });
+  const total = page.locator('.stat').filter({ hasText: 'Pérdidas al costo' });
   await expect(total).toContainText('100');
   await expect(total).not.toContainText('700');
   await expect(page.getByRole('button', { name: 'Conciliar', exact: true })).toHaveCount(1);
