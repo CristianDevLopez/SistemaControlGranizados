@@ -254,6 +254,35 @@ it.each([false, true])(
   },
 );
 
+it('E-13 conserva el mismo importe en la pérdida de efectivo y en su desglose al corregir el recibido', () => {
+  const state = fixture();
+  state.settings[0].v4Enabled = true;
+  state.shifts[0].base = 50000;
+  const sent = run(state, 'execute_transfer', {
+    shiftId: ids.shift,
+    from: 'cash:' + ids.shift,
+    to: ids.location,
+    amount: 40000,
+    notes: 'Entrega de prueba',
+    evidenceId: ids.photo,
+  });
+  const transferId = sent.result.referenceId;
+  const received = run(sent.state, 'confirm_transfer', { transferId, receivedAmount: 20000 }, admin).state;
+  const loss = received.requests.find((item) => item.merma?.sourceId === transferId)!;
+  expect(loss.merma?.costBreakdown?.cash.quantity).toBe(20000);
+
+  const corrected = run(
+    received,
+    'confirm_transfer',
+    { transferId, receivedAmount: 30000, notes: 'Reconteo físico' },
+    admin,
+  ).state.requests.find((item) => item.id === loss.id)!.merma;
+  expect(corrected).toMatchObject({
+    quantity: 10000,
+    costBreakdown: { cash: { quantity: 10000, unitCost: 1, source: 'real' } },
+  });
+});
+
 it.each(['posterior', 'apertura'])(
   'E-14 registra el mismo vaso residual desde %s y concilia el paquete provisional',
   (path) => {
@@ -428,6 +457,77 @@ it('B-09 excluye el intento reemplazado y conserva el descarte con usuario y fec
   expect(saved.merma?.discardedSurpluses).toEqual([{ countId: second.id, at: NOW, by: admin.id }]);
   expect(surplusChoices(discarded, saved)).toEqual([]);
   expect(discarded.stock).toEqual(state.stock);
+});
+
+it('B-09 solo permite vincular el sobrante del arqueo cuando se aprueba', () => {
+  const state = fixture();
+  state.settings[0].v4Enabled = true;
+  const article = 'coronita';
+  const shiftId = crypto.randomUUID();
+  const count: Count = {
+    id: crypto.randomUUID(),
+    kind: 'closing',
+    by: cashier.id,
+    shiftId,
+    at: closingAt,
+    notes: 'Cierre anterior',
+    items: { [article]: 4 },
+  };
+  state.shifts.unshift({ ...state.shifts[0], id: shiftId, closedAt: closingAt, status: 'closed' });
+  state.counts.push(count);
+  const loss = approvedLoss(state, article, count, { shiftId, unitCost: 200 });
+  stock(state, article, 4);
+
+  const started = run(
+    state,
+    'start_audit',
+    { when: 'in_shift', scope: 'custom', shiftId: ids.shift, cash: false, items: [article] },
+    admin,
+  ).state;
+  const submitted = run(started, 'v4', {
+    action: 'submit_audit',
+    auditId: started.settings[0].auditId,
+    shiftId: ids.shift,
+    attempt: 1,
+    items: { [article]: 5 },
+  }).state;
+  const requestId = submitted.requests.at(-1)!.id;
+  const surplusCountId = submitted.counts.at(-1)!.id;
+  const link = {
+    action: 'reconcile',
+    kind: 'product',
+    mermaId: loss.id,
+    surplusCountId,
+    quantity: 1,
+    notes: 'El sobrante corresponde a la pérdida',
+  };
+
+  expect(surplusChoices(submitted, loss)).toEqual([]);
+  expect(() => run(submitted, 'v4', link, other)).toThrow(/sobrante disponible/);
+  const rejected = run(
+    submitted,
+    'resolve_request',
+    { requestId, approve: false, notes: 'Conteo impreciso' },
+    other,
+  ).state;
+  expect(surplusChoices(rejected, loss)).toEqual([]);
+  expect(rejected.requests.find((item) => item.id === loss.id)?.merma?.state).toBe('open');
+  expect(stockBalances(rejected)[article]).toBe(4);
+
+  const approved = run(
+    submitted,
+    'resolve_request',
+    { requestId, approve: true, notes: 'Conteo verificado' },
+    other,
+  ).state;
+  expect(surplusChoices(approved, loss)).toMatchObject([{ count: { id: surplusCountId } }]);
+  const linked = run(approved, 'v4', link, other).state;
+  expect(linked.requests.find((item) => item.id === loss.id)?.merma).toMatchObject({
+    state: 'reconciled',
+    recoveries: [{ amount: 200, from: surplusCountId }],
+  });
+  expect(stockBalances(linked)[article]).toBe(5);
+  expect(linked.stock).toEqual(approved.stock);
 });
 
 it('B-03 aplica el primer costo de presentación al componente estimado o pendiente tras aprobación', () => {

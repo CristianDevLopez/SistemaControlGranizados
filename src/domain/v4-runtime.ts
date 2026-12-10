@@ -145,6 +145,16 @@ export function addMerma(
   });
   return merma;
 }
+function updateCashLoss(ctx: V4Context, loss: Merma, quantity: number, notes: string) {
+  loss.quantity = quantity;
+  const cashCost = loss.costBreakdown?.cash;
+  if (cashCost) cashCost.quantity = quantity;
+  loss.superseded = quantity === 0;
+  loss.state =
+    quantity <= loss.recoveries.reduce((sum, row) => sum + row.quantity, 0) ? 'reconciled' : 'open';
+  loss.history.push({ by: ctx.actor.id, at: ctx.at, notes });
+}
+
 export function servedCupLoss(state: State, count: Count, article: string, cups: number, at = count.at) {
   const size = state.sizes.find((s) => article === 'cup:' + s.id);
   if (!size || cups <= 0) return undefined;
@@ -407,12 +417,12 @@ export function finishV4(before: State, state: State, command: Command, actor: A
         !r.merma.superseded &&
         r.merma.sourceId === shift.v4Reviews?.at(-1)?.id,
     )) {
-      const loss = request.merma!;
-      loss.quantity = Math.max(0, -difference);
-      loss.superseded = loss.quantity === 0;
-      loss.state =
-        loss.quantity <= loss.recoveries.reduce((sum, r) => sum + r.quantity, 0) ? 'reconciled' : 'open';
-      loss.history.push({ by: actor.id, at, notes: 'Recalculada por anulación del pedido ' + order.number });
+      updateCashLoss(
+        ctx,
+        request.merma!,
+        Math.max(0, -difference),
+        'Recalculada por anulación del pedido ' + order.number,
+      );
     }
   }
   for (const shift of state.shifts) {
@@ -452,15 +462,12 @@ export function finishV4(before: State, state: State, command: Command, actor: A
       (r) => r.merma?.sourceId === transfer.id && r.merma.article === 'cash',
     );
     if (existing?.merma) {
-      existing.merma.quantity = shortage;
-      existing.merma.superseded = shortage === 0;
-      existing.merma.state =
-        shortage <= existing.merma.recoveries.reduce((sum, r) => sum + r.quantity, 0) ? 'reconciled' : 'open';
-      existing.merma.history.push({
-        by: actor.id,
-        at,
-        notes: transfer.receiptCorrection?.notes ?? 'Recepción actualizada',
-      });
+      updateCashLoss(
+        ctx,
+        existing.merma,
+        shortage,
+        transfer.receiptCorrection?.notes ?? 'Recepción actualizada',
+      );
     } else if (shortage > 0)
       addMerma(ctx, {
         type: 'Efectivo',

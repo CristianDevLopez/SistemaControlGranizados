@@ -6,10 +6,43 @@ export function openLoss(request: Request) {
   return request.merma?.state === 'open' || request.merma?.state === 'partial';
 }
 
+function countsAwaitingReview(state: State) {
+  const pending = new Set(state.settings[0].auditRequest?.attempts);
+  for (const request of state.requests)
+    if (
+      request.type === 'difference' &&
+      request.status === 'pending' &&
+      request.referenceId &&
+      !request.supplySurplus &&
+      !request.liquidAlert
+    )
+      pending.add(request.referenceId);
+
+  for (const shift of state.shifts) {
+    const opening = shift.blindOpening;
+    if (opening && ['recount', 'review', 'audit', 'authorized'].includes(opening.status)) {
+      for (const id of [...(opening.countIds ?? []), ...(opening.auditCountIds ?? [])]) pending.add(id);
+      if (shift.openingCountId) pending.add(shift.openingCountId);
+    }
+    const closing = shift.closingReview;
+    if (
+      ['recount', 'ready'].includes(shift.blindClosing?.status ?? '') ||
+      (closing && closing.status !== 'approved') ||
+      closing?.inventoryVerification?.status === 'pending'
+    ) {
+      for (const id of shift.blindClosing?.countIds ?? []) pending.add(id);
+      if (shift.closingCountId) pending.add(shift.closingCountId);
+      if (closing?.countId) pending.add(closing.countId);
+    }
+  }
+  return pending;
+}
+
 export function surplusChoices(state: State, request: Request, counts = effectiveCounts(state)) {
   const loss = request.merma;
   if (!loss || loss.article === 'cash' || !currentMerma(state, request) || !openLoss(request)) return [];
   const lossAt = mermaDate(state, request);
+  const pendingCounts = countsAwaitingReview(state);
   const used = new Map<string, number>();
   for (const row of state.requests) {
     if (row.merma?.article !== loss.article || row.merma.superseded) continue;
@@ -22,6 +55,7 @@ export function surplusChoices(state: State, request: Request, counts = effectiv
     const delta = count.differences?.[loss.article] ?? 0;
     const remaining = delta - (used.get(count.id) ?? 0);
     if (
+      pendingCounts.has(count.id) ||
       remaining <= 0 ||
       at < lossAt ||
       !inLossPeriod(state, at) ||
