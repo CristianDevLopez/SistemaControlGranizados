@@ -230,10 +230,50 @@ function receivedPurchaseChanges(
   // Keep approved allocations for unchanged order lines, including reclassified stock.
   // A changed or newly added line must not take units already assigned to those lines.
   const fixedArticles = new Set(items.filter(unchanged).map((line) => line.article));
-  for (const row of posted) {
-    if (!fixedArticles.has(row.article) || row.quantity <= 1e-7) continue;
-    const quantity = Math.min(row.quantity, receivedCapacity(row.article, availableByDate.get(row.at) ?? 0));
-    if (quantity > 1e-7) reserve({ ...row, quantity });
+  const datedRecoveries = new Map<string, { at: string; quantity: number }[]>();
+  for (const row of state.stock) {
+    const physicalAt = receiptDates.get(row.referenceId);
+    if (!physicalAt || row.reason !== 'receipt_correction' || row.quantity <= 1e-7) continue;
+    const accountingAt = new Date(row.at).toISOString();
+    const at = new Date(physicalAt).toISOString();
+    if (at === accountingAt) continue;
+    const key = row.article + ':' + accountingAt;
+    const matches = datedRecoveries.get(key) ?? [];
+    matches.push({ at, quantity: row.quantity });
+    datedRecoveries.set(key, matches);
+  }
+  const consume = (article: string, at: string, amount: number) => {
+    const quantity = Math.min(amount, receivedCapacity(article, availableByDate.get(at) ?? 0));
+    if (quantity > 1e-7) availableByDate.set(at, availableByDate.get(at)! - quantity);
+    return quantity;
+  };
+  const fixed = posted
+    .filter((row) => fixedArticles.has(row.article) && row.quantity > 1e-7)
+    .map((row) => ({ row, remaining: row.quantity }));
+  // Net posted amounts retain their accounting dates even when stock was received earlier.
+  // Attribute dated recoveries before using spare capacity so later reviews cannot reserve twice.
+  for (const entry of fixed) {
+    const { row } = entry;
+    expected.push(row);
+    retained.set(row.article, (retained.get(row.article) ?? 0) + row.quantity);
+    for (const recovery of datedRecoveries.get(row.article + ':' + row.at) ?? []) {
+      if (entry.remaining <= 1e-7) break;
+      entry.remaining -= consume(row.article, recovery.at, Math.min(entry.remaining, recovery.quantity));
+    }
+  }
+  for (const entry of fixed) entry.remaining -= consume(entry.row.article, entry.row.at, entry.remaining);
+  for (const { row, remaining } of fixed) {
+    // Older shipment corrections lack a receipt reference. Charge the net amount against
+    // surviving capacity, preferring receipts of that article, without moving the ledger date.
+    let pending = remaining;
+    const dates = new Set([
+      ...(byArticle.get(row.article) ?? []).map(({ at }) => at),
+      ...availableByDate.keys(),
+    ]);
+    for (const at of dates) {
+      if (pending <= 1e-7) break;
+      pending -= consume(row.article, at, pending);
+    }
   }
   for (const line of items.filter((item) => originalArticles.has(item.article) && !unchanged(item))) {
     const dates = (byArticle.get(line.article) ?? []).map((row) => ({
