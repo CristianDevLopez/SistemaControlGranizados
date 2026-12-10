@@ -12,6 +12,14 @@ export function expensePaymentAssignee(expense: Expense) {
   if (expense.payment?.status === 'unpaid') return expense.by;
 }
 
+export function expenseUnpaid(expense: Expense) {
+  return ['pending', 'approved'].includes(expense.status) && expense.payment?.status === 'unpaid';
+}
+
+export function expenseMatchesStatus(expense: Expense, status: string) {
+  return !status || (status === 'unpaid' ? expenseUnpaid(expense) : expense.status === status);
+}
+
 export function expensePaymentPlan(state: State, actor: Actor, payload: Record<string, unknown>, at: string) {
   if (payload.paymentMode === undefined) return;
   assert(actor.role === 'admin' && actor.online, 'El pago requiere un administrador conectado.', 'FORBIDDEN');

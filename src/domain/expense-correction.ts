@@ -167,11 +167,20 @@ export function purchaseReceiptPreview(
       at: !retroactive && recordedAt > at ? recordedAt : at,
       reason: 'purchase_count_compensation',
     })),
-  ].map((row, index) => ({
+  ];
+  return previewPurchaseStock(state, preview, recordedAt);
+}
+
+function previewPurchaseStock(
+  state: State,
+  movements: (PurchaseStock & Pick<StockMovement, 'reason' | 'adjustmentId'>)[],
+  recordedAt: string,
+) {
+  const preview = movements.map((row, index) => ({
     ...row,
-    id: 'preview-receipt-' + index,
-    eventId: 'preview-receipt',
-    referenceId: 'preview-receipt',
+    id: 'preview-purchase-' + index,
+    eventId: 'preview-purchase',
+    referenceId: 'preview-purchase',
     by: '',
     recordedAt,
   }));
@@ -197,6 +206,40 @@ export function purchaseContributions(state: State, purchase: Shipment) {
         (['receipt', 'receipt_correction'].includes(row.reason) && receipts.has(row.referenceId)),
     ),
   );
+}
+
+export function purchaseReversalMovements(state: State, purchase: Shipment) {
+  return purchaseContributions(state, purchase).map((row) => ({ ...row, quantity: -row.quantity }));
+}
+
+export function purchaseReversalPreview(state: State, purchase: Shipment, recordedAt: string) {
+  const movements = purchaseReversalMovements(state, purchase);
+  const adjustments = purchaseAdjustmentCompensations(state, movements);
+  const before = stockBalances(state);
+  const after = stockBalances(
+    previewPurchaseStock(
+      state,
+      [
+        ...adjustments.map(({ adjustment, quantity, at }) => ({
+          article: adjustment.article,
+          adjustmentId: adjustment.id,
+          quantity,
+          at,
+          reason: 'purchase_count_compensation',
+        })),
+        ...movements.map((row) => ({ ...row, reason: 'purchase_reversal' })),
+      ],
+      recordedAt,
+    ),
+  );
+  return {
+    impacts: [...new Set(movements.map(({ article }) => article))].map((article) => ({
+      article,
+      before: before[article] ?? 0,
+      after: after[article] ?? 0,
+    })),
+    compensated: adjustments.length > 0,
+  };
 }
 
 function sumPurchaseStock(movements: PurchaseStock[]) {

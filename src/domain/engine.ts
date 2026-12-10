@@ -12,7 +12,7 @@ import { orderSuppliers } from './purchase-plan.ts';
 import {
   compensatePurchaseStock,
   isHistoricalPurchaseMovement,
-  purchaseContributions,
+  purchaseReversalMovements,
 } from './expense-correction.ts';
 import { prepareReportedLoss } from './reported-loss.ts';
 import { tankReading } from './tank-levels.ts';
@@ -997,7 +997,14 @@ export function locationBalance(
       )
       .reduce((sum, x) => sum + x.amount, 0) -
     state.expenses
-      .filter((x) => expensePaid(x) && x.source === 'treasury' && x.locationId === locationId && inPeriod(x))
+      .filter((expense) => {
+        if (!expensePaid(expense) || expense.source !== 'treasury' || expense.locationId !== locationId)
+          return false;
+        const paidAt = expense.payment?.confirmedAt;
+        return paidAt
+          ? before(paidAt) && inPeriod({ source: expense.source, at: paidAt })
+          : inPeriod(expense);
+      })
       .reduce((sum, x) => sum + x.amount, 0)
   );
 }
@@ -5332,7 +5339,7 @@ function applyCommandCore(
         );
         if (p.paymentAction === 'register') {
           assert(expense.payment?.status === 'unpaid', 'El pago ya se registró.');
-          const plan = expensePaymentPlan(state, actor, p, command.at);
+          const plan = expensePaymentPlan(state, actor, p, receivedAt);
           assert(
             plan?.source === 'treasury' && plan.payment.status !== 'unpaid',
             'Elige la cuenta que pagó.',
@@ -5394,8 +5401,7 @@ function applyCommandCore(
             purchase.status !== 'partial' && receipts.every((item) => item.immediate),
             'Resuelve las recepciones registradas antes de rechazar la compra.',
           );
-          const stock = purchaseContributions(state, purchase);
-          const changes = stock.map((row) => ({ article: row.article, quantity: -row.quantity, at: row.at }));
+          const changes = purchaseReversalMovements(state, purchase);
           compensatePurchaseStock({ state, command, actor, at: receivedAt }, changes, purchase.id);
           for (const [index, row] of changes.entries()) {
             movement(row.article, row.quantity, 'purchase_reversal', purchase.id, String(index), row.at);

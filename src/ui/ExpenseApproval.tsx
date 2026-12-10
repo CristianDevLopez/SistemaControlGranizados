@@ -1,7 +1,7 @@
 import { expenseCustodianId, expenseCustodianMessage } from '../domain/access.ts';
 import { pendingCashExpenses } from '../domain/engine.ts';
 import { expensePaid, expensePaymentAssignee } from '../domain/expense-payment.ts';
-import { purchaseContributions, purchaseForExpense } from '../domain/expense-correction.ts';
+import { purchaseForExpense, purchaseReversalPreview } from '../domain/expense-correction.ts';
 import { useState } from 'react';
 import type { Expense } from '../domain/types.ts';
 import { useApp } from '../lib/store.tsx';
@@ -67,7 +67,7 @@ export function ExpenseApproval({
   const costReview = expense.status === 'pending' && actor.id !== expenseCustodianId(state, expense);
   const payReview = expensePaymentAssignee(expense) === actor.id;
   const purchase = purchaseForExpense(state, expense);
-  const received = purchase && purchaseContributions(state, purchase);
+  const reversal = reject && purchase && purchaseReversalPreview(state, purchase, new Date().toISOString());
   const canReject =
     !purchase ||
     (purchase.status !== 'partial' &&
@@ -168,8 +168,21 @@ export function ExpenseApproval({
       {reject && (
         <Modal title="Rechazar compra" onClose={() => !busy && setReject(false)}>
           <div className="fields-form">
-            {received?.length ? (
-              <p>Se retira del inventario {purchaseInventoryText(state, received)}.</p>
+            {reversal && reversal.impacts.length > 0 ? (
+              <>
+                {reversal.impacts.map(({ article, before, after }) => {
+                  const quantity = Math.abs(after - before);
+                  const items = purchaseInventoryText(state, [{ article, quantity: quantity || after }]);
+                  return (
+                    <p key={article}>
+                      {quantity === 0
+                        ? `El saldo se mantiene en ${items}.`
+                        : `${after < before ? 'Se retira del inventario' : 'Se agrega al inventario'} ${items}. Saldo ${before} → ${after}.`}
+                    </p>
+                  );
+                })}
+                {reversal.compensated && <p>El reverso también compensa un ajuste de conteo.</p>}
+              </>
             ) : (
               <p>Se anula el envío y se retira la tarea de recepción.</p>
             )}

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { V4Reception } from './V4Reception.tsx';
 import { expenseCategories } from '../domain/v4-catalog.ts';
 import { Plus, Truck, ReceiptText, Check } from 'lucide-react';
@@ -13,6 +13,7 @@ import { purchaseForExpense, purchaseLineAmount } from '../domain/expense-correc
 import { recordBusinessDate } from '../domain/operating-day.ts';
 import { isPayrollCategory, payrollAccruals } from '../domain/payroll.ts';
 import { financialMonth, paymentOrigin } from '../domain/financial-month.ts';
+import { expenseMatchesStatus } from '../domain/expense-payment.ts';
 import { canLinkLogistics, expenseParts } from '../domain/expense-parts.ts';
 import { LogisticsPanel } from './LogisticsPanel.tsx';
 import { PurchaseForm, purchaseCategoryField } from './PurchaseForm.tsx';
@@ -33,6 +34,11 @@ import {
   stateNames,
   type Field,
 } from './components.tsx';
+function requestedPurchaseId() {
+  const [page, query] = window.location.hash.split('?');
+  return page === '#purchases' ? new URLSearchParams(query).get('compra') : null;
+}
+
 export function Purchasing({ initial }: { initial?: { month: string; origin: string } } = {}) {
   const app = useApp(),
     { state, actor, profiles } = app.data!,
@@ -49,10 +55,25 @@ export function Purchasing({ initial }: { initial?: { month: string; origin: str
   const [expenseSupplier, setExpenseSupplier] = useState('');
   const [createdSupplier, setCreatedSupplier] = useState<PurchaseSupplier>();
   const [expenseDescription, setExpenseDescription] = useState('');
-  const [linkedPurchaseId, setLinkedPurchaseId] = useState(() =>
-    new URLSearchParams(window.location.hash.split('?')[1]).get('compra'),
-  );
-  const linkedPurchase = state.shipments.find((item) => item.id === linkedPurchaseId);
+  const [linkedPurchaseId, setLinkedPurchaseId] = useState(requestedPurchaseId);
+  const purchaseDetails = useRef<HTMLDivElement>(null);
+  const purchaseLink = useRef<HTMLAnchorElement>(null);
+  const linkedPurchase = admin ? state.shipments.find((item) => item.id === linkedPurchaseId) : undefined;
+  const openedPurchaseId = linkedPurchase?.id;
+  useEffect(() => {
+    const followPurchaseLink = () => setLinkedPurchaseId(requestedPurchaseId());
+    window.addEventListener('hashchange', followPurchaseLink);
+    return () => window.removeEventListener('hashchange', followPurchaseLink);
+  }, []);
+  useEffect(() => {
+    const panel = purchaseDetails.current;
+    if (!openedPurchaseId || !panel) return;
+    const focused = document.activeElement;
+    purchaseLink.current =
+      focused instanceof HTMLAnchorElement && focused.hash === window.location.hash ? focused : null;
+    panel.focus({ preventScroll: true });
+    panel.scrollIntoView({ block: 'start' });
+  }, [openedPurchaseId]);
   const knownExpenseSupplier = selectedSupplier(state, expenseSupplier, createdSupplier);
   const merchandiseCategories = expenseCategories(state)
     .filter((item) => item.group === 'Mercancía e insumos')
@@ -93,12 +114,13 @@ export function Purchasing({ initial }: { initial?: { month: string; origin: str
       return [payment.id, payment.label];
     }),
   );
+  origins.set('unpaid', 'Por pagar');
   const classes = monthlyExpenses.flatMap(({ record }) =>
     expenseParts(state, record).map((part) => part.classification),
   );
   const visibleExpenses = monthlyExpenses
     .flatMap(({ record, amount }) => {
-      if ((origin && paymentOrigin(state, record).id !== origin) || (status && record.status !== status))
+      if ((origin && paymentOrigin(state, record).id !== origin) || !expenseMatchesStatus(record, status))
         return [];
       const matching = expenseParts(state, { ...record, amount }).filter(
         ({ classification }) =>
@@ -277,30 +299,33 @@ export function Purchasing({ initial }: { initial?: { month: string; origin: str
     );
   return (
     <div className="page-stack">
-      {admin && linkedPurchase && (
-        <Panel
-          title="Compra asociada"
-          action={
-            <button
-              type="button"
-              className="text-button"
-              onClick={() => {
-                setLinkedPurchaseId(null);
-                history.replaceState(null, '', '#purchases');
-              }}
-            >
-              Cerrar detalle
-            </button>
-          }
-        >
-          <ReceiptPurchaseDetails shipment={linkedPurchase} />
-          <p>
-            {stateNames[linkedPurchase.status]} · {purchaseInventoryText(state, linkedPurchase.items)}
-          </p>
-          {linkedPurchase.description && <p>{linkedPurchase.description}</p>}
-          {linkedPurchase.notes && <p>{linkedPurchase.notes}</p>}
-          {linkedPurchase.evidenceId && <EvidenceButton id={linkedPurchase.evidenceId} />}
-        </Panel>
+      {linkedPurchase && (
+        <div role="region" aria-label="Compra asociada" tabIndex={-1} ref={purchaseDetails}>
+          <Panel
+            title="Compra asociada"
+            action={
+              <button
+                type="button"
+                className="text-button"
+                onClick={() => {
+                  setLinkedPurchaseId(null);
+                  history.replaceState(null, '', '#purchases');
+                  if (purchaseLink.current?.isConnected) purchaseLink.current.focus();
+                }}
+              >
+                Cerrar detalle
+              </button>
+            }
+          >
+            <ReceiptPurchaseDetails shipment={linkedPurchase} />
+            <p>
+              {stateNames[linkedPurchase.status]} · {purchaseInventoryText(state, linkedPurchase.items)}
+            </p>
+            {linkedPurchase.description && <p>{linkedPurchase.description}</p>}
+            {linkedPurchase.notes && <p>{linkedPurchase.notes}</p>}
+            {linkedPurchase.evidenceId && <EvidenceButton id={linkedPurchase.evidenceId} />}
+          </Panel>
+        </div>
       )}
       <div className="page-toolbar">
         <div>
@@ -527,7 +552,7 @@ export function Purchasing({ initial }: { initial?: { month: string; origin: str
                   label="Caja, cuenta o bolsillo"
                   value={origin}
                   onChange={setOrigin}
-                  options={[...origins, ['unpaid', 'Pago sin registrar']]}
+                  options={[...origins]}
                 />
                 <ExpenseFilter
                   label="Estado"
@@ -538,7 +563,7 @@ export function Purchasing({ initial }: { initial?: { month: string; origin: str
                       key,
                       stateNames[key],
                     ]),
-                    ['unpaid', 'Pago sin registrar'],
+                    ['unpaid', 'Por pagar'],
                   ]}
                 />
               </div>

@@ -90,6 +90,19 @@ test('B-11 a B-13: crea un proveedor, compra por categoría y el custodio confir
   });
   expect(stockBalances(saved)[packageId]).toBe((stockBalances(before)[packageId] ?? 0) + 1);
   expect(locationBalance(saved, ids.location)).toBe(locationBalance(before, ids.location));
+
+  await page.getByRole('button', { name: 'Logística', exact: true }).click();
+  await page.getByText('Recepciones revisadas sin novedades', { exact: true }).click();
+  const receiptLink = page.locator(`a[href="#purchases?compra=${expense.shipmentId}"]`);
+  await receiptLink.focus();
+  await receiptLink.press('Enter');
+  const linkedPurchase = page.getByRole('region', { name: 'Compra asociada', exact: true });
+  await expect(linkedPurchase.getByText('Empaques de prueba', { exact: false })).toBeVisible();
+  await expect(linkedPurchase).toBeFocused();
+  await linkedPurchase.getByRole('button', { name: 'Cerrar detalle', exact: true }).click();
+  await expect(linkedPurchase).toHaveCount(0);
+  await expect(receiptLink).toBeFocused();
+
   const context = await browser.newContext({ viewport: page.viewportSize() ?? undefined });
   try {
     const custodian = await context.newPage();

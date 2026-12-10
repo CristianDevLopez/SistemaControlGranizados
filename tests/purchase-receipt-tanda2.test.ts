@@ -1,15 +1,18 @@
 import { expect, test } from 'vitest';
-import { applyCommand, locationBalance, stockBalances } from '../src/domain/engine.ts';
+import { applyCommand, closingExpectedCash, locationBalance, stockBalances } from '../src/domain/engine.ts';
 import {
   expenseStockChanges,
   planExpenseCorrection,
   purchaseAdjustedCount,
   purchaseLineAmount,
+  purchaseReversalPreview,
 } from '../src/domain/expense-correction.ts';
+import { expenseMatchesStatus } from '../src/domain/expense-payment.ts';
+import { moneyBalances } from '../src/domain/financial-month.ts';
 import { pendingReceiptReviews, receiptReviewLabel } from '../src/domain/receipt-review.ts';
 import { adminRequests } from '../src/domain/requests.ts';
 import { reviewInbox } from '../src/domain/review-inbox.ts';
-import type { CommandType, State } from '../src/domain/types.ts';
+import type { CommandType, Count, State } from '../src/domain/types.ts';
 import { remainingShipmentQuantity } from '../src/domain/v4-runtime.ts';
 import { admin, cashier, cmd, fixture, ids, other } from './support/fixture.ts';
 
@@ -87,6 +90,60 @@ test('E-01: anula el envío en tránsito y protege la recepción parcial', () =>
   expect(partial.expenses[0].status).toBe('pending');
   expect(stockBalances(partial)[mango]).toBe(7);
   expect(remainingShipmentQuantity(partial, partial.shipments[0], mango)).toBe(3);
+});
+
+test.each([0, -2])('E-16: muestra el reverso real con ajuste de conteo de %s paquetes', (adjustment) => {
+  const initial = setup();
+  initial.settings[0].expenseLimit = 21000;
+  initial.shifts[0].base = 100000;
+  const article = 'package:' + initial.sizes[0].id;
+  const bought = buy(
+    initial,
+    {
+      from: 'Tarazá',
+      alreadyHere: true,
+      paidWith: 'cash',
+      locationId: undefined,
+      items: [{ article, quantity: 2, unitCost: 10500 }],
+    },
+    cashier,
+  );
+  const count: Count = {
+    id: crypto.randomUUID(),
+    kind: 'closing',
+    shiftId: ids.shift,
+    by: cashier.id,
+    at: firstAt,
+    items: { [article]: 0 },
+    notes: '',
+  };
+  if (adjustment) {
+    const id = crypto.randomUUID();
+    bought.counts.push(count);
+    bought.stock.push({
+      id,
+      eventId: id,
+      article,
+      quantity: adjustment,
+      at: count.at,
+      by: admin.id,
+      reason: 'closing_adjustment',
+      referenceId: count.id,
+    });
+  }
+  const preview = purchaseReversalPreview(bought, bought.shipments[0], reviewAt);
+  expect(preview).toEqual({
+    impacts: [{ article, before: 2 + adjustment, after: 0 }],
+    compensated: adjustment !== 0,
+  });
+  expect(closingExpectedCash(bought, bought.shifts[0], count)).toBe(79000);
+  const command = cmd('approve_expense', { expenseId: bought.expenses[0].id, approve: false }, other, {
+    at: reviewAt,
+  });
+  const rejected = applyCommand(bought, command, other, reviewAt).state;
+  expect(stockBalances(rejected)[article]).toBe(preview.impacts[0].after);
+  expect(closingExpectedCash(rejected, rejected.shifts[0], count)).toBe(100000);
+  expect(applyCommand(rejected, command, other, reviewAt).state).toEqual(rejected);
 });
 
 test.each([false, true])(
@@ -310,6 +367,8 @@ test('B-11: valida al custodio, registra el débito una vez y permite devolver e
     admin,
   );
   expect(returned.expenses[0].payment).toMatchObject({ status: 'unpaid', note: 'No salió de Nequi.' });
+  expect(expenseMatchesStatus(returned.expenses[0], 'unpaid')).toBe(true);
+  expect(expenseMatchesStatus(confirmed.expenses[0], 'unpaid')).toBe(false);
   expect(locationBalance(returned, ids.location)).toBe(200000);
   expect(stockBalances(returned)[mango]).toBe(10);
   expect(
@@ -337,7 +396,74 @@ test('B-11: valida al custodio, registra el débito una vez y permite devolver e
   });
   expect(unpaid.expenses[0].payment?.status).toBe('unpaid');
   expect(locationBalance(unpaid, ids.location)).toBe(200000);
+  expect(expenseMatchesStatus(unpaid.expenses[0], 'unpaid')).toBe(true);
+  expect(expenseMatchesStatus({ ...unpaid.expenses[0], status: 'approved' }, 'unpaid')).toBe(true);
+  expect(expenseMatchesStatus({ ...unpaid.expenses[0], status: 'rejected' }, 'unpaid')).toBe(false);
 });
+
+test.each(['register', 'confirm'])(
+  'B-11: %s aplica el pago al mes en el que se registra',
+  (paymentAction) => {
+    const state = fixture();
+    state.settings[0].v4Enabled = true;
+    state.locations[0].openingBalance = 200000;
+    const createdAt = '2026-10-30T16:00:00.000Z';
+    const paidAt = '2026-11-02T16:00:00.000Z';
+    const now = new Date(paidAt);
+    const pending = act(
+      state,
+      'expense',
+      {
+        paymentMode: paymentAction === 'confirm' ? 'other' : 'unpaid',
+        source: 'treasury',
+        ...(paymentAction === 'confirm' && { locationId: ids.location }),
+        category: 'Arriendo',
+        supplier: 'Arrendador',
+        notes: 'Cuenta pendiente',
+        amount: 20000,
+      },
+      paymentAction === 'confirm' ? other : admin,
+      createdAt,
+    );
+    const command = cmd(
+      'approve_expense',
+      {
+        expenseId: pending.expenses[0].id,
+        paymentAction,
+        ...(paymentAction === 'register' && {
+          paymentMode: 'own',
+          source: 'treasury',
+          locationId: ids.location,
+        }),
+      },
+      admin,
+      { at: createdAt },
+    );
+    const paid = applyCommand(pending, command, admin, paidAt).state;
+    expect(paid.expenses[0].payment?.confirmedAt).toBe(paidAt);
+    expect(moneyBalances(paid, '2026-10', now).accounts[0].amount).toBe(200000);
+    expect(moneyBalances(paid, '2026-11', now).accounts[0].amount).toBe(180000);
+    expect(locationBalance(applyCommand(paid, command, admin, paidAt).state, ids.location)).toBe(180000);
+
+    const immediate = act(
+      state,
+      'expense',
+      {
+        paymentMode: 'own',
+        source: 'treasury',
+        locationId: ids.location,
+        category: 'Arriendo',
+        supplier: 'Arrendador',
+        notes: 'Pago inmediato',
+        amount: 20000,
+      },
+      admin,
+      createdAt,
+    );
+    expect(immediate.expenses[0].payment?.confirmedAt).toBe(createdAt);
+    expect(moneyBalances(immediate, '2026-10', now).accounts[0].amount).toBe(180000);
+  },
+);
 
 test('B-12/B-13: enlaza proveedor conservando el nombre, el detalle propio y el respaldo', () => {
   const newId = crypto.randomUUID();
