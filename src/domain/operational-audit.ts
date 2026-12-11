@@ -14,6 +14,7 @@ import {
   stockBalances,
 } from './engine.ts';
 import { countExpectedAfterVoids } from './opening-void.ts';
+import { globalAuditReviewedCount, prepareGlobalAuditReview } from './global-audit-review.ts';
 import { purchaseAdjustedCount } from './expense-correction.ts';
 import { paymentMethod } from './payment-methods.ts';
 import { legacyTankReading, tankReading } from './tank-levels.ts';
@@ -432,45 +433,48 @@ export function reviewOperationalAudit(ctx: V4Context, count: Count, request: St
   );
   assert(typeof p.approve === 'boolean', 'Selecciona aprobar o rechazar.');
   const notes = v4Note(p.notes);
+  const review = p.approve && count.global ? prepareGlobalAuditReview(count, p) : undefined;
+  const reviewedCount = globalAuditReviewedCount(count, review);
   if (p.approve && p.reference === true) {
     assert(count.global, 'Solo un arqueo global puede elegirse como referencia.');
   }
-  if (p.approve) {
+  if (p.approve && review?.adjustInventory !== false) {
     assert(!state.settings[0].auditId, 'Completa el arqueo en curso antes de aplicar los ajustes.');
     const superseded = approvedInventoryUpdatesSince(state, { ...count, receivedAt: count.cutoffAt });
-    const bookCount = purchaseAdjustedCount(state, { ...count, expectedItems: count.auditBookItems });
+    const bookCount = purchaseAdjustedCount(state, { ...reviewedCount, expectedItems: count.auditBookItems });
     const expected = countExpectedAfterVoids(state, bookCount);
-    for (const [key, value] of Object.entries(count.items)) {
+    for (const [key, value] of Object.entries(reviewedCount.items)) {
       assert(
         !superseded.has(key) || value === expected[key],
         'Ya se ajustó un artículo desde el corte. Rechaza este arqueo y vuelve a contar.',
       );
     }
     const reconciled = count.global ? reconcileSealedBags(ctx, bookCount) : {};
-    for (const [key, value] of Object.entries(count.items)) {
+    for (const [key, value] of Object.entries(reviewedCount.items)) {
       const previous = count.global
         ? (bookCount.expectedItems?.[key] ?? 0) + (reconciled[key] ?? 0)
         : (expected[key] ?? 0);
       v4Move(
         ctx,
         key,
-        supplyAuditAdjustment(ctx, count, key, value - previous),
+        supplyAuditAdjustment(ctx, reviewedCount, key, value - previous),
         'audit_adjustment',
         count.id,
       );
     }
-    if (p.reference === true) setInventoryReference(ctx, count);
+    if (p.reference === true) setInventoryReference(ctx, reviewedCount);
   }
   request.status = p.approve ? 'approved' : 'rejected';
   request.reviewedBy = actor.id;
   request.reviewedAt = at;
   request.resolutionNotes = notes;
+  if (review) request.globalAuditReview = review;
   const shift = state.shifts.find((s) => s.id === count.shiftId);
   if (shift?.blindOpening?.scheduledAuditReviewId === request.id) {
     delete shift.blindOpening.scheduledAuditReviewId;
     if (!shift.openingAuthorization && shift.blindOpening.status === 'review') {
       shift.blindOpening.status = p.approve ? 'review' : 'pending';
-      if (p.approve && count.cash !== undefined) shift.base = count.cash;
+      if (p.approve && reviewedCount.cash !== undefined) shift.base = reviewedCount.cash;
       if (p.approve) {
         ((shift.operationsReview ??= {}).countResolutions ??= {})[count.id] = { at, by: actor.id, notes };
         v4Notify(ctx, 'apertura_diferencias', 'Apertura por autorizar · arqueo de apertura.', shift.id);
@@ -502,5 +506,13 @@ export function reviewOperationalAudit(ctx: V4Context, count: Count, request: St
       }
     }
   }
-  return { referenceId: request.id, message: p.approve ? 'Arqueo aprobado.' : 'Arqueo rechazado.' };
+  return {
+    referenceId: request.id,
+    message:
+      review?.adjustInventory === false
+        ? 'Arqueo aprobado sin ajustar inventario.'
+        : p.approve
+          ? 'Arqueo aprobado.'
+          : 'Arqueo rechazado.',
+  };
 }

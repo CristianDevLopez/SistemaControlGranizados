@@ -307,6 +307,31 @@ it('Global exige tanques, bolsas abiertas y paquetes de dulces y conserva la cal
       admin,
     ),
   ).toThrow();
+  const decision = { requestId, approve: true, notes: 'Conteo verificado', adjustInventory: true };
+  expect(() => run(finished, 'resolve_request', decision, admin)).toThrow(/programó o contó/);
+  expect(() => run(finished, 'resolve_request', decision, { ...cashier, role: 'admin' })).toThrow(
+    /programó o contó/,
+  );
+  expect(() => run(finished, 'resolve_request', { ...decision, items: { desconocido: 1 } }, other)).toThrow(
+    /artículos incluidos/,
+  );
+  expect(() => run(finished, 'resolve_request', { ...decision, items: { coronita: 2.5 } }, other)).toThrow(
+    /número entero/,
+  );
+  expect(() =>
+    run(finished, 'resolve_request', { ...decision, adjustInventory: false, reference: true }, other),
+  ).toThrow(/confirma con ajuste/);
+  const liquid = 'liquid:' + ids.flavor;
+  const corrected = { coronita: 2, [liquid]: 50.25 };
+  const approved = run(finished, 'resolve_request', { ...decision, items: corrected }, other).state;
+  expect(approved.counts).toEqual(finished.counts);
+  expect(approved.requests[0]).toMatchObject({
+    status: 'approved',
+    reviewedBy: other.id,
+    globalAuditReview: { adjustInventory: true, items: corrected },
+  });
+  expect(stockBalances(approved)).toMatchObject(corrected);
+  expect(() => run(approved, 'resolve_request', decision, other)).toThrow(/pendiente/);
 });
 
 it('conserva una apertura ya contada cuando su revisión activa el arqueo programado', () => {

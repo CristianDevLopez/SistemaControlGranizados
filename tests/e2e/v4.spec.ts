@@ -777,14 +777,15 @@ test('el arqueo global cuenta máquinas y paquetes, conserva el primer intento y
       .locator('[aria-label="Categorías de revisión"]')
       .getByRole('button', { name: /^Inventario/ })
       .click();
-    await expect(reviewer.getByText('Primer conteo a ciegas', { exact: true })).toBeVisible();
-    await reviewer.getByRole('button', { name: 'Aprobar…', exact: true }).click();
+    await reviewer.getByRole('button', { name: 'Revisar arqueo', exact: true }).click();
     const dialog = reviewer.getByRole('dialog');
+    await dialog.getByText('Ver conteos anteriores', { exact: true }).click();
+    await expect(dialog.getByText('Primer conteo a ciegas', { exact: true })).toBeVisible();
     await dialog
       .getByRole('checkbox', { name: 'Elegir este arqueo como nueva referencia de inventario' })
       .check();
     await dialog.getByLabel('Motivo de la revisión').fill('Existencias y niveles verificados físicamente.');
-    await dialog.getByRole('button', { name: 'Guardar', exact: true }).click();
+    await dialog.getByRole('button', { name: 'Confirmar y ajustar inventario', exact: true }).click();
     await expect(dialog).toHaveCount(0);
     const final = (await snapshot(request)).state;
     expect(final.settings[0].v5.activatedAt).toBeTruthy();

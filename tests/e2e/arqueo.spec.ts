@@ -45,10 +45,10 @@ async function enterCashier(page: Page) {
   await expect(page.getByRole('heading', { name: 'Hagamos un gran día.' })).toBeVisible();
 }
 
-async function enterAdmin(page: Page) {
+async function enterAdmin(page: Page, email = 'admin@test.invalid') {
   await page.goto('/');
   await page.getByRole('button', { name: 'Administrador', exact: true }).click();
-  await page.getByLabel('Correo electrónico').fill('admin@test.invalid');
+  await page.getByLabel('Correo electrónico').fill(email);
   await page.getByLabel('Contraseña', { exact: true }).fill('test-password-only');
   await page.getByRole('button', { name: 'Continuar', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Hagamos un gran día.' })).toBeVisible();
@@ -347,7 +347,61 @@ test('V64-09 Inventario abre un global sin turno y conserva el corte para el seg
     notes: 'Conteo ficticio verificado.',
   };
   expect((await command(request, 'resolve_request', decision)).code).toBe('FORBIDDEN');
-  expect((await command(request, 'resolve_request', decision, other)).status).toBe('accepted');
+  await nav(page, 'Revisiones');
+  await page.getByRole('button', { name: /^Inventario ·/ }).click();
+  await page.getByRole('button', { name: 'Ver arqueo', exact: true }).click();
+  const detail = page.getByRole('dialog', { name: 'Detalle del arqueo global' });
+  await expect(detail.getByRole('button', { name: /^Confirmar/ })).toHaveCount(0);
+  await detail.getByRole('button', { name: 'Cerrar', exact: true }).click();
+
+  const reviewContext = await page.context().browser()!.newContext({ viewport: page.viewportSize() });
+  try {
+    const reviewer = await reviewContext.newPage();
+    await enterAdmin(reviewer, 'other@test.invalid');
+    await nav(reviewer, 'Revisiones');
+    const openReview = reviewer.getByRole('button', { name: 'Revisar arqueo', exact: true });
+    await openReview.focus();
+    await openReview.press('Enter');
+    const review = reviewer.getByRole('dialog', { name: 'Revisar arqueo global' });
+    await expect(review.getByRole('columnheader', { name: 'Conteo del admin' })).toBeVisible();
+    await expect(review.getByRole('button', { name: 'Cerrar', exact: true })).toBeFocused();
+    await reviewer.keyboard.press('Escape');
+    await expect(openReview).toBeFocused();
+    await openReview.click();
+    const article = 'coronita';
+    const editedAmount = count.items[article] + 2;
+    await review
+      .getByRole('spinbutton', { name: /Conteo del admin · .*Coronita/i })
+      .fill(String(editedAmount));
+    await review.getByRole('radio', { name: 'Mantener el inventario actual' }).check();
+    await expect(review.getByRole('checkbox', { name: /nueva referencia/ })).toHaveCount(0);
+    await review.getByLabel('Motivo de la revisión').fill('Corrección verificada con la planilla.');
+    await review.getByRole('button', { name: 'Confirmar sin ajustar inventario' }).click();
+    await expect(review).toHaveCount(0);
+    const confirmed = (await snapshot(request)).state;
+    expect(confirmed.stock).toEqual(state.stock);
+    expect(confirmed.bags).toEqual(state.bags);
+    expect(confirmed.counts.find((entry: { id: string }) => entry.id === count.id)).toEqual(count);
+    expect(confirmed.requests.find((entry: { id: string }) => entry.id === decision.requestId)).toMatchObject(
+      {
+        status: 'approved',
+        reviewedBy: other.id,
+        globalAuditReview: { adjustInventory: false, items: { [article]: editedAmount } },
+      },
+    );
+    await reviewer.getByRole('button', { name: /^Inventario ·/ }).click();
+    await reviewer.getByLabel('Estado de la solicitud').selectOption('all');
+    await reviewer.getByRole('button', { name: 'Ver arqueo', exact: true }).click();
+    const reviewed = reviewer.getByRole('dialog', { name: 'Detalle del arqueo global' });
+    await expect(
+      reviewed
+        .getByRole('row', { name: /Coronita/i })
+        .getByRole('cell')
+        .last(),
+    ).toHaveText(String(editedAmount));
+  } finally {
+    await reviewContext.close();
+  }
 });
 
 test('V64-09 el próximo cierre obliga a presentar el alcance programado antes del cuadre', async ({

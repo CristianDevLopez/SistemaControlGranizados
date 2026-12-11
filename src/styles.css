@@ -1865,6 +1865,45 @@ strong {
 .table-wrap {
   overflow-x: auto;
 }
+.modal:has(.global-audit-review) {
+  max-width: 920px;
+  scroll-padding-block-start: 5rem;
+}
+.global-audit-review {
+  display: grid;
+  gap: 14px;
+  padding: 16px;
+  min-width: 0;
+}
+.global-audit-review p,
+.global-audit-options {
+  margin: 0;
+}
+.global-audit-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 8px 12px;
+}
+.global-audit-table {
+  font-variant-numeric: tabular-nums;
+}
+.global-audit-table th,
+.global-audit-table td {
+  padding: 8px;
+}
+.global-audit-table th {
+  white-space: normal;
+}
+.global-audit-table td input {
+  width: 7rem;
+}
+.global-audit-table:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: -2px;
+}
 table {
   border-collapse: collapse;
   width: 100%;
