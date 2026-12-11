@@ -207,6 +207,111 @@ test('A-35 muestra Turnos en la navegación administrativa', async ({ page }) =>
   await expect(page.getByRole('heading', { name: /Turnos/ }).first()).toBeVisible();
 });
 
+test('corrige el conteo de apertura de un turno V4 cerrado con otro administrador', async ({
+  page,
+  request,
+}) => {
+  test.setTimeout(60000);
+  const initial = (await snapshot(request)).state as State;
+  const shift = initial.shifts.find((row) => row.id === ids.shift)!;
+  const openingItems = Object.fromEntries(physicalArticles(initial).map((article) => [article.id, 0]));
+  for (const attempt of [1, 2])
+    await execute(
+      request,
+      'submit_blind_count',
+      {
+        shiftId: shift.id,
+        kind: 'opening',
+        attempt,
+        blind: true,
+        cash: 22500,
+        items: openingItems,
+      },
+      cashier,
+    );
+  await execute(
+    request,
+    'review_blind_opening',
+    { shiftId: shift.id, action: 'authorize', notes: 'Diferencia de base pendiente de corrección.' },
+    admin,
+  );
+  const opened = (await snapshot(request)).state as State;
+  const openedShift = opened.shifts.find((row) => row.id === shift.id)!;
+  const preview = visibleClosingPreview(opened, openedShift);
+  const closing = await execute(
+    request,
+    'submit_blind_count',
+    {
+      shiftId: shift.id,
+      kind: 'closing',
+      attempt: 1,
+      blind: true,
+      closingCountMode: openedShift.closingCountMode,
+      preview,
+      cash: preview.expectedCash,
+      items: preview.expectedItems,
+    },
+    cashier,
+  );
+  await execute(
+    request,
+    'submit_closing',
+    {
+      shiftId: shift.id,
+      countId: closing.referenceId,
+      retained: 20000,
+      sent: 0,
+      verified: true,
+      cashTotal: 0,
+      transferTotal: 0,
+    },
+    cashier,
+  );
+  const beforeReview = (await snapshot(request)).state as State;
+  const closedShift = beforeReview.shifts.find((row) => row.id === shift.id)!;
+  expect(closedShift.status).toBe('closed');
+  expect(closedShift.closingReview?.status).toBe('approved');
+
+  await login(page);
+  await page.goto('/#review?registro=' + shift.id);
+  const review = page.getByRole('dialog', { name: 'Revisión del cierre', exact: true });
+  const openingButton = review.getByRole('button', { name: 'Revisar conteo de apertura', exact: true });
+  await expect(openingButton).toBeVisible();
+  await openingButton.focus();
+  await openingButton.press('Enter');
+  const form = page.getByRole('dialog', { name: 'Aprobar conteo de apertura', exact: true });
+  await expect.poll(() => form.evaluate((element) => element.contains(document.activeElement))).toBe(true);
+  await page.keyboard.press('Escape');
+  await expect(form).toHaveCount(0);
+  await expect
+    .poll(() => page.evaluate(() => document.activeElement?.textContent))
+    .toContain('Revisar conteo de apertura');
+  await openingButton.press('Enter');
+  await expect(form).toBeVisible();
+  await form.getByLabel('Qué ocurrió').selectOption('count_error');
+  await form.getByLabel('Efectivo realmente contado').fill('22500');
+  await form.getByRole('textbox', { name: /^Nota\b/ }).fill('Base física verificada: $22.500.');
+  await form.getByRole('button', { name: 'Guardar', exact: true }).click();
+  await expect(form).toHaveCount(0);
+  const proposed = (await snapshot(request)).state as State;
+  const proposal = proposed.requests.find((item) => item.change?.command.type === 'review_blind_opening');
+  expect(proposal?.status).toBe('pending');
+  expect(proposed.shifts.find((row) => row.id === shift.id)?.base).toBe(closedShift.base);
+  expect(proposal?.change?.command.payload).toMatchObject({
+    action: 'approve_count',
+    resolution: 'count_error',
+    cash: 22500,
+  });
+
+  await execute(request, 'resolve_change', { requestId: proposal!.id, approve: true }, other);
+  const final = (await snapshot(request)).state as State;
+  const closed = final.shifts.find((row) => row.id === shift.id)!;
+  expect(closed.status).toBe('closed');
+  expect(closed.closedAt).toBe(closedShift.closedAt);
+  expect(closed.closingReview).toEqual(closedShift.closingReview);
+  expect(closed.base).toBe(22500);
+});
+
 for (const change of ['gasto pendiente', 'propuesta reemplazada'] as const) {
   test(`A-02 y A-32 el voto del cierre se revalida ante ${change}`, async ({ page, request }) => {
     test.setTimeout(60000);
