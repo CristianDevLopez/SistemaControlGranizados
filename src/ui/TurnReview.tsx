@@ -83,7 +83,7 @@ export function TurnReview({
   initialPackageHint?: { kind: 'opening' | 'closing'; sizeId: string };
 } = {}) {
   const app = useApp();
-  const { state, profiles } = app.data!;
+  const { state, actor, profiles } = app.data!;
   const [selected, setSelected] = useState<string | null>(
     shiftId ?? new URLSearchParams(window.location.hash.split('?')[1]).get('registro'),
   );
@@ -303,6 +303,11 @@ export function TurnReview({
   const [selectedOpeningHints, setSelectedOpeningHints] = useState<string[]>(() =>
     initialOpeningHint ? [initialOpeningHint] : [],
   );
+  const pendingOpeningApproval = archived ? null : openingApproval();
+  const showOpeningApproval = () => {
+    setSelectedOpeningHints([]);
+    setAction(pendingOpeningApproval);
+  };
   const requestAction = (
     title: string,
     method: string,
@@ -508,6 +513,13 @@ export function TurnReview({
         (state.settings[0].v4Enabled && shift.closingCountId ? (
           <Modal title="Revisión del cierre" onClose={onClose ?? (() => setSelected(null))}>
             <TurnOverview shift={shift} />
+            {pendingOpeningApproval && shift.cashierId !== actor.id && (
+              <div className="button-row">
+                <button type="button" className="button secondary" onClick={showOpeningApproval}>
+                  Revisar conteo de apertura
+                </button>
+              </div>
+            )}
             <ShiftTransfers shift={shift} archived={archived} />
             {supplySurplusSection}
             {!archived &&
@@ -969,14 +981,8 @@ export function TurnReview({
                             {!!priorCount.difference && <p>Efectivo · {money(priorCount.difference)}</p>}
                           </div>
                         )}
-                        {openingApproval() && (
-                          <button
-                            className="button primary"
-                            onClick={() => {
-                              setSelectedOpeningHints([]);
-                              setAction(openingApproval());
-                            }}
-                          >
+                        {pendingOpeningApproval && (
+                          <button type="button" className="button primary" onClick={showOpeningApproval}>
                             Aprobar apertura y ajustar inventario
                           </button>
                         )}
