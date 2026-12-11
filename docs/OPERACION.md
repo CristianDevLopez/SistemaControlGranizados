@@ -13,6 +13,8 @@
 
 **Turno y caja → Acciones → Arqueo** e **Inventario → Arqueo** abren el mismo formulario para administradores. Se puede contar con o sin turno, programar una sorpresa para una hora de hoy o pedir el conteo del próximo cierre o apertura. En Revisiones → Inventario se conserva el corte, el conteo y la decisión de un administrador distinto de quienes programaron o contaron.
 
+Para un arqueo global pendiente, **Revisiones → Inventario → Revisar arqueo** abre el conteo original, lo esperado y la columna **Conteo del admin**. El revisor puede corregir cantidades y confirmar con o sin ajuste de inventario. Ambas decisiones conservan el original y el motivo. La opción de elegir una nueva referencia está disponible al confirmar con ajuste. **Ver arqueo** abre el detalle en modo consulta.
+
 Para recuperar una publicación con un arqueo V64-09 en curso, conserva la función compatible mientras se completa el conteo y se sincroniza la cola. La web anterior vuelve con el ID guardado antes de la promoción. Antes de restaurar una función anterior a V64-09, comprueba desde la aplicación que las operaciones y programaciones V64-09 se hayan atendido.
 
 ### Correcciones de compras y gastos

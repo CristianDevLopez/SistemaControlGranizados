@@ -1,6 +1,7 @@
 import { rehearsalShift } from './closing-archive.ts';
 import { usesCupPackages } from './engine.ts';
 import { purchaseAdjustedCount } from './expense-correction.ts';
+import { approvedGlobalAuditReview, globalAuditReviewedCount } from './global-audit-review.ts';
 import type { Count, Shift, State } from './types.ts';
 
 export type CupPackageHint = {
@@ -102,7 +103,14 @@ export function openingReviewCount(state: State, shift: Shift): Count | undefine
   ];
   const counts = ids.flatMap((id) => {
     const count = state.counts.find((item) => item.id === id);
-    return count ? [count] : [];
+    return count
+      ? [
+          globalAuditReviewedCount(
+            count,
+            count.global ? approvedGlobalAuditReview(state.requests, count.id) : undefined,
+          ),
+        ]
+      : [];
   });
   const latest = counts.at(-1);
   if (!latest || counts.length === 1) return latest;

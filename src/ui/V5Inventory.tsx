@@ -16,7 +16,7 @@ import { stockBalances } from '../domain/engine.ts';
 import { candies } from '../domain/v4-catalog.ts';
 import { liquidPerformance } from '../domain/liquid.ts';
 import { hasPermission } from '../domain/access.ts';
-import type { Count, Shift } from '../domain/types.ts';
+import type { Count, GlobalAuditReview, Request, Shift } from '../domain/types.ts';
 import type { MachineConfig } from '../domain/v5-inventory.ts';
 import { FieldsForm, Modal, Panel, money, date, type Field } from './components.tsx';
 
@@ -255,7 +255,13 @@ function openBagLabel(fraction: number) {
   );
   return labels.get(fraction) ?? `${fraction}`;
 }
-export function GlobalCountExpected({ countId }: { countId: string }) {
+export function GlobalCountExpected({
+  countId,
+  review,
+}: {
+  countId: string;
+  review?: { editable: boolean; values?: GlobalAuditReview };
+}) {
   const { state } = useApp().data!,
     count = state.counts.find((c) => c.id === countId);
   if (!count) return null;
@@ -264,7 +270,7 @@ export function GlobalCountExpected({ countId }: { countId: string }) {
   const rows = [
     ...Object.entries(count.items).map(([id, value]) => ({
       id,
-      name: count.itemLabels?.[id] ?? 'Artículo contado',
+      name: (count.itemLabels?.[id] ?? 'Artículo contado') + (id.startsWith('liquid:') ? ' (oz)' : ''),
       value,
       expected: expected[id] ?? 0,
     })),
@@ -315,26 +321,31 @@ export function GlobalCountExpected({ countId }: { countId: string }) {
     id,
     text: `Bolsa abierta con resto · ${state.flavors.find((flavor) => flavor.id === id)?.name ?? 'Sabor archivado'} · ${openBagLabel(level)}`,
   }));
+  const readings = (tankDetails.length > 0 || bagDetails.length > 0) && (
+    <ul>
+      {tankDetails.map(({ id, text }) => (
+        <li key={'tank:' + id}>{text}</li>
+      ))}
+      {bagDetails.map(({ id, text }) => (
+        <li key={'bag:' + id}>{text}</li>
+      ))}
+    </ul>
+  );
   return (
     <>
-      {(tankDetails.length > 0 || bagDetails.length > 0) && (
-        <ul>
-          {tankDetails.map(({ id, text }) => (
-            <li key={'tank:' + id}>{text}</li>
-          ))}
-          {bagDetails.map(({ id, text }) => (
-            <li key={'bag:' + id}>{text}</li>
-          ))}
-        </ul>
-      )}
-      <div className="table-wrap">
+      {!review && readings}
+      <div
+        className={review ? 'table-wrap global-audit-table' : 'table-wrap'}
+        {...(review && { tabIndex: 0, role: 'region', 'aria-label': 'Cantidades del arqueo' })}
+      >
         <table>
           <thead>
             <tr>
               <th>Artículo</th>
               <th>Contado</th>
               <th>Esperado</th>
-              <th>Diferencia</th>
+              <th>{review ? 'Diferencia original' : 'Diferencia'}</th>
+              {review && <th>Conteo del admin</th>}
             </tr>
           </thead>
           <tbody>
@@ -355,12 +366,210 @@ export function GlobalCountExpected({ countId }: { countId: string }) {
                   {supplyObservation(supplyObservations[r.id]) ??
                     (r.value - r.expected).toLocaleString('es-CO', { maximumFractionDigits: 2 })}
                 </td>
+                {review && (
+                  <td>
+                    {review.editable ? (
+                      <input
+                        aria-label={'Conteo del admin · ' + r.name}
+                        name={r.id === 'cash' ? 'cash' : 'item:' + r.id}
+                        type="number"
+                        defaultValue={r.value}
+                        min={0}
+                        max={r.id === 'cash' ? 1_000_000_000 : 1_000_000}
+                        step={r.id.startsWith('liquid:') ? 'any' : 1}
+                        autoComplete="off"
+                      />
+                    ) : r.id === 'cash' ? (
+                      review.values?.cash === undefined ? (
+                        '—'
+                      ) : (
+                        money(review.values.cash)
+                      )
+                    ) : (
+                      (review.values?.items[r.id]?.toLocaleString('es-CO', { maximumFractionDigits: 2 }) ??
+                      '—')
+                    )}
+                  </td>
+                )}
               </tr>
             ))}
           </tbody>
         </table>
       </div>
+      {review && readings && (
+        <details>
+          <summary>Ver niveles originales de tanques y bolsas</summary>
+          {readings}
+        </details>
+      )}
     </>
+  );
+}
+
+export function GlobalAuditReviewDialog({
+  count,
+  request,
+  canReview,
+  onClose,
+}: {
+  count: Count;
+  request: Request;
+  canReview: boolean;
+  onClose: () => void;
+}) {
+  const app = useApp();
+  const { profiles } = app.data!;
+  const [adjustInventory, setAdjustInventory] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const author = profiles.find(({ id }) => id === count.by)?.name;
+  const organizer =
+    count.requestedBy !== count.by && profiles.find(({ id }) => id === count.requestedBy)?.name;
+  const reviewer = profiles.find(({ id }) => id === request.reviewedBy)?.name;
+  return (
+    <Modal title={canReview ? 'Revisar arqueo global' : 'Detalle del arqueo global'} onClose={onClose}>
+      <form
+        className="global-audit-review"
+        onSubmit={async (event) => {
+          event.preventDefault();
+          if (!canReview || !app.online || saving) return;
+          const submitter = (event.nativeEvent as SubmitEvent).submitter;
+          const approve = submitter?.getAttribute('value') !== 'reject';
+          const form = new FormData(event.currentTarget);
+          const items = Object.fromEntries(
+            [...form.entries()]
+              .filter(
+                ([key, value]) =>
+                  key.startsWith('item:') && value !== '' && Number(value) !== count.items[key.slice(5)],
+              )
+              .map(([key, value]) => [key.slice(5), Number(value)]),
+          );
+          const cash = form.get('cash');
+          setError('');
+          setSaving(true);
+          try {
+            const result = await app.run(
+              count.auditScope ? 'resolve_request' : 'v4',
+              {
+                action: 'global_review',
+                requestId: request.id,
+                approve,
+                notes: form.get('notes'),
+                ...(approve && {
+                  adjustInventory,
+                  items,
+                  ...(cash !== null && cash !== '' && Number(cash) !== count.cash && { cash: Number(cash) }),
+                  ...(adjustInventory && form.has('reference') && { reference: true }),
+                }),
+              },
+              { onlineOnly: true },
+            );
+            app.toast(result.message);
+            onClose();
+          } catch (error) {
+            setError((error as Error).message);
+          } finally {
+            setSaving(false);
+          }
+        }}
+      >
+        <p>
+          {author ? 'Contado por ' + author + ' · ' : ''}
+          {date(count.cutoffAt ?? count.at)}
+        </p>
+        {organizer && <p>Programado por {organizer}</p>}
+        {canReview && (
+          <p>Corrige las cantidades en la última columna y elige si aplicas los cambios al inventario.</p>
+        )}
+        <GlobalCountExpected
+          countId={count.id}
+          review={{ editable: canReview, values: request.globalAuditReview }}
+        />
+        {count.blindAttempt === 2 && (
+          <details>
+            <summary>Ver conteos anteriores</summary>
+            <GlobalCountComparison countId={count.id} />
+          </details>
+        )}
+        {canReview ? (
+          <>
+            <fieldset className="global-audit-options" disabled={saving}>
+              <legend>Cómo confirmar</legend>
+              <label className="check-field">
+                <input
+                  type="radio"
+                  name="inventory"
+                  checked={adjustInventory}
+                  onChange={() => setAdjustInventory(true)}
+                />
+                Ajustar inventario
+              </label>
+              <label className="check-field">
+                <input
+                  type="radio"
+                  name="inventory"
+                  checked={!adjustInventory}
+                  onChange={() => setAdjustInventory(false)}
+                />
+                Mantener el inventario actual
+              </label>
+            </fieldset>
+            {adjustInventory && (
+              <label className="check-field">
+                <input type="checkbox" name="reference" />
+                Elegir este arqueo como nueva referencia de inventario
+              </label>
+            )}
+            <label className="field">
+              Motivo de la revisión
+              <textarea name="notes" required maxLength={1500} autoComplete="off" />
+            </label>
+            {!app.online && <p className="notice info">Conéctate para confirmar el arqueo.</p>}
+            {error && (
+              <p role="alert" className="notice danger">
+                {error}
+              </p>
+            )}
+            <div className="button-row">
+              <button className="button primary" type="submit" disabled={saving || !app.online}>
+                {saving
+                  ? 'Guardando…'
+                  : adjustInventory
+                    ? 'Confirmar y ajustar inventario'
+                    : 'Confirmar sin ajustar inventario'}
+              </button>
+              <button
+                className="button secondary"
+                type="submit"
+                value="reject"
+                disabled={saving || !app.online}
+              >
+                Rechazar arqueo
+              </button>
+            </div>
+          </>
+        ) : (
+          <>
+            {request.status === 'pending' && (
+              <p>
+                {count.auditScope
+                  ? 'Debe confirmar un administrador que no haya programado ni contado este arqueo.'
+                  : 'Debe confirmar otro administrador.'}
+              </p>
+            )}
+            {request.globalAuditReview && (
+              <p>
+                {request.globalAuditReview.adjustInventory
+                  ? 'Confirmado con ajuste de inventario'
+                  : 'Confirmado sin ajustar inventario'}
+                {reviewer ? ' · ' + reviewer : ''}
+              </p>
+            )}
+            {request.resolutionNotes && <p>{request.resolutionNotes}</p>}
+          </>
+        )}
+      </form>
+    </Modal>
   );
 }
 

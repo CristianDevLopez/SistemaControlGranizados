@@ -10,7 +10,7 @@ import { OpeningVoidReview } from './OpeningVoids.tsx';
 import { ReportedLossTime } from './ReportLoss.tsx';
 import { liquidAlertLabels } from './LiquidAlerts.tsx';
 import { operatingDay, recordBusinessDate, OPERATING_DAY_LABEL } from '../domain/operating-day.ts';
-import { GlobalCountComparison, GlobalCountExpected } from './V5Inventory.tsx';
+import { GlobalAuditReviewDialog, GlobalCountExpected } from './V5Inventory.tsx';
 import { auditCanReview } from '../domain/operational-audit.ts';
 import { compareRecordedOrder } from '../domain/sync-reconciliation.ts';
 import { syncOrderId } from '../domain/engine.ts';
@@ -181,6 +181,7 @@ function LegacyControl({
   const [category, setCategory] = useState<keyof typeof requestCategories | 'mine'>(
     initialCategory ?? 'mine',
   );
+  const [globalAuditRequestId, setGlobalAuditRequestId] = useState<string>();
   const [shiftId, setShiftId] = useState<string>();
   const [transferId, setTransferId] = useState<string>();
   const [packageHint, setPackageHint] = useState<{ kind: 'opening' | 'closing'; sizeId: string }>();
@@ -198,6 +199,10 @@ function LegacyControl({
       fields: [{ name: 'notes', label: 'Nota de resolución', type: 'textarea', required: true }],
     });
   const entries = adminRequests(state);
+  const globalAuditRequest = state.requests.find(({ id }) => id === globalAuditRequestId);
+  const globalAuditCount = state.counts.find(
+    ({ id, global }) => global && id === globalAuditRequest?.referenceId,
+  );
   const inbox = reviewInbox(state, actor, profiles, entries);
   const myEffects = new Map(inbox.actionable.map((task) => [task.entry.item.id, task.effect]));
   const isMine = category === 'mine';
@@ -240,24 +245,13 @@ function LegacyControl({
   };
   const resolve = async (requestId: string, approve: boolean) => {
     const request = state.requests.find((item) => item.id === requestId);
-    const auditCount = state.counts.find((c) => c.id === request?.referenceId && (c.global || c.auditScope));
+    const auditCount = state.counts.find((c) => c.id === request?.referenceId && c.auditScope);
     if (auditCount) {
       setAction({
-        title: (approve ? 'Aprobar arqueo' : 'Rechazar arqueo') + (auditCount.global ? ' global' : ''),
-        command: auditCount.auditScope ? 'resolve_request' : 'v4',
-        payload: { action: 'global_review', requestId, approve },
-        fields: [
-          ...(approve && auditCount.global
-            ? [
-                {
-                  name: 'reference',
-                  label: 'Elegir este arqueo como nueva referencia de inventario',
-                  type: 'checkbox' as const,
-                },
-              ]
-            : []),
-          { name: 'notes', label: 'Motivo de la revisión', type: 'textarea', required: true },
-        ],
+        title: approve ? 'Aprobar arqueo' : 'Rechazar arqueo',
+        command: 'resolve_request',
+        payload: { requestId, approve },
+        fields: [{ name: 'notes', label: 'Motivo de la revisión', type: 'textarea', required: true }],
       });
       return;
     }
@@ -496,7 +490,9 @@ function LegacyControl({
                         key={request.id}
                         title={
                           auditCount?.global
-                            ? 'Arqueo global por aprobar'
+                            ? entry.pending
+                              ? 'Arqueo global por aprobar'
+                              : 'Arqueo global'
                             : auditCount?.auditScope
                               ? 'Arqueo por aprobar'
                               : request.liquidAlert
@@ -507,11 +503,10 @@ function LegacyControl({
                         at={request.at}
                       >
                         <p>{request.notes}</p>
-                        {auditCount && (
+                        {auditCount && !auditCount.global && (
                           <div>
                             {auditCount.cutoffAt && <p>Corte del conteo · {date(auditCount.cutoffAt)}</p>}
                             <GlobalCountExpected countId={auditCount.id} />
-                            {auditCount.global && <GlobalCountComparison countId={auditCount.id} />}
                           </div>
                         )}
                         {original && (
@@ -666,7 +661,19 @@ function LegacyControl({
                                 Ver turno
                               </button>
                             )}
+                            {auditCount?.global && (
+                              <button
+                                type="button"
+                                className={
+                                  entry.pending && !own ? 'button small primary' : 'button small secondary'
+                                }
+                                onClick={() => setGlobalAuditRequestId(request.id)}
+                              >
+                                {entry.pending && !own ? 'Revisar arqueo' : 'Ver arqueo'}
+                              </button>
+                            )}
                             {ordinary &&
+                              !auditCount?.global &&
                               entry.pending &&
                               (own ? (
                                 <small>Debe revisarla otro admin</small>
@@ -1014,6 +1021,12 @@ function LegacyControl({
               const names = assignees
                 .map((id) => profiles.find((profile) => profile.id === id)?.name)
                 .filter(Boolean);
+              const globalAudit =
+                entry.source === 'request' &&
+                entry.item.type === 'difference' &&
+                !entry.item.supplySurplus &&
+                !entry.item.liquidAlert &&
+                state.counts.some((count) => count.global && count.id === entry.item.referenceId);
               return (
                 <article key={key}>
                   <h3>{title}</h3>
@@ -1022,11 +1035,33 @@ function LegacyControl({
                     {effect}.
                   </p>
                   <small>Pendiente desde {date(entry.at)}</small>
+                  {globalAudit && (
+                    <button
+                      type="button"
+                      className="button small secondary"
+                      onClick={() => setGlobalAuditRequestId(entry.item.id)}
+                    >
+                      Ver arqueo
+                    </button>
+                  )}
                 </article>
               );
             })}
           </div>
         </Panel>
+      )}
+      {globalAuditRequest && globalAuditCount && (
+        <GlobalAuditReviewDialog
+          key={globalAuditRequest.id}
+          request={globalAuditRequest}
+          count={globalAuditCount}
+          canReview={
+            globalAuditRequest.status === 'pending' &&
+            globalAuditRequest.by !== actor.id &&
+            (!globalAuditCount.auditScope || auditCanReview(state, actor.id, globalAuditCount))
+          }
+          onClose={() => setGlobalAuditRequestId(undefined)}
+        />
       )}
       {shiftId && (
         <TurnReview

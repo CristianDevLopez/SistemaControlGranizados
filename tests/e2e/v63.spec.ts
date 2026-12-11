@@ -340,11 +340,11 @@ test('el arqueo global muestra contado/esperado y permite rechazar o aprobar com
     .getByRole('button', { name: /^Inventario ·/ })
     .click();
   await expect(page.getByRole('heading', { name: 'Arqueo global por aprobar', exact: true })).toBeVisible();
-  await expect(page.getByRole('columnheader', { name: 'Esperado', exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'Rechazar', exact: true }).click();
+  await page.getByRole('button', { name: 'Revisar arqueo', exact: true }).click();
   let dialog = page.getByRole('dialog');
+  await expect(dialog.getByRole('columnheader', { name: 'Esperado', exact: true })).toBeVisible();
   await dialog.getByLabel('Motivo de la revisión', { exact: false }).fill('Repetir el conteo físico');
-  await dialog.getByRole('button', { name: 'Guardar', exact: true }).click();
+  await dialog.getByRole('button', { name: 'Rechazar arqueo', exact: true }).click();
   await expect(dialog).toHaveCount(0);
   await execute(request, 'v4', payload, cashier);
   await execute(request, 'v4', payload, cashier);
@@ -354,13 +354,13 @@ test('el arqueo global muestra contado/esperado y permite rechazar o aprobar com
     .getByLabel('Categorías de revisión')
     .getByRole('button', { name: /^Inventario ·/ })
     .click();
-  await page.getByRole('button', { name: 'Aprobar…', exact: true }).click();
+  await page.getByRole('button', { name: 'Revisar arqueo', exact: true }).click();
   dialog = page.getByRole('dialog');
   await expect(
     dialog.getByRole('checkbox', { name: 'Elegir este arqueo como nueva referencia de inventario' }),
   ).toBeVisible();
   await dialog.getByLabel('Motivo de la revisión', { exact: false }).fill('Conteo físico revisado');
-  await dialog.getByRole('button', { name: 'Guardar', exact: true }).click();
+  await dialog.getByRole('button', { name: 'Confirmar y ajustar inventario', exact: true }).click();
   await expect(dialog).toHaveCount(0);
 });
 

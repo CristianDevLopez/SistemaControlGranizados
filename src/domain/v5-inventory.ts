@@ -8,6 +8,11 @@ import {
 } from './opening-void.ts';
 import { businessDay } from './business-date.ts';
 import { purchaseAdjustedCount } from './expense-correction.ts';
+import {
+  approvedGlobalAuditReview,
+  globalAuditReviewedCount,
+  prepareGlobalAuditReview,
+} from './global-audit-review.ts';
 import { tankReading, legacyTankReading } from './tank-levels.ts';
 import { assert, articles, eventId, quantity, stockBalances, cashExpected } from './engine.ts';
 import { candies, componentCost } from './v4-catalog.ts';
@@ -271,6 +276,7 @@ export function applyInventoryV5(ctx: V4Context) {
     assert(request.by !== actor.id, 'Otro administrador debe aprobar el conteo.', 'FORBIDDEN');
     const notes = v4Note(p.notes);
     assert(typeof p.approve === 'boolean', 'Selecciona aprobar o rechazar.');
+    const review = p.approve ? prepareGlobalAuditReview(count, p) : undefined;
     request.status = p.approve === true ? 'approved' : 'rejected';
     request.reviewedBy = actor.id;
     request.reviewedAt = at;
@@ -287,35 +293,42 @@ export function applyInventoryV5(ctx: V4Context) {
         shift.blindOpening = { ...shift.blindOpening, status: 'pending' };
       return { message: 'Arqueo rechazado. El responsable debe contar de nuevo.' };
     }
-    const adjusted = purchaseAdjustedCount(state, count);
-    const sealedBagDeltas = reconcileSealedBags(ctx, adjusted);
-    for (const [article, n] of Object.entries(count.items)) {
-      const difference = n - (adjusted.expectedItems?.[article] ?? 0);
-      v4Move(
-        ctx,
-        article,
-        supplyAuditAdjustment(ctx, count, article, difference) - (sealedBagDeltas[article] ?? 0),
-        'audit_adjustment',
-        count.id,
-      );
+    request.globalAuditReview = review;
+    const reviewedCount = globalAuditReviewedCount(count, review);
+    if (review?.adjustInventory !== false) {
+      const adjusted = purchaseAdjustedCount(state, reviewedCount);
+      const sealedBagDeltas = reconcileSealedBags(ctx, adjusted);
+      for (const [article, n] of Object.entries(reviewedCount.items)) {
+        const difference = n - (adjusted.expectedItems?.[article] ?? 0);
+        v4Move(
+          ctx,
+          article,
+          supplyAuditAdjustment(ctx, reviewedCount, article, difference) - (sealedBagDeltas[article] ?? 0),
+          'audit_adjustment',
+          count.id,
+        );
+      }
     }
     shift.v5GlobalStatus = 'approved';
     const openingAudit = count.kind === 'opening' && !shift.openingAuthorization;
     if (openingAudit && !shift.openingCountId) {
       shift.openingCountId = count.id;
-      shift.base = count.cash ?? 0;
-    } else if (count.difference && count.difference < 0)
+      shift.base = reviewedCount.cash ?? 0;
+    } else if (reviewedCount.difference && reviewedCount.difference < 0)
       addMerma(ctx, {
         type: 'Efectivo',
         article: 'cash',
-        quantity: -count.difference,
+        quantity: -reviewedCount.difference,
         unitCost: 1,
         saleValue: 1,
         shiftId: shift.id,
         sourceId: count.id,
       });
     const prior = state.shifts.find((s) => s.id === shift.reconcileClosingId);
-    if (prior?.closingReview?.inventoryVerification?.status === 'pending')
+    if (
+      review?.adjustInventory !== false &&
+      prior?.closingReview?.inventoryVerification?.status === 'pending'
+    )
       prior.closingReview.inventoryVerification = { status: 'verified', countId: count.id };
     if (openingAudit && count.auditMoment === 'next_opening') {
       shift.blindOpening = {
@@ -333,13 +346,17 @@ export function applyInventoryV5(ctx: V4Context) {
     ) {
       shift.blindOpening = { ...shift.blindOpening, status: 'reviewed' };
     }
-    if (p.reference === true) setInventoryReference(ctx, count);
+    if (p.reference === true) setInventoryReference(ctx, reviewedCount);
+    if (review?.adjustInventory === false) return { message: 'Arqueo aprobado sin ajustar inventario.' };
     return { message: 'Arqueo aprobado' + (p.reference === true ? ' y elegido como referencia.' : '.') };
   }
   if (p.action === 'inventory_reference') {
     const count = state.counts.find((c) => c.id === p.countId && isGlobalCountApproved(state, c));
     assert(count, 'Selecciona un arqueo global aprobado.');
-    setInventoryReference(ctx, count);
+    setInventoryReference(
+      ctx,
+      globalAuditReviewedCount(count, approvedGlobalAuditReview(state.requests, count.id)),
+    );
     return { message: 'Nueva referencia de inventario seleccionada.' };
   }
   if (p.action === 'tank_capacity_correction') {

@@ -664,7 +664,13 @@ export interface Coupon {
   /** Condiciones entregadas al cliente, independientes de futuras ediciones. */
   benefit?: Promotion;
 }
+export interface GlobalAuditReview {
+  adjustInventory: boolean;
+  items: Record<string, number>;
+  cash?: number;
+}
 export interface Request {
+  globalAuditReview?: GlobalAuditReview;
   supplySurplus?: { article: string; quantity: number; recountAt?: string; corrected?: number };
   openingVoid?: { kind: OpeningKind; openingId: ID; reason: string; notes?: string };
   businessDate?: string;

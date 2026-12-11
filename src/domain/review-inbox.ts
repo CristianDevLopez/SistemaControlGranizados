@@ -199,6 +199,13 @@ export function reviewInbox(state: State, actor: Actor, profiles: Profile[], ent
         );
       return true;
     });
+    if (count?.global)
+      return task(
+        entry,
+        'Arqueo global por aprobar',
+        'Revisar el conteo y decidir si se ajusta el inventario',
+        reviewers,
+      );
     const effect =
       request.type === 'sync'
         ? 'Comprobar y resolver el registro'
