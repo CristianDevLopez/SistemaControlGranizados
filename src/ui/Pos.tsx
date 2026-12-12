@@ -629,6 +629,42 @@ export function Pos() {
       setBusy(false);
     }
   };
+  // El nombre escrito sin Enter se guarda antes de cobrar, enviar a caja o salir del pedido.
+  // Devuelve la versión con la que sigue el pedido: cambiar solo el nombre la sube en uno.
+  const saveName = async () => {
+    if (!order || nameChange.customerName === undefined) return order?.version;
+    await app.run('update_order', {
+      orderId: order.id,
+      expectedVersion: order.version,
+      customerName: nameChange.customerName,
+    });
+    setNameDraft(null);
+    return order.version + 1;
+  };
+  const leave = (key: string | null) =>
+    void action(async () => {
+      await saveName();
+      select(key);
+    });
+  const openCheckout = (kind: 'payment' | 'benefit' | 'later') =>
+    void action(async () => {
+      await saveName();
+      setCheckout(kind);
+    });
+  // Si se sale del Mostrador por el menú con un nombre sin guardar, también se guarda.
+  const pendingName = useRef<(() => void) | null>(null);
+  pendingName.current =
+    order && nameChange.customerName !== undefined
+      ? () =>
+          void app
+            .run('update_order', {
+              orderId: order.id,
+              expectedVersion: order.version,
+              customerName: nameChange.customerName,
+            })
+            .catch(() => undefined)
+      : null;
+  useEffect(() => () => pendingName.current?.(), []);
   const inputs = (lines: OrderLine[]) =>
     lines.map((l) => ({
       id: l.id,
@@ -1007,12 +1043,12 @@ export function Pos() {
           </div>
           {showOrders && (
             <div className="open-order-picker">
-              <button className="text-button" onClick={() => select(null)}>
+              <button className="text-button" onClick={() => leave(null)}>
                 <Plus size={15} />
                 Nuevo pedido
               </button>
               {open.map((o) => (
-                <button key={o.id} onClick={() => select(o.id)}>
+                <button key={o.id} onClick={() => leave(o.id)}>
                   <span>
                     {orderLabel(o)} · {profiles.find((p) => p.id === o.sellerId)?.name}
                   </span>
@@ -1223,13 +1259,14 @@ export function Pos() {
                       disabled={busy || !!state.settings[0].auditId}
                       onClick={() => {
                         if (eligiblePromotions.length) {
-                          setCheckout('payment');
+                          openCheckout('payment');
                           return;
                         }
                         void action(async () => {
+                          const expectedVersion = await saveName();
                           const result = await app.run('pay', {
                             orderId: order.id,
-                            expectedVersion: order.version,
+                            expectedVersion,
                             expectedTotal: order.total,
                             deliver: true,
                             ...paymentPayload(payment),
@@ -1249,7 +1286,7 @@ export function Pos() {
                       <button
                         className="button secondary full redeem-benefit"
                         disabled={busy || !app.online || !!state.settings[0].auditId}
-                        onClick={() => setCheckout('benefit')}
+                        onClick={() => openCheckout('benefit')}
                       >
                         <Ticket size={15} />
                         Redimir cupón, cortesía o promoción
@@ -1258,7 +1295,7 @@ export function Pos() {
                     <button
                       className="button secondary full"
                       disabled={busy || !!state.settings[0].auditId}
-                      onClick={() => setCheckout('later')}
+                      onClick={() => openCheckout('later')}
                     >
                       Cobrar y entregar después
                     </button>
@@ -1271,9 +1308,10 @@ export function Pos() {
                     disabled={busy || !app.online || !canOrders}
                     onClick={() =>
                       void action(async () => {
+                        const expectedVersion = await saveName();
                         const result = await app.run('send_order', {
                           orderId: order.id,
-                          expectedVersion: order.version,
+                          expectedVersion,
                         });
                         if (result.referenceId !== order.id)
                           throw new Error(
@@ -1315,7 +1353,7 @@ export function Pos() {
                   </button>
                 )}
                 {!orderAssistant && (
-                  <button className="button secondary full" disabled={busy} onClick={() => select(null)}>
+                  <button className="button secondary full" disabled={busy} onClick={() => leave(null)}>
                     Guardar y abrir otro pedido
                   </button>
                 )}

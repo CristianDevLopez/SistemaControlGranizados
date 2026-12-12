@@ -105,6 +105,72 @@ test('conserva el nombre editado al agregar, quitar productos y adiciones y sinc
   await expect(name).toHaveValue('María López');
 });
 
+async function serverOrders(request: APIRequestContext) {
+  const response = await request.get('http://127.0.0.1:5180/dexter/snapshot', {
+    headers: {
+      authorization: `Bearer ${ids.admin}`,
+      'x-device-id': ids.remote,
+      'x-device-token': 'test-device-token',
+    },
+  });
+  expect(response.ok()).toBe(true);
+  return (await response.json()).state.orders as {
+    status: string;
+    cashHandoff?: string;
+    customerName?: string;
+  }[];
+}
+
+test('guarda el nombre escrito sin Enter al abrir otro pedido, cambiar de pantalla y cobrar', async ({
+  page,
+  request,
+}) => {
+  await enter(page);
+  await nav(page, 'Mostrador');
+  const name = page.getByLabel('Nombre del pedido (opcional)');
+  const picker = page.locator('.open-order-picker');
+  const openOrders = page.getByRole('button', { name: 'Ver pedidos abiertos', exact: true });
+  await page.locator('.flavor-card').first().click();
+  await expect(page.getByRole('heading', { name: /^Pedido #/ })).toBeVisible();
+  await name.fill('Ana');
+  await page.getByRole('button', { name: 'Guardar y abrir otro pedido', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Nuevo pedido', exact: true })).toBeVisible();
+  await openOrders.click();
+  await expect(picker).toContainText('· Ana');
+  await picker.getByRole('button', { name: /Ana/ }).click();
+  await expect(page.getByRole('heading', { name: / · Ana$/ })).toBeVisible();
+  await name.fill('Ana María');
+  await openOrders.click();
+  await picker.getByRole('button', { name: 'Nuevo pedido', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Nuevo pedido', exact: true })).toBeVisible();
+  await openOrders.click();
+  await expect(picker).toContainText('· Ana María');
+  await picker.getByRole('button', { name: /Ana María/ }).click();
+  await expect(page.getByRole('heading', { name: / · Ana María$/ })).toBeVisible();
+  await name.fill('Ana Gómez');
+  await nav(page, 'Pedidos');
+  await nav(page, 'Mostrador');
+  await expect(page.getByRole('heading', { name: / · Ana Gómez$/ })).toBeVisible();
+  await name.fill('Luis');
+  await page.getByRole('button', { name: 'Cobrar y entregar', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Nuevo pedido', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Estado de sincronización' })).toContainText('Sincronizado');
+  const paid = (await serverOrders(request)).filter((order) => order.status === 'paid');
+  expect(paid.map((order) => order.customerName)).toEqual(['Luis']);
+});
+
+test('guarda el nombre escrito sin Enter al enviar el pedido a caja', async ({ page, request }) => {
+  await enter(page, true);
+  await nav(page, 'Mostrador');
+  await page.locator('.flavor-card').first().click();
+  await expect(page.getByRole('heading', { name: /^Pedido #/ })).toBeVisible();
+  await page.getByLabel('Nombre del pedido (opcional)').fill('Pedro');
+  await page.getByRole('button', { name: 'Enviar a caja', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Nuevo pedido', exact: true })).toBeVisible();
+  const sent = (await serverOrders(request)).filter((order) => order.cashHandoff === 'sent');
+  expect(sent.map((order) => order.customerName)).toEqual(['Pedro']);
+});
+
 test('el administrador consulta exportación y avisos desde Configuración', async ({ page }) => {
   await enter(page, true);
   await nav(page, 'Configuración');
