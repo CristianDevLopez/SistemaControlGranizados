@@ -2646,7 +2646,9 @@ function applyCommandCore(
       );
       const action = p.action;
       assert(
-        ['authorize', 'request_audit', 'approve_count', 'review_contingency'].includes(action),
+        ['authorize', 'request_audit', 'approve_count', 'review_contingency', 'finish_review'].includes(
+          action,
+        ),
         'Acción inválida.',
       );
       const notes = p.notes == null || p.notes === '' ? undefined : text(p.notes, 'Nota', 1500);
@@ -2665,6 +2667,31 @@ function applyCommandCore(
           request.resolutionNotes = notes;
         }
       };
+      // Una apertura que un arqueo aprobado ya resolvió solo necesita cerrarse con una nota,
+      // con el turno abierto o cerrado. No mueve inventario ni plata.
+      if (action === 'finish_review') {
+        assert(!contingency, 'Revisa la apertura de contingencia con su propio botón.');
+        const count = required(openingReviewCount(state, shift), 'Conteo de apertura');
+        assert(
+          !opening.audit && !!shift.operationsReview?.countResolutions?.[count.id],
+          'Esta apertura no tiene un arqueo aprobado. Revisa el conteo de apertura.',
+        );
+        assert(['open', 'closed', 'provisional'].includes(shift.status), 'La apertura ya fue revisada.');
+        shift.openedAt ??= command.at;
+        shift.authorizedBy ??= actor.id;
+        shift.openingAuthorization ??= {
+          mode: 'admin',
+          reason: opening.reviewReason ?? 'audit',
+          at: receivedAt,
+          by: actor.id,
+          notes,
+        };
+        opening.status = 'reviewed';
+        opening.review = { by: actor.id, at: receivedAt, notes };
+        message = 'Revisión de apertura terminada. No se movió inventario ni plata.';
+        ref = count.id;
+        break;
+      }
       if (action === 'approve_count') {
         assert(!opening.audit, 'Completa el arqueo de apertura antes de aprobar el conteo.');
         const originalCount = openingReviewCount(state, shift);

@@ -709,3 +709,31 @@ test('A-10 Contar apertura vuelve a abrir el global rechazado', async ({ page, r
   await expect(audit.getByLabel(/Nivel estimado/).first()).toBeVisible();
   await expect(audit.getByLabel(/Paquetes · 12 oz/)).toBeVisible();
 });
+
+test('E1-02 termina la revisión de una apertura que un arqueo aprobado ya resolvió', async ({
+  page,
+  request,
+}) => {
+  await request.post(server + '/reset', { data: { v4: true, stuckOpening: true } });
+  await enterAdmin(page);
+  await nav(page, 'Turnos');
+  await page.getByRole('button', { name: /^Ver turno/ }).click();
+  await expect(page.getByText('Apertura sin terminar')).toBeVisible();
+  // Antes este botón seguía visible y respondía "La apertura ya fue autorizada".
+  await expect(page.getByRole('button', { name: 'Autorizar apertura', exact: true })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Terminar revisión de apertura', exact: true }).click();
+  const dialog = page.getByRole('dialog').last();
+  await dialog.getByLabel('Nota').fill('El arqueo de apertura ya se aprobó en Revisiones.');
+  await dialog.getByRole('button', { name: 'Guardar', exact: true }).click();
+  await expect(
+    page.getByText('Revisión de apertura terminada. No se movió inventario ni plata.'),
+  ).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Terminar revisión de apertura', exact: true })).toHaveCount(
+    0,
+  );
+  const snapshot = await request.get(server + '/dexter/snapshot', { headers: headers(admin) });
+  const shift = (await snapshot.json()).state.shifts.find(
+    (item: { status: string }) => item.status === 'open',
+  );
+  expect(shift.blindOpening).toMatchObject({ status: 'reviewed', review: { by: admin.id } });
+});

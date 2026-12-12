@@ -94,6 +94,50 @@ createServer(async (req, res) => {
         await backend.db.query('update public.settings set data=data||$1', [
           { v4Enabled: true, v4: { lossDays: 30, candyTolerance: 0.1, lowStockDays: 3 } },
         ]);
+      if (options.stuckOpening === true) {
+        // Así quedó la apertura del 11-dic con la versión anterior: el arqueo de apertura
+        // aprobado y la apertura en "authorized", sin ningún botón que la termine.
+        const shift = (await backend.load()).state.shifts.find((item) => item.status === 'open')!;
+        const countId = crypto.randomUUID(),
+          at = new Date(Date.now() - 600000).toISOString();
+        await backend.db.query('insert into public.counts(id,data) values($1,$2)', [
+          countId,
+          {
+            id: countId,
+            kind: 'audit',
+            auditMoment: 'next_opening',
+            shiftId: shift.id,
+            by: cashier.id,
+            at,
+            items: { coronita: 5 },
+            expectedItems: { coronita: 4 },
+            differences: { coronita: 1 },
+            notes: '',
+          },
+        ]);
+        await backend.db.query('update public.shifts set data=data||$1 where id=$2', [
+          {
+            openingCountId: countId,
+            blindOpening: {
+              status: 'authorized',
+              reviewReason: 'audit',
+              countIds: [],
+              auditCountIds: [countId],
+            },
+            operationsReview: {
+              countResolutions: { [countId]: { at, by: other.id, notes: 'Arqueo revisado' } },
+            },
+            openingAuthorization: {
+              mode: 'admin',
+              reason: 'audit',
+              at,
+              by: other.id,
+              notes: 'Ventas habilitadas',
+            },
+          },
+          shift.id,
+        ]);
+      }
       for (const expense of options.historicalExpenses ?? [])
         await backend.db.query('insert into public.expenses(id,data) values($1,$2)', [expense.id, expense]);
       if (options.v63 === true) {
