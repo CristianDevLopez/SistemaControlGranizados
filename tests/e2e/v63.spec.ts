@@ -356,9 +356,8 @@ test('el arqueo global muestra contado/esperado y permite rechazar o aprobar com
     .click();
   await page.getByRole('button', { name: 'Revisar arqueo', exact: true }).click();
   dialog = page.getByRole('dialog');
-  await expect(
-    dialog.getByRole('checkbox', { name: 'Elegir este arqueo como nueva referencia de inventario' }),
-  ).toBeVisible();
+  // E1-04: aprobar el arqueo solo ajusta el inventario; la referencia se cambia en Configuración.
+  await expect(dialog.getByRole('checkbox', { name: /nueva referencia/ })).toHaveCount(0);
   await dialog.getByLabel('Motivo de la revisión', { exact: false }).fill('Conteo físico revisado');
   await dialog.getByRole('button', { name: 'Confirmar y ajustar inventario', exact: true }).click();
   await expect(dialog).toHaveCount(0);

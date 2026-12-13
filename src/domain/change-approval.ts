@@ -1,6 +1,6 @@
 import { cutoffMinutes, cutoffTime } from './operating-day.ts';
 import { stockBalances } from './engine.ts';
-import { presentations, machines } from './v5-inventory.ts';
+import { presentations, machines, inventoryReferenceEffects } from './v5-inventory.ts';
 import { candies, candyRecipe, additionRecipe } from './v4-catalog.ts';
 import { expenseCustodianMessage, permissionLabels } from './access.ts';
 import {
@@ -73,6 +73,7 @@ function requiresChangeApproval(state: State, { type, payload }: Command): boole
       'reclassify_expense',
       'link_logistics',
       'recipe_matrix',
+      'inventory_reference',
     ].includes(String(payload.action))
   )
     return true;
@@ -398,6 +399,23 @@ function changeValues(
         label: 'Presentación de dulce',
         before: before ? { ...before } : null,
         after: after ? { ...after } : null,
+      };
+    }
+    if (p.action === 'inventory_reference') {
+      const reference = (id: unknown) => {
+        const count = state.counts.find((item) => item.id === id);
+        return count
+          ? new Intl.DateTimeFormat('es-CO', {
+              timeZone: 'America/Bogota',
+              dateStyle: 'medium',
+              timeStyle: 'short',
+            }).format(new Date(count.cutoffAt ?? count.at))
+          : 'Sin referencia';
+      };
+      return {
+        label: 'Referencia de inventario',
+        before: { 'Arqueo de referencia': reference(state.settings[0].v5?.referenceCountId) },
+        after: { 'Arqueo de referencia': reference(p.countId), 'Qué reinicia': inventoryReferenceEffects },
       };
     }
     if (p.action === 'recipe') {

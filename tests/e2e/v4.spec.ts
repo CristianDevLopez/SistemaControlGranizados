@@ -886,12 +886,32 @@ test('el arqueo global cuenta máquinas y paquetes, conserva el primer intento y
     const dialog = reviewer.getByRole('dialog');
     await dialog.getByText('Ver conteos anteriores', { exact: true }).click();
     await expect(dialog.getByText('Primer conteo a ciegas', { exact: true })).toBeVisible();
-    await dialog
-      .getByRole('checkbox', { name: 'Elegir este arqueo como nueva referencia de inventario' })
-      .check();
+    await expect(dialog.getByRole('checkbox', { name: /nueva referencia/ })).toHaveCount(0);
     await dialog.getByLabel('Motivo de la revisión').fill('Existencias y niveles verificados físicamente.');
     await dialog.getByRole('button', { name: 'Confirmar y ajustar inventario', exact: true }).click();
     await expect(dialog).toHaveCount(0);
+    expect((await snapshot(request)).state.settings[0].v5?.activatedAt).toBeFalsy();
+    // E1-04: la referencia se propone aparte en Configuración y la aprueba otro administrador.
+    await nav(reviewer, 'Configuración');
+    await reviewer.locator('.main-content').getByRole('button', { name: 'Inventario', exact: true }).click();
+    await reviewer.getByRole('button', { name: 'Referencia de inventario', exact: true }).click();
+    await expect(reviewer.getByText('Cambiar la referencia es una decisión grande')).toBeVisible();
+    await reviewer.getByLabel('Arqueo global aprobado').selectOption({ index: 1 });
+    await reviewer.getByLabel('Entiendo lo que reinicia').check();
+    await reviewer.getByRole('button', { name: 'Proponer referencia', exact: true }).click();
+    await expect
+      .poll(
+        async () =>
+          (await snapshot(request)).state.requests.find(
+            (r: any) => r.status === 'pending' && r.change?.command.payload.action === 'inventory_reference',
+          )?.id,
+      )
+      .toBeTruthy();
+    expect((await snapshot(request)).state.settings[0].v5?.activatedAt).toBeFalsy();
+    const proposal = (await snapshot(request)).state.requests.find(
+      (r: any) => r.status === 'pending' && r.change?.command.payload.action === 'inventory_reference',
+    );
+    await execute(request, 'resolve_change', { requestId: proposal.id, approve: true }, other);
     const final = (await snapshot(request)).state;
     expect(final.settings[0].v5.activatedAt).toBeTruthy();
     expect(final.counts.filter((c: any) => c.global && !c.revisesId)).toHaveLength(2);

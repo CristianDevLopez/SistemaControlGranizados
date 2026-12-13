@@ -732,6 +732,10 @@ export function openCandyPackage(ctx: V4Context, batch?: { shift: Shift; employe
   };
 }
 
+// Lo que hace elegir una referencia nueva. Se muestra antes de proponerla y en la propuesta.
+export const inventoryReferenceEffects =
+  'Reinicia el rendimiento por bolsa, pasa los turnos anteriores a "Período de ensayo" y no deja volver a una referencia anterior.';
+
 export function setInventoryReference(ctx: V4Context, count: Count) {
   const { state, command, actor, at } = ctx,
     config = (state.settings[0].v5 ??= {});
