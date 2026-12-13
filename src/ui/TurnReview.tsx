@@ -322,11 +322,19 @@ export function TurnReview({
           fields: [note],
         }
       : null;
+  // Con el turno abierto, terminar la revisión activa el arqueo programado para la apertura.
+  const scheduledOpeningAudit = state.settings[0]?.nextOpeningAudit;
+  const startsScheduledAudit =
+    shift?.status === 'open' &&
+    !!scheduledOpeningAudit &&
+    !(scheduledOpeningAudit.onDate && scheduledOpeningAudit.onDate > businessDay());
   const finishOpeningNotice = finishOpening && (
     <div className="notice info">
       <strong>Apertura sin terminar</strong>
       <p>
         El arqueo de apertura ya se aprobó. Solo falta terminar la revisión; no mueve inventario ni plata.
+        {startsScheduledAudit &&
+          ' Hay un arqueo programado: al terminar empieza, y las ventas quedan en pausa hasta que la caja lo presente.'}
       </p>
     </div>
   );

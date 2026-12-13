@@ -1393,6 +1393,12 @@ function applyCommandCore(
     startAudit(shift, { cash, items, payments }, scheduled.by, true);
     settings.nextOpeningAudit = undefined;
   };
+  // Lo mismo que hace "Autorizar apertura" al final. Dice si había un arqueo programado y empezó.
+  const activateScheduledOpeningAudit = (shift: Shift) => {
+    const scheduled = settings.nextOpeningAudit;
+    activateOpeningAudit(shift, true);
+    return !!scheduled && !settings.nextOpeningAudit;
+  };
   let ref: string | undefined,
     message = 'Registro guardado.',
     review = false;
@@ -2689,6 +2695,11 @@ function applyCommandCore(
         opening.status = 'reviewed';
         opening.review = { by: actor.id, at: receivedAt, notes };
         message = 'Revisión de apertura terminada. No se movió inventario ni plata.';
+        // Como "Autorizar apertura": con el turno abierto, un arqueo programado para la
+        // apertura empieza ya y las ventas esperan a que la caja lo presente.
+        if (shift.status === 'open' && activateScheduledOpeningAudit(shift))
+          message =
+            'Revisión de apertura terminada. Se activó el arqueo programado: la caja lo presenta antes de vender.';
         ref = count.id;
         break;
       }
@@ -4705,11 +4716,25 @@ function applyCommandCore(
           ? state.counts.find((count) => count.id === request.referenceId && count.auditScope)
           : undefined;
       if (auditCount) {
+        const opening = state.shifts.find(
+          (shift) =>
+            shift.blindOpening?.scheduledAuditReviewId === request.id &&
+            shift.blindOpening.status === 'review' &&
+            !shift.openingAuthorization,
+        );
         ({ referenceId: ref, message } = reviewOperationalAudit(
           { state, command, actor, at: receivedAt },
           auditCount,
           request,
         ));
+        // Aprobar el arqueo aprueba la apertura (E1-01). Como hacía "Autorizar apertura",
+        // un segundo arqueo programado empieza ya y las ventas esperan a que la caja lo presente.
+        if (
+          opening?.status === 'open' &&
+          opening.blindOpening?.status === 'reviewed' &&
+          activateScheduledOpeningAudit(opening)
+        )
+          message = `${message} Se activó el arqueo programado: la caja lo presenta antes de vender.`;
         break;
       }
       assert(

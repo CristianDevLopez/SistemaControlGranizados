@@ -1,11 +1,12 @@
 import { expect, it } from 'vitest';
 import { stockBalances } from '../src/domain/engine.ts';
+import { globalArticles, machines } from '../src/domain/v5-inventory.ts';
 import type { Actor, State } from '../src/domain/types.ts';
 import { admin, cashier, fixture, ids, order, other, run } from './support/fixture.ts';
 
 // Caso del 11-dic: arqueo programado para la apertura, el cajero cuenta dos veces con
 // diferencia y otro administrador aprueba el arqueo en Revisiones.
-function openingAuditApproved() {
+function openingAuditApproved(beforeApproval = (state: State) => state) {
   const initial = fixture();
   initial.shifts = [];
   const scheduled = run(
@@ -33,8 +34,8 @@ function openingAuditApproved() {
       actor,
     ).state;
   };
-  state = count(count(state, cashier), cashier);
-  const requestId = state.requests.at(-1)!.id;
+  state = beforeApproval(count(count(state, cashier), cashier));
+  const requestId = state.requests.find((request) => request.status === 'pending')!.id;
   state = run(state, 'resolve_request', { requestId, approve: true, notes: 'Arqueo revisado' }, other).state;
   return { state, shiftId };
 }
@@ -111,4 +112,128 @@ it('E1-02 no sirve para una apertura que ningún arqueo aprobado resolvió, ni l
   expect(() =>
     run(own, 'review_blind_opening', { action: 'finish_review', shiftId, notes: 'Nota' }, admin),
   ).toThrow(/Otro administrador/);
+});
+
+// Pedido de Cristian en el PR #48: si hay un segundo arqueo programado, terminar la revisión
+// de la apertura lo activa y las ventas siguen en pausa hasta presentarlo, como hacía
+// "Autorizar apertura".
+const scheduleSecondAudit = (state: State) =>
+  run(state, 'start_audit', { when: 'next_opening', scope: 'custom', cash: true, items: ['coronita'] }, admin)
+    .state;
+
+// La caja presenta el segundo arqueo y otro administrador lo aprueba en Revisiones; hasta
+// entonces las ventas siguen en pausa, igual que hoy después de "Autorizar apertura".
+function completeSecondAudit(state: State, shiftId: string) {
+  const audit = state.settings[0].auditRequest!;
+  expect(audit).toMatchObject({ moment: 'next_opening', shiftId });
+  const counted = run(
+    state,
+    'v4',
+    { action: 'submit_audit', auditId: audit.id, shiftId, attempt: 1, items: { coronita: 5 }, cash: 21000 },
+    cashier,
+  ).state;
+  expect(() => order(counted)).toThrow(/pausa/);
+  const requestId = counted.requests.find((request) => request.status === 'pending')!.id;
+  const approved = run(
+    counted,
+    'resolve_request',
+    { requestId, approve: true, notes: 'Segundo arqueo' },
+    other,
+  ).state;
+  expect(shiftOf(approved, shiftId).blindOpening?.status).toBe('reviewed');
+  expect(() => order(approved)).not.toThrow();
+}
+
+// Arqueo global de apertura del flujo anterior (v5), aprobado por otro administrador.
+function globalOpeningApproved() {
+  const initial = fixture();
+  initial.settings[0].v4Enabled = true;
+  initial.shifts = [];
+  const scheduled = run(
+    initial,
+    'start_audit',
+    { when: 'next_opening', mode: 'full', global: true },
+    admin,
+  ).state;
+  const requested = run(scheduled, 'request_shift', {}, cashier);
+  const shiftId = requested.result.referenceId!;
+  let state = run(requested.state, 'authorize_shift', { shiftId, base: 20000 }, other).state;
+  const payload = {
+    action: 'global_count',
+    shiftId,
+    cash: 21000,
+    items: Object.fromEntries(
+      globalArticles(state)
+        .filter((article) => !article.id.startsWith('liquid:'))
+        .map((article) => [article.id, article.id === 'coronita' ? 5 : 0]),
+    ),
+    machineLevels: Object.fromEntries(machines(state).map((machine) => [machine.id, 0.5])),
+  };
+  state = run(state, 'v4', payload, cashier).state;
+  state = run(state, 'v4', payload, cashier).state;
+  const requestId = shiftOf(state, shiftId).v5GlobalRequestId;
+  state = run(
+    state,
+    'v4',
+    { action: 'global_review', requestId, approve: true, notes: 'Global revisado' },
+    other,
+  ).state;
+  return { state, shiftId };
+}
+
+it('PR #48 arqueo global anterior + segundo arqueo: "Terminar revisión" activa el segundo y pausa las ventas', () => {
+  const { state: approved, shiftId } = globalOpeningApproved();
+  expect(shiftOf(approved, shiftId).blindOpening).toMatchObject({ status: 'review', reviewReason: 'audit' });
+  const state = scheduleSecondAudit(approved);
+  expect(state.settings[0].nextOpeningAudit).toBeTruthy();
+
+  // Así lo hace hoy "Autorizar apertura".
+  const authorized = run(
+    state,
+    'review_blind_opening',
+    { action: 'authorize', shiftId, notes: 'Abrir' },
+    admin,
+  ).state;
+  expect(shiftOf(authorized, shiftId).blindOpening?.status).toBe('audit');
+  expect(authorized.settings[0].nextOpeningAudit).toBeUndefined();
+  expect(() => order(authorized)).toThrow(/arqueo en curso/);
+
+  const done = run(
+    state,
+    'review_blind_opening',
+    { action: 'finish_review', shiftId, notes: 'El arqueo global ya resolvió la apertura' },
+    admin,
+  );
+  expect(done.result.message).toMatch(/arqueo programado/);
+  expect(shiftOf(done.state, shiftId).blindOpening?.status).toBe('audit');
+  expect(shiftOf(done.state, shiftId).base).toBe(shiftOf(authorized, shiftId).base);
+  expect(done.state.settings[0].nextOpeningAudit).toBeUndefined();
+  expect(() => order(done.state)).toThrow(/arqueo en curso/);
+
+  completeSecondAudit(done.state, shiftId);
+});
+
+it('PR #48 E1-01 + segundo arqueo: aprobar el primero en Revisiones activa el segundo y pausa las ventas', () => {
+  const { state, shiftId } = openingAuditApproved(scheduleSecondAudit);
+  const shift = shiftOf(state, shiftId);
+  expect(shift.operationsReview?.countResolutions).toBeTruthy();
+  expect(shift.blindOpening?.status).toBe('audit');
+  expect(state.settings[0].nextOpeningAudit).toBeUndefined();
+  expect(() => order(state)).toThrow(/arqueo en curso/);
+
+  completeSecondAudit(state, shiftId);
+});
+
+it('PR #48 con el turno cerrado, el segundo arqueo queda para la próxima apertura', () => {
+  const { state: approved, shiftId } = globalOpeningApproved();
+  const state = scheduleSecondAudit(approved);
+  shiftOf(state, shiftId).status = 'closed';
+  const done = run(
+    state,
+    'review_blind_opening',
+    { action: 'finish_review', shiftId, notes: 'Turno cerrado' },
+    admin,
+  ).state;
+  expect(shiftOf(done, shiftId).blindOpening?.status).toBe('reviewed');
+  expect(done.settings[0].nextOpeningAudit).toBeTruthy();
 });
