@@ -147,8 +147,13 @@ it('archiva avisos previos al arqueo de referencia sin eliminarlos de PostgreSQL
       attempts: 0,
     },
   ]);
-  expect((await submit(cmd('archive_rehearsal', { countId: auditId }, admin), admin)).status).toBe(
+  // PR #49: archive_rehearsal ya no cambia el corte; el corte se pone como dato de prueba.
+  expect((await submit(cmd('archive_rehearsal', { countId: auditId }, admin), admin)).status).not.toBe(
     'accepted',
+  );
+  await db.db.query(
+    "update public.settings set data=jsonb_set(data,'{rehearsalBaseline}',$1::jsonb) where branch_id=$2",
+    [JSON.stringify({ countId: auditId, at: cutoff, by: admin.id }), branchId],
   );
   const store = db.forBranch(branchId);
   expect((await store.load()).state.notifications).toHaveLength(noticesBefore + 1);

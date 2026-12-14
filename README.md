@@ -6,7 +6,7 @@ PWA para uno o varios locales por propietario, con una caja operativa por local,
 
 - El empleado usa Mostrador, Pedidos del turno, Inventario y Turno. La apertura y el cierre se validan en el servidor con conexión y permiten un solo recuento. Los pedidos del equipo principal conservan la contingencia offline.
 - El administrador verifica transferencias, consulta ambos conteos y gestiona diferencias desde **Revisar turnos**. Los cambios de precios, promociones, inventario y permisos requieren la aprobación de otro administrador. El número de aprobaciones se configura en **Configuración** y el historial se consulta en **Registro de cambios**.
-- Desde **Revisar turnos → Elegir arqueo de referencia**, un administrador selecciona el arqueo real del 18 de noviembre. Los registros operativos anteriores quedan disponibles bajo **Período de ensayo**, las existencias parten del conteo elegido y las ventas históricas siguen en **Ventas**. La selección corresponde al local activo.
+- Desde **Configuración → Inventario → Referencia de inventario**, un administrador propone el arqueo global de referencia y otro administrador lo aprueba. Los registros operativos anteriores quedan disponibles bajo **Período de ensayo**, las existencias parten del conteo elegido y las ventas históricas siguen en **Ventas**. La selección corresponde al local activo.
 
 ### Ajustes operativos preparados el 13 de noviembre de 2026
 

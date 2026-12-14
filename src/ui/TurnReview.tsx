@@ -96,12 +96,6 @@ export function TurnReview({
   const [approvalCount, setApprovalCount] = useState<Count | null>(null);
   const [reviewCount, setReviewCount] = useState<Count | null>(null);
   const cutoff = state.settings[0].rehearsalBaseline;
-  const candidateAudits = state.counts.filter(
-    (count) =>
-      count.kind === 'audit' &&
-      Object.keys(count.items).length > 0 &&
-      (!cutoff || (count.cutoffAt ?? count.at) > cutoff.at),
-  );
   const pending = state.shifts.filter((shift) => reviewIsPending(state, shift));
   const rows = (
     history === 'pending'
@@ -424,31 +418,6 @@ export function TurnReview({
               <h2>Revisar turnos</h2>
               <p>Consulta conteos, verifica transferencias y resuelve diferencias de apertura y cierre.</p>
             </div>
-            {candidateAudits.length > 0 && (
-              <button
-                className="button secondary"
-                onClick={() =>
-                  setAction({
-                    command: 'archive_rehearsal',
-                    title: 'Elegir arqueo de referencia',
-                    fields: [
-                      {
-                        name: 'countId',
-                        label: 'Arqueo de referencia',
-                        type: 'select',
-                        required: true,
-                        options: candidateAudits.map((count) => ({
-                          value: count.id,
-                          label: `${date(count.at)} · ${name(count.by)}`,
-                        })),
-                      },
-                    ],
-                  })
-                }
-              >
-                Elegir arqueo de referencia · Cambia la referencia de inventario
-              </button>
-            )}
           </div>
           {error && (
             <div className="form-error" role="alert">

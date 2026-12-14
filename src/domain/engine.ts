@@ -33,6 +33,7 @@ import {
   machines,
   captureMorningReadings,
   openCandyPackage,
+  inventoryReferenceInSettings,
 } from './v5-inventory.ts';
 import { isConsumableSupply, supplies } from './supplies.ts';
 import {
@@ -4544,23 +4545,11 @@ function applyCommandCore(
       message = 'Explicación enviada.';
       break;
     }
-    case 'archive_rehearsal': {
+    case 'archive_rehearsal':
+      // Atajo anterior para elegir el corte. La referencia solo cambia en Configuración › Inventario,
+      // con la aprobación de otro administrador (inventory_reference).
       admin(actor);
-      assert(!settings.v5?.activatedAt, 'Elige la referencia global desde Configuración de inventario.');
-      const count = required(
-        state.counts.find((item) => item.id === p.countId && item.kind === 'audit'),
-        'Arqueo de referencia',
-      );
-      const at = count.cutoffAt ?? count.at;
-      assert(
-        !settings.rehearsalBaseline || at > settings.rehearsalBaseline.at,
-        'Elige un arqueo posterior al de referencia actual.',
-      );
-      settings.rehearsalBaseline = { countId: count.id, at, by: actor.id };
-      ref = count.id;
-      message = 'Período de ensayo archivado.';
-      break;
-    }
+      throw new DomainError(inventoryReferenceInSettings, 'FORBIDDEN');
     case 'request_void': {
       const order = findOrder();
       assert(order.status === 'paid', 'Solo se anula una venta cobrada.');

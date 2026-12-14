@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { fixture, run, cashier, admin, other, ids, NOW } from './support/fixture.ts';
+import { fixture, run, cashier, admin, other, ids, NOW, chooseReference } from './support/fixture.ts';
 import { stockBalances, visibleClosingArticles, redactState } from '../src/domain/engine.ts';
 
 it('permite solicitudes simultáneas y rechaza las demás al autorizar una', () => {
@@ -171,9 +171,10 @@ it('la nueva referencia incorpora la corrección de bolsas una sola vez y conser
   s = run(
     s,
     'v4',
-    { action: 'global_review', requestId, approve: true, reference: true, notes: 'Físico verificado' },
+    { action: 'global_review', requestId, approve: true, notes: 'Físico verificado' },
     admin,
   ).state;
+  s = chooseReference(s, countId);
   expect(stockBalances(s)[sealed]).toBe(1);
   expect(stockBalances(s)[liquid]).toBe(80);
   expect(s.counts.find((c) => c.id === countId)).toEqual(original);

@@ -459,7 +459,6 @@ export function GlobalAuditReviewDialog({
                   adjustInventory,
                   items,
                   ...(cash !== null && cash !== '' && Number(cash) !== count.cash && { cash: Number(cash) }),
-                  ...(adjustInventory && form.has('reference') && { reference: true }),
                 }),
               },
               { onlineOnly: true },
@@ -514,12 +513,6 @@ export function GlobalAuditReviewDialog({
                 Mantener el inventario actual
               </label>
             </fieldset>
-            {adjustInventory && (
-              <label className="check-field">
-                <input type="checkbox" name="reference" />
-                Elegir este arqueo como nueva referencia de inventario
-              </label>
-            )}
             <label className="field">
               Motivo de la revisión
               <textarea name="notes" required maxLength={1500} autoComplete="off" />
