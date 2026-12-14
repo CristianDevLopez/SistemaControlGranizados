@@ -38,7 +38,7 @@ import {
   reconcileSealedBags,
   setInventoryReference,
 } from './v5-inventory.ts';
-import { v4Move, v4Note, v4Notify, type V4Context } from './v4-runtime.ts';
+import { v4Move, v4Note, type V4Context } from './v4-runtime.ts';
 import { isConsumableSupply } from './supplies.ts';
 import { recordSupplyObservations, supplyAuditAdjustment } from './supply-consumption.ts';
 
@@ -473,11 +473,16 @@ export function reviewOperationalAudit(ctx: V4Context, count: Count, request: St
   if (shift?.blindOpening?.scheduledAuditReviewId === request.id) {
     delete shift.blindOpening.scheduledAuditReviewId;
     if (!shift.openingAuthorization && shift.blindOpening.status === 'review') {
-      shift.blindOpening.status = p.approve ? 'review' : 'pending';
+      // Aprobar el arqueo de apertura aprueba la apertura en el mismo paso:
+      // ya no hace falta "Autorizar apertura" después.
+      shift.blindOpening.status = p.approve ? 'reviewed' : 'pending';
       if (p.approve && reviewedCount.cash !== undefined) shift.base = reviewedCount.cash;
       if (p.approve) {
         ((shift.operationsReview ??= {}).countResolutions ??= {})[count.id] = { at, by: actor.id, notes };
-        v4Notify(ctx, 'apertura_diferencias', 'Apertura por autorizar · arqueo de apertura.', shift.id);
+        shift.openedAt ??= command.at;
+        shift.authorizedBy ??= actor.id;
+        shift.openingAuthorization = { mode: 'admin', reason: 'audit', at, by: actor.id, notes };
+        shift.blindOpening.review = { by: actor.id, at, notes };
       } else {
         if (shift.openingCountId === count.id) delete shift.openingCountId;
         delete shift.blindOpening.auditCountIds;
