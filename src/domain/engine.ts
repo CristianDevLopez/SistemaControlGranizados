@@ -1394,6 +1394,12 @@ function applyCommandCore(
     startAudit(shift, { cash, items, payments }, scheduled.by, true);
     settings.nextOpeningAudit = undefined;
   };
+  // Lo mismo que hace "Autorizar apertura" al final. Dice si había un arqueo programado y empezó.
+  const activateScheduledOpeningAudit = (shift: Shift) => {
+    const scheduled = settings.nextOpeningAudit;
+    activateOpeningAudit(shift, true);
+    return !!scheduled && !settings.nextOpeningAudit;
+  };
   let ref: string | undefined,
     message = 'Registro guardado.',
     review = false;
@@ -2647,7 +2653,9 @@ function applyCommandCore(
       );
       const action = p.action;
       assert(
-        ['authorize', 'request_audit', 'approve_count', 'review_contingency'].includes(action),
+        ['authorize', 'request_audit', 'approve_count', 'review_contingency', 'finish_review'].includes(
+          action,
+        ),
         'Acción inválida.',
       );
       const notes = p.notes == null || p.notes === '' ? undefined : text(p.notes, 'Nota', 1500);
@@ -2666,6 +2674,36 @@ function applyCommandCore(
           request.resolutionNotes = notes;
         }
       };
+      // Una apertura que un arqueo aprobado ya resolvió solo necesita cerrarse con una nota,
+      // con el turno abierto o cerrado. No mueve inventario ni plata.
+      if (action === 'finish_review') {
+        assert(!contingency, 'Revisa la apertura de contingencia con su propio botón.');
+        const count = required(openingReviewCount(state, shift), 'Conteo de apertura');
+        assert(
+          !opening.audit && !!shift.operationsReview?.countResolutions?.[count.id],
+          'Esta apertura no tiene un arqueo aprobado. Revisa el conteo de apertura.',
+        );
+        assert(['open', 'closed', 'provisional'].includes(shift.status), 'La apertura ya fue revisada.');
+        shift.openedAt ??= command.at;
+        shift.authorizedBy ??= actor.id;
+        shift.openingAuthorization ??= {
+          mode: 'admin',
+          reason: opening.reviewReason ?? 'audit',
+          at: receivedAt,
+          by: actor.id,
+          notes,
+        };
+        opening.status = 'reviewed';
+        opening.review = { by: actor.id, at: receivedAt, notes };
+        message = 'Revisión de apertura terminada. No se movió inventario ni plata.';
+        // Como "Autorizar apertura": con el turno abierto, un arqueo programado para la
+        // apertura empieza ya y las ventas esperan a que la caja lo presente y un administrador lo apruebe.
+        if (shift.status === 'open' && activateScheduledOpeningAudit(shift))
+          message =
+            'Revisión de apertura terminada. Se activó el arqueo programado: las ventas siguen en pausa hasta que la caja lo presente y un administrador lo apruebe.';
+        ref = count.id;
+        break;
+      }
       if (action === 'approve_count') {
         assert(!opening.audit, 'Completa el arqueo de apertura antes de aprobar el conteo.');
         const originalCount = openingReviewCount(state, shift);
@@ -4667,11 +4705,25 @@ function applyCommandCore(
           ? state.counts.find((count) => count.id === request.referenceId && count.auditScope)
           : undefined;
       if (auditCount) {
+        const opening = state.shifts.find(
+          (shift) =>
+            shift.blindOpening?.scheduledAuditReviewId === request.id &&
+            shift.blindOpening.status === 'review' &&
+            !shift.openingAuthorization,
+        );
         ({ referenceId: ref, message } = reviewOperationalAudit(
           { state, command, actor, at: receivedAt },
           auditCount,
           request,
         ));
+        // Aprobar el arqueo aprueba la apertura (E1-01). Como hacía "Autorizar apertura",
+        // un segundo arqueo programado empieza ya y las ventas esperan a que la caja lo presente y un administrador lo apruebe.
+        if (
+          opening?.status === 'open' &&
+          opening.blindOpening?.status === 'reviewed' &&
+          activateScheduledOpeningAudit(opening)
+        )
+          message = `${message} Se activó el arqueo programado: las ventas siguen en pausa hasta que la caja lo presente y un administrador lo apruebe.`;
         break;
       }
       assert(

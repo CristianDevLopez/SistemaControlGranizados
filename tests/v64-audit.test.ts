@@ -245,20 +245,23 @@ it('consume la próxima apertura en la autorización, exige recuento a ciegas y 
     { requestId: ref, approve: true, notes: 'Revisado' },
     other,
   ).state;
-  expect(approved.shifts[0].blindOpening?.status).toBe('review');
+  // Aprobar el arqueo de apertura aprueba la apertura: ya no hace falta "Autorizar apertura".
+  expect(approved.shifts[0].blindOpening?.status).toBe('reviewed');
   expect(stockBalances(approved).coronita).toBe(2);
-  expect(() => order(approved)).toThrow(/ventas están en pausa/);
-  const authorized = run(
-    approved,
-    'review_blind_opening',
-    {
-      action: 'authorize',
-      shiftId: shift.result.referenceId,
-      notes: 'Arqueo aprobado y caja verificada',
-    },
-    other,
-  ).state;
-  expect(authorized.shifts[0].openingAuthorization).toMatchObject({ by: other.id, reason: 'audit' });
+  expect(() => order(approved)).not.toThrow();
+  expect(approved.shifts[0].openingAuthorization).toMatchObject({ by: other.id, reason: 'audit' });
+  expect(() =>
+    run(
+      approved,
+      'review_blind_opening',
+      {
+        action: 'authorize',
+        shiftId: shift.result.referenceId,
+        notes: 'Arqueo aprobado y caja verificada',
+      },
+      other,
+    ),
+  ).toThrow(/no está en revisión/);
 });
 
 it('Global exige tanques, bolsas abiertas y paquetes de dulces y conserva la calibración del corte', () => {
