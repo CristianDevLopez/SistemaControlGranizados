@@ -3,7 +3,12 @@ import { TankSettings } from './TankSettings.tsx';
 import { useState } from 'react';
 import { useApp } from '../lib/store.tsx';
 import { candies } from '../domain/v4-catalog.ts';
-import { machines, presentations, isGlobalCountApproved } from '../domain/v5-inventory.ts';
+import {
+  machines,
+  presentations,
+  isGlobalCountApproved,
+  inventoryReferenceEffects,
+} from '../domain/v5-inventory.ts';
 import { FieldsForm, Modal, Panel, type Field } from './components.tsx';
 export function V5InventorySettings({
   section = 'all',
@@ -37,6 +42,10 @@ export function V5InventorySettings({
               )}
             </p>
           ))}
+          <div className="notice warning">
+            <strong>Cambiar la referencia es una decisión grande</strong>
+            <p>{inventoryReferenceEffects} Necesita la aprobación de otro administrador.</p>
+          </div>
           <FieldsForm
             fields={[
               {
@@ -55,10 +64,16 @@ export function V5InventorySettings({
                     }).format(new Date(c.at)),
                   })),
               },
+              {
+                name: 'confirm',
+                label: 'Entiendo lo que reinicia',
+                type: 'checkbox',
+                required: true,
+              },
             ]}
-            submit="Elegir referencia"
+            submit="Proponer referencia"
             onSubmit={async (values) => {
-              const result = await app.run('v4', { action: 'inventory_reference', ...values });
+              const result = await app.run('v4', { action: 'inventory_reference', countId: values.countId });
               app.toast(result.message);
             }}
           />

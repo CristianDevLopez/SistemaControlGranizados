@@ -96,12 +96,6 @@ export function TurnReview({
   const [approvalCount, setApprovalCount] = useState<Count | null>(null);
   const [reviewCount, setReviewCount] = useState<Count | null>(null);
   const cutoff = state.settings[0].rehearsalBaseline;
-  const candidateAudits = state.counts.filter(
-    (count) =>
-      count.kind === 'audit' &&
-      Object.keys(count.items).length > 0 &&
-      (!cutoff || (count.cutoffAt ?? count.at) > cutoff.at),
-  );
   const pending = state.shifts.filter((shift) => reviewIsPending(state, shift));
   const rows = (
     history === 'pending'
@@ -304,6 +298,40 @@ export function TurnReview({
     initialOpeningHint ? [initialOpeningHint] : [],
   );
   const pendingOpeningApproval = archived ? null : openingApproval();
+  // Apertura que un arqueo aprobado ya resolvió: solo falta terminar la revisión con una nota.
+  const finishOpening: Action | null =
+    !archived &&
+    shift &&
+    openingCount &&
+    !pendingOpeningApproval &&
+    ['review', 'authorized'].includes(openingReview ?? '') &&
+    !shift.blindOpening?.audit &&
+    !shift.blindOpening?.scheduledAuditReviewId &&
+    shift.openingAuthorization?.mode !== 'contingency' &&
+    shift.operationsReview?.countResolutions?.[openingCount.id]
+      ? {
+          title: 'Terminar revisión de apertura',
+          command: 'review_blind_opening',
+          payload: { shiftId: shift.id, action: 'finish_review' },
+          fields: [note],
+        }
+      : null;
+  // Con el turno abierto, terminar la revisión activa el arqueo programado para la apertura.
+  const scheduledOpeningAudit = state.settings[0]?.nextOpeningAudit;
+  const startsScheduledAudit =
+    shift?.status === 'open' &&
+    !!scheduledOpeningAudit &&
+    !(scheduledOpeningAudit.onDate && scheduledOpeningAudit.onDate > businessDay());
+  const finishOpeningNotice = finishOpening && (
+    <div className="notice info">
+      <strong>Apertura sin terminar</strong>
+      <p>
+        El arqueo de apertura ya se aprobó. Solo falta terminar la revisión; no mueve inventario ni plata.
+        {startsScheduledAudit &&
+          ' Hay un arqueo programado: al terminar empieza, y las ventas quedan en pausa hasta que la caja lo presente y un administrador lo apruebe.'}
+      </p>
+    </div>
+  );
   const showOpeningApproval = () => {
     setSelectedOpeningHints([]);
     setAction(pendingOpeningApproval);
@@ -390,31 +418,6 @@ export function TurnReview({
               <h2>Revisar turnos</h2>
               <p>Consulta conteos, verifica transferencias y resuelve diferencias de apertura y cierre.</p>
             </div>
-            {candidateAudits.length > 0 && (
-              <button
-                className="button secondary"
-                onClick={() =>
-                  setAction({
-                    command: 'archive_rehearsal',
-                    title: 'Elegir arqueo de referencia',
-                    fields: [
-                      {
-                        name: 'countId',
-                        label: 'Arqueo de referencia',
-                        type: 'select',
-                        required: true,
-                        options: candidateAudits.map((count) => ({
-                          value: count.id,
-                          label: `${date(count.at)} · ${name(count.by)}`,
-                        })),
-                      },
-                    ],
-                  })
-                }
-              >
-                Elegir arqueo de referencia · Cambia la referencia de inventario
-              </button>
-            )}
           </div>
           {error && (
             <div className="form-error" role="alert">
@@ -519,6 +522,16 @@ export function TurnReview({
                   Revisar conteo de apertura
                 </button>
               </div>
+            )}
+            {finishOpening && shift.cashierId !== actor.id && (
+              <>
+                {finishOpeningNotice}
+                <div className="button-row">
+                  <button type="button" className="button primary" onClick={() => setAction(finishOpening)}>
+                    Terminar revisión de apertura
+                  </button>
+                </div>
+              </>
             )}
             <ShiftTransfers shift={shift} archived={archived} />
             {supplySurplusSection}
@@ -968,7 +981,7 @@ export function TurnReview({
                       <>
                         {priorCount && (
                           <div className="notice info">
-                            <strong>Diferencias del cierre anterior</strong>
+                            <strong>Informativo: cierre anterior</strong>
                             <p>
                               {Object.entries(priorCount.differences ?? {})
                                 .filter(([key, amount]) => !isLegacyCoolerArticle(key) && amount !== 0)
@@ -986,44 +999,60 @@ export function TurnReview({
                             Aprobar apertura y ajustar inventario
                           </button>
                         )}
+                        {finishOpening && (
+                          <>
+                            {finishOpeningNotice}
+                            <button
+                              type="button"
+                              className="button primary"
+                              onClick={() => setAction(finishOpening)}
+                            >
+                              Terminar revisión de apertura
+                            </button>
+                          </>
+                        )}
                         {shift.openingAuthorization?.mode === 'contingency' &&
                           (!shift.blindOpening?.audit || historicalContingencyCount) &&
                           reviewContingencyButton}
-                        <button
-                          hidden={openingReview === 'authorized'}
-                          className="button secondary"
-                          onClick={() =>
-                            setAction({
-                              title: 'Autorizar apertura',
-                              command: 'review_blind_opening',
-                              payload: { shiftId: shift.id, action: 'authorize' },
-                              fields: [note],
-                            })
-                          }
-                        >
-                          Autorizar apertura
-                        </button>
-                        <button
-                          className="button secondary"
-                          hidden={shift.status !== 'open'}
-                          disabled={!!shift.reconcileClosingId}
-                          onClick={() =>
-                            setAction({
-                              title:
-                                openingReview === 'authorized'
-                                  ? 'Pedir arqueo durante el turno'
-                                  : 'Pedir arqueo antes de vender',
-                              command: 'review_blind_opening',
-                              fields: [
-                                { name: 'all', label: 'Arqueo completo', type: 'checkbox' },
-                                ...fieldsForAudit(),
-                              ],
-                              payload: { shiftId: shift.id, action: 'request_audit' },
-                            })
-                          }
-                        >
-                          Pedir arqueo de apertura · No mueve inventario ni plata
-                        </button>
+                        {/* `.button` usa display:inline-flex y le gana al atributo hidden:
+                            los botones que no aplican no se dibujan. */}
+                        {openingReview !== 'authorized' && !finishOpening && (
+                          <button
+                            className="button secondary"
+                            onClick={() =>
+                              setAction({
+                                title: 'Autorizar apertura',
+                                command: 'review_blind_opening',
+                                payload: { shiftId: shift.id, action: 'authorize' },
+                                fields: [note],
+                              })
+                            }
+                          >
+                            Autorizar apertura
+                          </button>
+                        )}
+                        {shift.status === 'open' && (
+                          <button
+                            className="button secondary"
+                            disabled={!!shift.reconcileClosingId}
+                            onClick={() =>
+                              setAction({
+                                title:
+                                  openingReview === 'authorized'
+                                    ? 'Pedir arqueo durante el turno'
+                                    : 'Pedir arqueo antes de vender',
+                                command: 'review_blind_opening',
+                                fields: [
+                                  { name: 'all', label: 'Arqueo completo', type: 'checkbox' },
+                                  ...fieldsForAudit(),
+                                ],
+                                payload: { shiftId: shift.id, action: 'request_audit' },
+                              })
+                            }
+                          >
+                            Pedir arqueo de apertura · No mueve inventario ni plata
+                          </button>
+                        )}
                       </>
                     )}
                   {legacyOpeningNeedsReview(state, shift) && (

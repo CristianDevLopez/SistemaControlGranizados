@@ -125,7 +125,16 @@ it('el arqueo del 18 conserva ventas y conteos históricos y fija el inventario 
       at: '2026-11-19T14:00:00Z',
     },
   ];
-  const archived = run(state, 'archive_rehearsal', { countId: baseline.id }, admin).state;
+  // PR #49: archive_rehearsal ya no cambia el corte; el corte se pone como dato de prueba.
+  expect(() => run(state, 'archive_rehearsal', { countId: baseline.id }, admin)).toThrow(
+    /Configuración › Inventario/,
+  );
+  const archived = structuredClone(state);
+  archived.settings[0].rehearsalBaseline = {
+    countId: baseline.id,
+    at: baseline.at,
+    by: admin.id,
+  };
   expect(visibleCounts(archived)).toEqual([baseline]);
   expect(visibleCounts(archived, true)).toHaveLength(2);
   expect(rehearsalShift(archived, archived.shifts[0])).toBe(true);

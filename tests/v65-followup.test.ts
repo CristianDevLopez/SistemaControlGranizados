@@ -1336,10 +1336,28 @@ test.each([false, true])(
       state = atCommand(
         state,
         'resolve_request',
-        { requestId: request.id, approve: true, reference, notes: 'Conteo verificado' },
+        { requestId: request.id, approve: true, notes: 'Conteo verificado' },
         other,
         at,
       ).state;
+      if (reference) {
+        // PR #49: la referencia se propone en Configuración y la aprueba otro admin.
+        const proposal = atCommand(
+          state,
+          'v4',
+          { action: 'inventory_reference', countId: count.id },
+          admin,
+          at,
+        );
+        state = atCommand(
+          proposal.state,
+          'resolve_change',
+          { requestId: proposal.result.referenceId, approve: true },
+          other,
+          at,
+        ).state;
+        expect(state.settings[0].v5?.referenceCountId).toBe(count.id);
+      }
       return count;
     }
     state.settings[0].supplies = { [item]: { initialized: true, unit: 'paquete' } };

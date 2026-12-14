@@ -4,7 +4,18 @@ import { stockBalances, applyCommand } from '../src/domain/engine.ts';
 import { globalArticles, machines, presentations, packageArticle } from '../src/domain/v5-inventory.ts';
 import { candies, candyRecipe } from '../src/domain/v4-catalog.ts';
 import { inventoryForecast } from '../src/domain/candy-forecast.ts';
-import { fixture, run, order, admin, other, cashier, ids, NOW, cmd } from './support/fixture.ts';
+import {
+  fixture,
+  run,
+  order,
+  admin,
+  other,
+  cashier,
+  ids,
+  NOW,
+  cmd,
+  chooseReference,
+} from './support/fixture.ts';
 import type { State } from '../src/domain/types.ts';
 function ready() {
   const s = fixture();
@@ -28,18 +39,14 @@ function submitGlobal(s: State, packages = 3) {
 }
 function activate(s = ready(), packages = 3) {
   s = submitGlobal(s, packages);
-  return run(
+  const requestId = s.shifts[0].v5GlobalRequestId!;
+  s = run(
     s,
     'v4',
-    {
-      action: 'global_review',
-      requestId: s.shifts[0].v5GlobalRequestId,
-      approve: true,
-      reference: true,
-      notes: 'Conteo físico verificado',
-    },
+    { action: 'global_review', requestId, approve: true, notes: 'Conteo físico verificado' },
     admin,
   ).state;
+  return chooseReference(s, s.requests.find((r) => r.id === requestId)!.referenceId!);
 }
 it('la referencia global conserva los dos originales y aplica el saldo una sola vez', () => {
   let s = submitGlobal(ready(), 5);
@@ -54,18 +61,9 @@ it('la referencia global conserva los dos originales y aplica el saldo una sola 
     referenceId: ids.shift,
     eventId: crypto.randomUUID(),
   });
-  s = run(
-    s,
-    'v4',
-    {
-      action: 'global_review',
-      requestId: s.shifts[0].v5GlobalRequestId,
-      approve: true,
-      reference: true,
-      notes: 'Verificado',
-    },
-    admin,
-  ).state;
+  const requestId = s.shifts[0].v5GlobalRequestId!;
+  s = run(s, 'v4', { action: 'global_review', requestId, approve: true, notes: 'Verificado' }, admin).state;
+  s = chooseReference(s, s.requests.find((r) => r.id === requestId)!.referenceId!);
   expect(s.counts.slice(0, 2).map((c) => c.items)).toEqual(original);
   expect(stockBalances(s)[packageArticle('supply:cintas')]).toBe(6);
   expect(stockBalances(s)['supply:cintas']).toBe(0);

@@ -245,20 +245,23 @@ it('consume la próxima apertura en la autorización, exige recuento a ciegas y 
     { requestId: ref, approve: true, notes: 'Revisado' },
     other,
   ).state;
-  expect(approved.shifts[0].blindOpening?.status).toBe('review');
+  // Aprobar el arqueo de apertura aprueba la apertura: ya no hace falta "Autorizar apertura".
+  expect(approved.shifts[0].blindOpening?.status).toBe('reviewed');
   expect(stockBalances(approved).coronita).toBe(2);
-  expect(() => order(approved)).toThrow(/ventas están en pausa/);
-  const authorized = run(
-    approved,
-    'review_blind_opening',
-    {
-      action: 'authorize',
-      shiftId: shift.result.referenceId,
-      notes: 'Arqueo aprobado y caja verificada',
-    },
-    other,
-  ).state;
-  expect(authorized.shifts[0].openingAuthorization).toMatchObject({ by: other.id, reason: 'audit' });
+  expect(() => order(approved)).not.toThrow();
+  expect(approved.shifts[0].openingAuthorization).toMatchObject({ by: other.id, reason: 'audit' });
+  expect(() =>
+    run(
+      approved,
+      'review_blind_opening',
+      {
+        action: 'authorize',
+        shiftId: shift.result.referenceId,
+        notes: 'Arqueo aprobado y caja verificada',
+      },
+      other,
+    ),
+  ).toThrow(/no está en revisión/);
 });
 
 it('Global exige tanques, bolsas abiertas y paquetes de dulces y conserva la calibración del corte', () => {
@@ -318,9 +321,11 @@ it('Global exige tanques, bolsas abiertas y paquetes de dulces y conserva la cal
   expect(() => run(finished, 'resolve_request', { ...decision, items: { coronita: 2.5 } }, other)).toThrow(
     /número entero/,
   );
-  expect(() =>
-    run(finished, 'resolve_request', { ...decision, adjustInventory: false, reference: true }, other),
-  ).toThrow(/confirma con ajuste/);
+  // PR #49: la referencia ya no se elige al aprobar el arqueo.
+  for (const adjustInventory of [true, false])
+    expect(() =>
+      run(finished, 'resolve_request', { ...decision, adjustInventory, reference: true }, other),
+    ).toThrow(/Configuración › Inventario/);
   const liquid = 'liquid:' + ids.flavor;
   const corrected = { coronita: 2, [liquid]: 50.25 };
   const approved = run(finished, 'resolve_request', { ...decision, items: corrected }, other).state;

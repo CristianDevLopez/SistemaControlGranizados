@@ -151,6 +151,10 @@ export function approveChange(proposal: ReturnType<typeof run>, actor: Actor = o
     actor,
   );
 }
+// La referencia de inventario se propone en Configuración y la aprueba otro admin (PR #49).
+export function chooseReference(s: State, countId: string) {
+  return approveChange(run(s, 'v4', { action: 'inventory_reference', countId }, admin)).state;
+}
 export function countedItems(s: State, n = 0) {
   return Object.fromEntries(
     articles(s)

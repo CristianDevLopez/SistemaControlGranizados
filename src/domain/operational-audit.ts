@@ -36,9 +36,9 @@ import {
   machineVolumeOunces,
   openBagFractions,
   reconcileSealedBags,
-  setInventoryReference,
+  inventoryReferenceInSettings,
 } from './v5-inventory.ts';
-import { v4Move, v4Note, v4Notify, type V4Context } from './v4-runtime.ts';
+import { v4Move, v4Note, type V4Context } from './v4-runtime.ts';
 import { isConsumableSupply } from './supplies.ts';
 import { recordSupplyObservations, supplyAuditAdjustment } from './supply-consumption.ts';
 
@@ -432,12 +432,10 @@ export function reviewOperationalAudit(ctx: V4Context, count: Count, request: St
     'FORBIDDEN',
   );
   assert(typeof p.approve === 'boolean', 'Selecciona aprobar o rechazar.');
+  assert(!p.reference, inventoryReferenceInSettings, 'FORBIDDEN');
   const notes = v4Note(p.notes);
   const review = p.approve && count.global ? prepareGlobalAuditReview(count, p) : undefined;
   const reviewedCount = globalAuditReviewedCount(count, review);
-  if (p.approve && p.reference === true) {
-    assert(count.global, 'Solo un arqueo global puede elegirse como referencia.');
-  }
   if (p.approve && review?.adjustInventory !== false) {
     assert(!state.settings[0].auditId, 'Completa el arqueo en curso antes de aplicar los ajustes.');
     const superseded = approvedInventoryUpdatesSince(state, { ...count, receivedAt: count.cutoffAt });
@@ -462,7 +460,6 @@ export function reviewOperationalAudit(ctx: V4Context, count: Count, request: St
         count.id,
       );
     }
-    if (p.reference === true) setInventoryReference(ctx, reviewedCount);
   }
   request.status = p.approve ? 'approved' : 'rejected';
   request.reviewedBy = actor.id;
@@ -473,11 +470,16 @@ export function reviewOperationalAudit(ctx: V4Context, count: Count, request: St
   if (shift?.blindOpening?.scheduledAuditReviewId === request.id) {
     delete shift.blindOpening.scheduledAuditReviewId;
     if (!shift.openingAuthorization && shift.blindOpening.status === 'review') {
-      shift.blindOpening.status = p.approve ? 'review' : 'pending';
+      // Aprobar el arqueo de apertura aprueba la apertura en el mismo paso:
+      // ya no hace falta "Autorizar apertura" después.
+      shift.blindOpening.status = p.approve ? 'reviewed' : 'pending';
       if (p.approve && reviewedCount.cash !== undefined) shift.base = reviewedCount.cash;
       if (p.approve) {
         ((shift.operationsReview ??= {}).countResolutions ??= {})[count.id] = { at, by: actor.id, notes };
-        v4Notify(ctx, 'apertura_diferencias', 'Apertura por autorizar · arqueo de apertura.', shift.id);
+        shift.openedAt ??= command.at;
+        shift.authorizedBy ??= actor.id;
+        shift.openingAuthorization = { mode: 'admin', reason: 'audit', at, by: actor.id, notes };
+        shift.blindOpening.review = { by: actor.id, at, notes };
       } else {
         if (shift.openingCountId === count.id) delete shift.openingCountId;
         delete shift.blindOpening.auditCountIds;
