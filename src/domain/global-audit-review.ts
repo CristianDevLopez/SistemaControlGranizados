@@ -3,15 +3,11 @@ import type { Count, GlobalAuditReview, Request } from './types.ts';
 
 export function prepareGlobalAuditReview(
   count: Count,
-  { items, cash, adjustInventory, reference }: Record<string, unknown>,
+  { items, cash, adjustInventory }: Record<string, unknown>,
 ): GlobalAuditReview {
   assert(
     adjustInventory === undefined || typeof adjustInventory === 'boolean',
     'Elige cómo confirmar el arqueo.',
-  );
-  assert(
-    reference !== true || adjustInventory !== false,
-    'Para elegir una referencia, confirma con ajuste de inventario.',
   );
   assert(
     items === undefined || (!!items && typeof items === 'object' && !Array.isArray(items)),

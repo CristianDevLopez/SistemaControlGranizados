@@ -276,6 +276,7 @@ export function applyInventoryV5(ctx: V4Context) {
     assert(request.by !== actor.id, 'Otro administrador debe aprobar el conteo.', 'FORBIDDEN');
     const notes = v4Note(p.notes);
     assert(typeof p.approve === 'boolean', 'Selecciona aprobar o rechazar.');
+    assert(!p.reference, inventoryReferenceInSettings, 'FORBIDDEN');
     const review = p.approve ? prepareGlobalAuditReview(count, p) : undefined;
     request.status = p.approve === true ? 'approved' : 'rejected';
     request.reviewedBy = actor.id;
@@ -346,9 +347,8 @@ export function applyInventoryV5(ctx: V4Context) {
     ) {
       shift.blindOpening = { ...shift.blindOpening, status: 'reviewed' };
     }
-    if (p.reference === true) setInventoryReference(ctx, reviewedCount);
     if (review?.adjustInventory === false) return { message: 'Arqueo aprobado sin ajustar inventario.' };
-    return { message: 'Arqueo aprobado' + (p.reference === true ? ' y elegido como referencia.' : '.') };
+    return { message: 'Arqueo aprobado.' };
   }
   if (p.action === 'inventory_reference') {
     const count = state.counts.find((c) => c.id === p.countId && isGlobalCountApproved(state, c));
@@ -733,6 +733,9 @@ export function openCandyPackage(ctx: V4Context, batch?: { shift: Shift; employe
 }
 
 // Lo que hace elegir una referencia nueva. Se muestra antes de proponerla y en la propuesta.
+// Pedido de Cristian en el PR #49: la referencia solo cambia por Configuración, con aprobación de otro admin.
+export const inventoryReferenceInSettings =
+  'La referencia de inventario se cambia en Configuración › Inventario y la aprueba otro administrador.';
 export const inventoryReferenceEffects =
   'Reinicia el rendimiento por bolsa, pasa los turnos anteriores a "Período de ensayo" y no deja volver a una referencia anterior.';
 

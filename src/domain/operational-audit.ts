@@ -36,7 +36,7 @@ import {
   machineVolumeOunces,
   openBagFractions,
   reconcileSealedBags,
-  setInventoryReference,
+  inventoryReferenceInSettings,
 } from './v5-inventory.ts';
 import { v4Move, v4Note, v4Notify, type V4Context } from './v4-runtime.ts';
 import { isConsumableSupply } from './supplies.ts';
@@ -432,12 +432,10 @@ export function reviewOperationalAudit(ctx: V4Context, count: Count, request: St
     'FORBIDDEN',
   );
   assert(typeof p.approve === 'boolean', 'Selecciona aprobar o rechazar.');
+  assert(!p.reference, inventoryReferenceInSettings, 'FORBIDDEN');
   const notes = v4Note(p.notes);
   const review = p.approve && count.global ? prepareGlobalAuditReview(count, p) : undefined;
   const reviewedCount = globalAuditReviewedCount(count, review);
-  if (p.approve && p.reference === true) {
-    assert(count.global, 'Solo un arqueo global puede elegirse como referencia.');
-  }
   if (p.approve && review?.adjustInventory !== false) {
     assert(!state.settings[0].auditId, 'Completa el arqueo en curso antes de aplicar los ajustes.');
     const superseded = approvedInventoryUpdatesSince(state, { ...count, receivedAt: count.cutoffAt });
@@ -462,7 +460,6 @@ export function reviewOperationalAudit(ctx: V4Context, count: Count, request: St
         count.id,
       );
     }
-    if (p.reference === true) setInventoryReference(ctx, reviewedCount);
   }
   request.status = p.approve ? 'approved' : 'rejected';
   request.reviewedBy = actor.id;

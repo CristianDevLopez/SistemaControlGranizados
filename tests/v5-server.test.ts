@@ -83,17 +83,16 @@ it('el arqueo global de caja se aprueba en la API y el agregado conserva su refe
   await command('v4', payload);
   await command('v4', payload);
   state = (await backend.load()).state;
+  const requestId = state.shifts[0].v5GlobalRequestId;
   await command(
     'v4',
-    {
-      action: 'global_review',
-      requestId: state.shifts[0].v5GlobalRequestId,
-      approve: true,
-      reference: true,
-      notes: 'Arqueo físico verificado',
-    },
+    { action: 'global_review', requestId, approve: true, notes: 'Arqueo físico verificado' },
     admin,
   );
+  // PR #49: la referencia se propone en Configuración y la aprueba otro admin.
+  const countId = state.requests.find((r) => r.id === requestId)!.referenceId;
+  const proposal = await command('v4', { action: 'inventory_reference', countId }, admin);
+  await command('resolve_change', { requestId: proposal.referenceId, approve: true }, other);
   await command('v4', { action: 'open_candy', shiftId: ids.shift, presentationId: 'supply:cintas' });
   state = (await backend.load()).state;
   const aggregate = (await backend.security('telegram_context', { at: NOW })).forecast;

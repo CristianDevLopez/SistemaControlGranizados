@@ -13,7 +13,7 @@
 
 **Turno y caja → Acciones → Arqueo** e **Inventario → Arqueo** abren el mismo formulario para administradores. Se puede contar con o sin turno, programar una sorpresa para una hora de hoy o pedir el conteo del próximo cierre o apertura. En Revisiones → Inventario se conserva el corte, el conteo y la decisión de un administrador distinto de quienes programaron o contaron.
 
-Para un arqueo global pendiente, **Revisiones → Inventario → Revisar arqueo** abre el conteo original, lo esperado y la columna **Conteo del admin**. El revisor puede corregir cantidades y confirmar con o sin ajuste de inventario. Ambas decisiones conservan el original y el motivo. La opción de elegir una nueva referencia está disponible al confirmar con ajuste. **Ver arqueo** abre el detalle en modo consulta.
+Para un arqueo global pendiente, **Revisiones → Inventario → Revisar arqueo** abre el conteo original, lo esperado y la columna **Conteo del admin**. El revisor puede corregir cantidades y confirmar con o sin ajuste de inventario. Ambas decisiones conservan el original y el motivo. Aprobar el arqueo no cambia la referencia de inventario: se propone en **Configuración → Inventario → Referencia de inventario** y se aplica cuando otro administrador aprueba la propuesta. **Ver arqueo** abre el detalle en modo consulta.
 
 Para recuperar una publicación con un arqueo V64-09 en curso, conserva la función compatible mientras se completa el conteo y se sincroniza la cola. La web anterior vuelve con el ID guardado antes de la promoción. Antes de restaurar una función anterior a V64-09, comprueba desde la aplicación que las operaciones y programaciones V64-09 se hayan atendido.
 
@@ -119,7 +119,7 @@ La descarga final de los **27 módulos** del servidor coincide con el código va
 
 Se conserva la optimización agregada de Telegram y su interruptor general. No se añade ninguna tarea programada ni se activa un plan de pago. Las muestras locales de las 22:00 y 22:06 están en `.local/v5-inventory-egress-before.json` y `.local/v5-inventory-egress-after.json`: hubo cuatro pedidos adicionales, actividad de consultas y respuestas HTTP 200 del programador. Es una ventana con actividad y no permite atribuir lecturas a un período ocioso ni estimar transferencia facturada. Continúa el seguimiento de Free descrito abajo.
 
-El modelo por paquetes se activa al aprobar y elegir un **arqueo físico real** como referencia. Preparar las capacidades de los tanques y programar el arqueo global del **1 de diciembre de 2026** desde la app; publicar no inventa existencias ni sustituye ese trabajo. Las alertas de dulces comienzan desactivadas y requieren revisar su histórico antes de habilitarlas.
+El modelo por paquetes se activa al elegir un **arqueo físico real** ya aprobado como referencia, desde **Configuración → Inventario → Referencia de inventario** y con la aprobación de otro administrador. Preparar las capacidades de los tanques y programar el arqueo global del **1 de diciembre de 2026** desde la app; publicar no inventa existencias ni sustituye ese trabajo. Las alertas de dulces comienzan desactivadas y requieren revisar su histórico antes de habilitarlas.
 
 ### Dexter v5 · primera entrega del 29 de noviembre
 
