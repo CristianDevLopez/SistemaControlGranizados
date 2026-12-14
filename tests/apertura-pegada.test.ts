@@ -36,8 +36,13 @@ function openingAuditApproved(beforeApproval = (state: State) => state) {
   };
   state = beforeApproval(count(count(state, cashier), cashier));
   const requestId = state.requests.find((request) => request.status === 'pending')!.id;
-  state = run(state, 'resolve_request', { requestId, approve: true, notes: 'Arqueo revisado' }, other).state;
-  return { state, shiftId };
+  const approval = run(
+    state,
+    'resolve_request',
+    { requestId, approve: true, notes: 'Arqueo revisado' },
+    other,
+  );
+  return { state: approval.state, shiftId, message: approval.result.message };
 }
 
 const shiftOf = (state: State, id: string) => state.shifts.find((shift) => shift.id === id)!;
@@ -205,6 +210,7 @@ it('PR #48 arqueo global anterior + segundo arqueo: "Terminar revisión" activa 
     admin,
   );
   expect(done.result.message).toMatch(/arqueo programado/);
+  expect(done.result.message).toMatch(/hasta que la caja lo presente y un administrador lo apruebe/);
   expect(shiftOf(done.state, shiftId).blindOpening?.status).toBe('audit');
   expect(shiftOf(done.state, shiftId).base).toBe(shiftOf(authorized, shiftId).base);
   expect(done.state.settings[0].nextOpeningAudit).toBeUndefined();
@@ -214,7 +220,8 @@ it('PR #48 arqueo global anterior + segundo arqueo: "Terminar revisión" activa 
 });
 
 it('PR #48 E1-01 + segundo arqueo: aprobar el primero en Revisiones activa el segundo y pausa las ventas', () => {
-  const { state, shiftId } = openingAuditApproved(scheduleSecondAudit);
+  const { state, shiftId, message } = openingAuditApproved(scheduleSecondAudit);
+  expect(message).toMatch(/hasta que la caja lo presente y un administrador lo apruebe/);
   const shift = shiftOf(state, shiftId);
   expect(shift.operationsReview?.countResolutions).toBeTruthy();
   expect(shift.blindOpening?.status).toBe('audit');

@@ -2696,10 +2696,10 @@ function applyCommandCore(
         opening.review = { by: actor.id, at: receivedAt, notes };
         message = 'Revisión de apertura terminada. No se movió inventario ni plata.';
         // Como "Autorizar apertura": con el turno abierto, un arqueo programado para la
-        // apertura empieza ya y las ventas esperan a que la caja lo presente.
+        // apertura empieza ya y las ventas esperan a que la caja lo presente y un administrador lo apruebe.
         if (shift.status === 'open' && activateScheduledOpeningAudit(shift))
           message =
-            'Revisión de apertura terminada. Se activó el arqueo programado: la caja lo presenta antes de vender.';
+            'Revisión de apertura terminada. Se activó el arqueo programado: las ventas siguen en pausa hasta que la caja lo presente y un administrador lo apruebe.';
         ref = count.id;
         break;
       }
@@ -4728,13 +4728,13 @@ function applyCommandCore(
           request,
         ));
         // Aprobar el arqueo aprueba la apertura (E1-01). Como hacía "Autorizar apertura",
-        // un segundo arqueo programado empieza ya y las ventas esperan a que la caja lo presente.
+        // un segundo arqueo programado empieza ya y las ventas esperan a que la caja lo presente y un administrador lo apruebe.
         if (
           opening?.status === 'open' &&
           opening.blindOpening?.status === 'reviewed' &&
           activateScheduledOpeningAudit(opening)
         )
-          message = `${message} Se activó el arqueo programado: la caja lo presenta antes de vender.`;
+          message = `${message} Se activó el arqueo programado: las ventas siguen en pausa hasta que la caja lo presente y un administrador lo apruebe.`;
         break;
       }
       assert(

@@ -334,7 +334,7 @@ export function TurnReview({
       <p>
         El arqueo de apertura ya se aprobó. Solo falta terminar la revisión; no mueve inventario ni plata.
         {startsScheduledAudit &&
-          ' Hay un arqueo programado: al terminar empieza, y las ventas quedan en pausa hasta que la caja lo presente.'}
+          ' Hay un arqueo programado: al terminar empieza, y las ventas quedan en pausa hasta que la caja lo presente y un administrador lo apruebe.'}
       </p>
     </div>
   );
