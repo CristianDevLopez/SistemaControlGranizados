@@ -237,3 +237,27 @@ test('Acciones permite programar arqueo sorpresa sin interrumpir el turno actual
     fullPage: true,
   });
 });
+
+test('E1-05 Tolerancias y avisos ya no pide el umbral de media bolsa y se guarda sin tocar nada', async ({
+  page,
+  request,
+}) => {
+  await login(page);
+  await nav(page, 'Configuración');
+  await page.locator('.main-content').getByRole('button', { name: 'Inventario', exact: true }).click();
+  await page.getByRole('button', { name: 'Tolerancias y avisos', exact: true }).click();
+  const tolerance = page.getByLabel('Tolerancia de avisos de líquido (oz)', { exact: false });
+  await expect(tolerance).toHaveValue('40');
+  await expect(page.getByLabel('Umbral de media bolsa para aviso (oz)', { exact: false })).toHaveCount(0);
+  await tolerance
+    .locator('xpath=ancestor::form')
+    .getByRole('button', { name: 'Guardar', exact: true })
+    .click();
+  await expect
+    .poll(async () =>
+      (await snapshot(request)).state.requests.some(
+        (r: any) => r.status === 'pending' && r.change?.label === 'Configuración de inventario',
+      ),
+    )
+    .toBe(true);
+});

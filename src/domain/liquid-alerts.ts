@@ -342,6 +342,12 @@ export function resolveLiquidAlertWithReading(ctx: V4Context) {
   return { referenceId: request.id, message: 'Lectura aplicada al inventario.' };
 }
 
+// E1-05: "Falta líquido al abrir bolsa" (early_bag) ya no se crea. Suponía que la bolsa nueva se
+// abre con el tanque casi vacío; en la práctica se abre con unos 3 L y parte de cada bolsa queda
+// guardada para rellenar, así que saltaba casi siempre. El cálculo se conserva para cuando se rehaga
+// el análisis de líquidos. Los avisos viejos quedan como están y se siguen cerrando con anulaciones.
+const EARLY_BAG_ALERTS = false;
+
 export function processLiquidAlerts(ctx: LiquidAlertContext) {
   closeVoidedOpeningAlerts(ctx);
   const cycle = cycleId(ctx.state);
@@ -371,14 +377,16 @@ export function processLiquidAlerts(ctx: LiquidAlertContext) {
       .filter((b) => b.voidedAt && !ctx.before.bags.find((old) => old.id === b.id)?.voidedAt)
       .map((b) => b.flavorId),
   );
-  const candidates = correctedFlavors.size
-    ? ctx.state.bags.filter(
-        (b) =>
-          !b.voidedAt &&
-          correctedFlavors.has(b.flavorId) &&
-          b.openedAt >= (ctx.state.counts.find((c) => c.id === cycle)?.at ?? config.activatedAt!),
-      )
-    : addedBags;
+  const candidates = !EARLY_BAG_ALERTS
+    ? []
+    : correctedFlavors.size
+      ? ctx.state.bags.filter(
+          (b) =>
+            !b.voidedAt &&
+            correctedFlavors.has(b.flavorId) &&
+            b.openedAt >= (ctx.state.counts.find((c) => c.id === cycle)?.at ?? config.activatedAt!),
+        )
+      : addedBags;
   for (const bag of candidates) {
     if (bag.source === 'count' || bag.levelBefore !== 'below_minimum') continue;
     const flavor = ctx.state.flavors.find((item) => item.id === bag.flavorId);

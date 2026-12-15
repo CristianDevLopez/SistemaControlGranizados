@@ -944,16 +944,11 @@ export function TurnReview({
                       (item) => item.kind === 'Bolsa' && item.flavorId === flavor.id,
                     );
                     const sold = sales?.ouncesByFlavor.get(flavor.id) ?? 0;
-                    const opened = bags.reduce(
-                      (sum, item) => sum + (item.kind === 'Bolsa' ? (item.ounces ?? 0) : 0),
-                      0,
-                    );
+                    // E1-05: sin "Conviene pedir un arqueo de este sabor". Suponía que entre dos
+                    // aperturas se vende la bolsa entera, y parte de cada bolsa queda para rellenar.
                     return (
                       <p key={flavor.id}>
                         {flavor.name} · {bags.length} bolsas abiertas · {digits.format(sold)} oz vendidas.
-                        {bags.length >= 2 && opened > 0 && sold < opened / 2 && (
-                          <strong> Conviene pedir un arqueo de este sabor.</strong>
-                        )}
                       </p>
                     );
                   })}
