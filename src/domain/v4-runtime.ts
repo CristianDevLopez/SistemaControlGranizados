@@ -150,8 +150,13 @@ function updateCashLoss(ctx: V4Context, loss: Merma, quantity: number, notes: st
   const cashCost = loss.costBreakdown?.cash;
   if (cashCost) cashCost.quantity = quantity;
   loss.superseded = quantity === 0;
+  // Una pérdida cerrada como «No se puede recuperar» sigue cerrada mientras quede faltante.
   loss.state =
-    quantity <= loss.recoveries.reduce((sum, row) => sum + row.quantity, 0) ? 'reconciled' : 'open';
+    quantity <= loss.recoveries.reduce((sum, row) => sum + row.quantity, 0)
+      ? 'reconciled'
+      : loss.state === 'lost'
+        ? 'lost'
+        : 'open';
   loss.history.push({ by: ctx.actor.id, at: ctx.at, notes });
 }
 

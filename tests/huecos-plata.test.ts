@@ -156,3 +156,48 @@ it('Hueco 3: un gasto pagado de la caja y pendiente de aprobar no se resta dos v
   expect(inDrawer).toBe(state.shifts[0].base - 3000);
   expect(visibleClosingPreview(state, state.shifts[0]).expectedCash).toBe(inDrawer);
 });
+
+it.each([
+  [0, 1000, 'lost', false],
+  [1000, 0, 'reconciled', true],
+])(
+  'Hueco 2: un faltante cerrado como pérdida sigue como pérdida si la apertura lo confirma (sobrante en la apertura: %s)',
+  (openingSurplus, finalLoss, finalState, superseded) => {
+    let state = closeWithCash(ready(), (expected) => expected - 1000);
+    state = run(
+      state,
+      'v4',
+      {
+        action: 'closing_proposal',
+        shiftId: ids.shift,
+        adjust: false,
+        notes: 'No apareció',
+        recoverable: { cash: false },
+      },
+      other,
+    ).state;
+    expect(cashLosses(state).map((r) => [r.merma!.quantity, r.merma!.state])).toEqual([[1000, 'lost']]);
+    const before = structuredClone(state);
+    const openingId = crypto.randomUUID();
+    state.counts.push({
+      id: openingId,
+      kind: 'opening',
+      by: cashier.id,
+      at: NOW,
+      items: {},
+      expectedItems: {},
+      differences: {},
+      cash: 19000 + openingSurplus,
+      expectedCash: 19000,
+      difference: openingSurplus,
+      notes: '',
+    });
+    state.shifts[0].closingReview!.inventoryVerification = { status: 'verified', countId: openingId };
+    finishV4(before, state, cmd('review_blind_opening', {}, admin), admin, NOW);
+    const losses = cashLosses(state);
+    expect(losses).toHaveLength(1);
+    expect(losses[0].merma!.quantity).toBe(finalLoss);
+    expect(losses[0].merma!.state).toBe(finalState);
+    expect(losses[0].merma!.superseded).toBe(superseded);
+  },
+);
