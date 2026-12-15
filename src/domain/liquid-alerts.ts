@@ -256,6 +256,17 @@ export function resolveLiquidAlert(ctx: {
   request.liquidAlert.resolvedBy = ctx.actor.id;
 }
 
+// Movimientos que dejan un artículo en lo que se contó: arqueo, arqueo global, lectura y conteos de turno.
+const RECONCILED_BY_COUNT = new Set([
+  'audit_adjustment',
+  'global_adjustment',
+  'liquid_reading_adjustment',
+  'closing_adjustment',
+  'approved_employee_count',
+  'admin_count',
+  'v4_employee_count',
+]);
+
 export function resolveLiquidAlertWithReading(ctx: V4Context) {
   const { state, actor, command, at } = ctx;
   const p = command.payload;
@@ -277,7 +288,15 @@ export function resolveLiquidAlertWithReading(ctx: V4Context) {
   const flavorId = alert.flavorId;
   const liquid = 'liquid:' + flavorId;
   const sealed = 'sealed_bag:' + flavorId;
+  // Si después de la lectura otro conteo ya concilió este sabor, ese conteo manda: la lectura queda
+  // como dato y no se mueve nada que el conteo dejó cuadrado.
+  const reconciledAfter = (article: string, since: string) =>
+    state.stock.some(
+      (move) => move.article === article && move.at > since && RECONCILED_BY_COUNT.has(move.reason),
+    );
+  const remeasured = reconciledAfter(liquid, measurement.measuredAt);
   const openingIds: string[] = [];
+  let missingLeft = 0;
   let sealedCounted: number | undefined;
   let sealedExpected: number | undefined;
   if (needsSealedCount) {
@@ -307,9 +326,12 @@ export function resolveLiquidAlertWithReading(ctx: V4Context) {
         shift && openedAt > (state.settings[0].rehearsalBaseline?.at ?? ''),
         'La hora de la apertura debe pertenecer a un turno posterior al último arqueo.',
       );
+      // Revisión del PR #50: una apertura con hora anterior a un conteo posterior del líquido o de las
+      // bolsas lo descuadraría. En ese caso las bolsas que faltan quedan para el siguiente arqueo.
+      if (remeasured || reconciledAfter(sealed, openedAt)) missingLeft = missing;
       const ounces = netBagOunces(state);
       const movementContext = { ...ctx, at: openedAt };
-      for (let index = 0; index < missing; index++) {
+      for (let index = 0; index < missing - missingLeft; index++) {
         const id = eventId(command, 'liquid-alert-opening:' + index);
         openingIds.push(id);
         state.bags.push({
@@ -329,13 +351,7 @@ export function resolveLiquidAlertWithReading(ctx: V4Context) {
   }
   // Arreglo 1: se ajusta solo la diferencia a la hora de la lectura. Antes se comparaba con el saldo
   // al aprobar y se borraba lo vendido entre la lectura y la aprobación.
-  // Si después de la lectura otra medición ya ajustó este sabor, esa manda: la lectura queda como dato.
-  const remeasured = state.stock.some(
-    (move) =>
-      move.article === liquid &&
-      move.at > measurement.measuredAt &&
-      ['audit_adjustment', 'global_adjustment', 'liquid_reading_adjustment'].includes(move.reason),
-  );
+  // Si después de la lectura otra medición ya ajustó este sabor, no se ajusta (ver remeasured arriba).
   const adjustmentOunces = remeasured
     ? 0
     : measurement.ounces - (stockBalances(state, measurement.measuredAt)[liquid] ?? 0);
@@ -350,6 +366,8 @@ export function resolveLiquidAlertWithReading(ctx: V4Context) {
   const notes = [
     'Resuelto con lectura',
     ...(remeasured ? ['Sin ajuste: una medición posterior ya ajustó este sabor'] : []),
+    ...(missingLeft === 1 ? ['Falta 1 bolsa sellada: revisar en el siguiente arqueo'] : []),
+    ...(missingLeft > 1 ? [`Faltan ${missingLeft} bolsas selladas: revisar en el siguiente arqueo`] : []),
     ...(hasSurplus ? ['Revisar sobrante de bolsas en el siguiente arqueo'] : []),
   ].join(' · ');
   resolveLiquidAlert({ state, actor, at, requestId: request.id, notes });
