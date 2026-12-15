@@ -599,8 +599,10 @@ export function visibleClosingPreview(state: State, shift: Shift): VisibleClosin
     shift.openedAt ??
     shift.requestedAt;
   const orders = new Set(state.orders.filter((order) => order.shiftId === shift.id).map((order) => order.id));
+  // Hueco 3: cashExpected ya resta los gastos de caja pagados, aunque sigan pendientes de aprobar.
+  // Aquí solo se restan los pendientes que aún no salieron de la caja; si no, se restaban dos veces.
   const pending = expenses
-    .filter((item) => item.source === 'cash' && item.status === 'pending')
+    .filter((item) => item.source === 'cash' && item.status === 'pending' && !expensePaid(item))
     .reduce((sum, item) => sum + item.amount, 0);
   const cashExpenses = expenses
     .filter((item) => item.source === 'cash')

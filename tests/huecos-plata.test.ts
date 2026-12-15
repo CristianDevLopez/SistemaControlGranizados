@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import { finishV4 } from '../src/domain/v4-runtime.ts';
-import { closingPreview, countArticles } from '../src/domain/engine.ts';
+import { cashExpected, closingPreview, countArticles, visibleClosingPreview } from '../src/domain/engine.ts';
 import { defaultCandies } from '../src/domain/v4-catalog.ts';
 import type { State } from '../src/domain/types.ts';
 import { admin, cashier, cmd, fixture, ids, NOW, order, other, run } from './support/fixture.ts';
@@ -130,3 +130,29 @@ it.each([
     expect(cashLosses(state)).toHaveLength(1);
   },
 );
+
+it('Hueco 3: un gasto pagado de la caja y pendiente de aprobar no se resta dos veces en el cierre', () => {
+  let state = ready();
+  // Pasa cuando un admin hace de cajero y registra un gasto que pagó con plata de la caja del turno («Lo pagué yo»): ya salió del cajón,
+  // pero sigue pendiente de que otro admin lo apruebe.
+  state.shifts[0].cashierId = admin.id;
+  state = run(
+    state,
+    'expense',
+    {
+      source: 'cash',
+      paymentMode: 'own',
+      amount: 3000,
+      category: 'Cargue y descargue',
+      evidenceId: ids.photo,
+      supplier: 'Tienda',
+      notes: 'Hielo',
+    },
+    admin,
+  ).state;
+  const expense = state.expenses.at(-1)!;
+  expect(expense.status).toBe('pending');
+  const inDrawer = cashExpected(state, ids.shift);
+  expect(inDrawer).toBe(state.shifts[0].base - 3000);
+  expect(visibleClosingPreview(state, state.shifts[0]).expectedCash).toBe(inDrawer);
+});
