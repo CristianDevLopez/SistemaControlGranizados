@@ -176,7 +176,7 @@ Un destino es una ubicación del dinero y no una sucursal. Registrar una cuenta 
 
 1. Ingresa con tu usuario desde el equipo principal del local y abre **Turno y caja**.
 2. Si no hay turno activo, pulsa **Solicitar turno**.
-3. Un administrador conectado revisa la solicitud y pulsa **Autorizar apertura**, indicando la base inicial cuando corresponda.
+3. Un administrador conectado revisa la solicitud y pulsa **Autorizar turno**, indicando la base inicial cuando corresponda.
 4. Con el turno abierto, el responsable pulsa **Contar apertura**, completa la lista de chequeo y registra efectivo y artículos físicos.
 5. Pulsa **Registrar conteo** y comprueba que el turno corresponde a tu usuario.
 

@@ -2720,7 +2720,7 @@ function applyCommandCore(
         const count = required(openingReviewCount(state, shift), 'Conteo de apertura');
         assert(
           !shift.operationsReview?.countResolutions?.[count.id] || opening.reviewReason !== 'audit',
-          'El inventario del arqueo ya fue aprobado. Autoriza la apertura con una nota.',
+          'El inventario del arqueo ya fue aprobado. Usa "Terminar revisión de apertura" con una nota.',
         );
         const previous = previousShiftForOpening(state, shift);
         const prior = state.counts.find(

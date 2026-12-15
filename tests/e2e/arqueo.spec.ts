@@ -720,7 +720,9 @@ test('E1-02 termina la revisión de una apertura que un arqueo aprobado ya resol
   await page.getByRole('button', { name: /^Ver turno/ }).click();
   await expect(page.getByText('Apertura sin terminar')).toBeVisible();
   // Antes este botón seguía visible y respondía "La apertura ya fue autorizada".
-  await expect(page.getByRole('button', { name: 'Autorizar apertura', exact: true })).toHaveCount(0);
+  await expect(
+    page.getByRole('button', { name: 'Dejar vender sin ajustar inventario', exact: true }),
+  ).toHaveCount(0);
   await page.getByRole('button', { name: 'Terminar revisión de apertura', exact: true }).click();
   const dialog = page.getByRole('dialog').last();
   await dialog.getByLabel('Nota').fill('El arqueo de apertura ya se aprobó en Revisiones.');
@@ -736,4 +738,24 @@ test('E1-02 termina la revisión de una apertura que un arqueo aprobado ya resol
     (item: { status: string }) => item.status === 'open',
   );
   expect(shift.blindOpening).toMatchObject({ status: 'reviewed', review: { by: admin.id } });
+});
+
+test('E1-07 el botón que abre el turno y pide la base se llama "Autorizar turno"', async ({
+  page,
+  request,
+}) => {
+  await request.post(server + '/reset', { data: { emptyCash: true, v4: true } });
+  await command(request, 'request_shift', {}, cashier);
+  await enterAdmin(page);
+  await nav(page, 'Revisiones');
+  await expect(page.getByRole('button', { name: 'Autorizar turno', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Autorizar apertura', exact: true })).toHaveCount(0);
+  await nav(page, 'Turno y caja');
+  await page.getByRole('button', { name: 'Autorizar turno', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Autorizar turno', exact: true });
+  await expect(dialog).toBeVisible();
+  await dialog.getByLabel('Base inicial', { exact: false }).fill('12.000');
+  await dialog.getByRole('button', { name: 'Guardar', exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Autorizar turno', exact: true })).toHaveCount(0);
 });

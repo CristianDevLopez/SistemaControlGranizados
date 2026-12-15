@@ -646,7 +646,7 @@ function EmployeeCash() {
                   app.toast(
                     sharedRegister
                       ? result.message
-                      : 'Solicitud enviada. Un administrador debe autorizar la apertura.',
+                      : 'Solicitud enviada. Un administrador debe autorizar el turno.',
                   );
                 } catch (e) {
                   setError((e as Error).message);
@@ -1180,7 +1180,7 @@ function AdminCash() {
                     }
                   >
                     <ShieldCheck size={17} />
-                    Autorizar apertura
+                    Autorizar turno
                   </button>
                 )}
                 {active.status === 'requested' && !active.blindOpening?.depth && !app.online && owns && (

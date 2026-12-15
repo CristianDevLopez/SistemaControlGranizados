@@ -1021,14 +1021,14 @@ export function TurnReview({
                             className="button secondary"
                             onClick={() =>
                               setAction({
-                                title: 'Autorizar apertura',
+                                title: 'Dejar vender sin ajustar inventario',
                                 command: 'review_blind_opening',
                                 payload: { shiftId: shift.id, action: 'authorize' },
                                 fields: [note],
                               })
                             }
                           >
-                            Autorizar apertura
+                            Dejar vender sin ajustar inventario
                           </button>
                         )}
                         {shift.status === 'open' && (
