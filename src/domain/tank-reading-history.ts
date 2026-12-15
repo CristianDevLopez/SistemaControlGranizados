@@ -11,6 +11,7 @@ type ReadingRow = {
   source: string;
   bagLevel?: number;
   bagOunces?: number;
+  previousBagEmpty?: boolean;
   expectedOunces: number;
   differenceOunces: number;
 };
@@ -70,6 +71,7 @@ export function tankReadingHistory(state: State): ReadingRow[] {
       at: bag.openedAt,
       reading,
       source: 'Antes de abrir bolsa',
+      previousBagEmpty: bag.previousBagEmpty,
       expectedOunces,
       differenceOunces: reading.ounces - expectedOunces,
     });

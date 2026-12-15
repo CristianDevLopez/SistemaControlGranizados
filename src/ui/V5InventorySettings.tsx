@@ -156,6 +156,12 @@ export function V5InventorySettings({
                   value: config.candyAlertsEnabled ?? false,
                 },
                 {
+                  name: 'askPreviousBagEmpty',
+                  label: 'Al abrir bolsa, preguntar si la anterior quedó vacía (para calibrar)',
+                  type: 'checkbox',
+                  value: config.askPreviousBagEmpty ?? false,
+                },
+                {
                   name: 'morningReadingsEnabled',
                   label: 'Pedir lectura de tanques en la apertura',
                   type: 'checkbox',

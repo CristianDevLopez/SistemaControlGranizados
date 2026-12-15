@@ -5230,6 +5230,12 @@ function applyCommandCore(
           !!reading || ['below_minimum', 'above_minimum', 'near_half'].includes(p.levelBefore),
           'Indica cómo está el tanque antes de echar la bolsa.',
         );
+      // E1-06: "¿La bolsa anterior quedó vacía?" se guarda solo como dato. Abrir la bolsa sigue
+      // dando por terminada la anterior, sea cual sea la respuesta.
+      assert(
+        p.previousBagEmpty === undefined || ['yes', 'no'].includes(p.previousBagEmpty),
+        'Indica si la bolsa anterior quedó vacía.',
+      );
       const flavor = required(
         state.flavors.find((x) => x.id === p.flavorId),
         'Sabor',
@@ -5270,6 +5276,7 @@ function applyCommandCore(
           : ['below_minimum', 'above_minimum', 'near_half'].includes(p.levelBefore)
             ? p.levelBefore
             : 'unknown',
+        ...(p.previousBagEmpty === undefined ? {} : { previousBagEmpty: p.previousBagEmpty === 'yes' }),
         ounces,
         openedAt: at,
         shiftId,

@@ -1,6 +1,7 @@
 import { test, expect, type Page, type APIRequestContext } from '@playwright/test';
 import { admin, other, ids, cmd } from '../support/fixture.ts';
 import type { CommandType } from '../../src/domain/types.ts';
+import { machines } from '../../src/domain/v5-inventory.ts';
 const gateway = 'http://127.0.0.1:5180/dexter';
 const headers = {
   authorization: 'Bearer ' + admin.id,
@@ -260,4 +261,75 @@ test('E1-05 Tolerancias y avisos ya no pide el umbral de media bolsa y se guarda
       ),
     )
     .toBe(true);
+});
+
+test('E1-06 con el interruptor prendido, abrir bolsa pregunta si la anterior quedó vacía', async ({
+  page,
+  request,
+}) => {
+  test.setTimeout(90000);
+  const rows = machines((await snapshot(request)).state).map((m) => ({ ...m, marks: [1.5, 3, 4.5, 6] }));
+  await approve(request, await execute(request, 'v4', { action: 'inventory_configure', machines: rows }));
+  await execute(request, 'open_bag', {
+    flavorId: ids.flavor,
+    machineId: rows.find((m) => m.flavorId === ids.flavor)!.id,
+    machineZone: 'below_minimum',
+    schemaVersion: 6,
+  });
+  await login(page);
+  const dialog = page.getByRole('dialog');
+  const question = dialog.getByLabel('¿La bolsa anterior quedó vacía?', { exact: false });
+  const level = dialog.getByLabel('¿Cómo está el tanque antes de echarla?', { exact: false });
+
+  // Apagado, como viene: no se pregunta.
+  await nav(page, 'Inventario');
+  await page.getByRole('button', { name: 'Abrir bolsa de líquido', exact: true }).click();
+  await dialog.getByLabel('Sabor', { exact: false }).selectOption(ids.flavor);
+  await expect(level).toBeVisible();
+  await expect(question).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+
+  // Se prende en Configuración › Inventario › Tolerancias y avisos, con aprobación de otro admin.
+  await nav(page, 'Configuración');
+  await page.locator('.main-content').getByRole('button', { name: 'Inventario', exact: true }).click();
+  await page.getByRole('button', { name: 'Tolerancias y avisos', exact: true }).click();
+  const toggle = page.getByLabel('Al abrir bolsa, preguntar si la anterior quedó vacía', { exact: false });
+  await expect(toggle).not.toBeChecked();
+  await toggle.check();
+  // Sin E1-05, el umbral de media bolsa trae 101,442068 y el campo solo acepta un decimal, así que
+  // el navegador no deja guardar. E1-05 quita ese campo; mientras tanto se corrige a mano.
+  const halfBag = page.getByLabel('Umbral de media bolsa para aviso (oz)', { exact: false });
+  if (await halfBag.count()) await halfBag.fill('101.4');
+  await toggle.locator('xpath=ancestor::form').getByRole('button', { name: 'Guardar', exact: true }).click();
+  let proposalId = '';
+  await expect
+    .poll(async () => {
+      const s = await snapshot(request);
+      proposalId =
+        s.state.requests.find(
+          (r: any) => r.status === 'pending' && r.change?.command?.payload?.askPreviousBagEmpty === true,
+        )?.id ?? '';
+      return proposalId;
+    })
+    .not.toBe('');
+  await approve(request, { referenceId: proposalId });
+  await page.reload();
+
+  await nav(page, 'Inventario');
+  await page.getByRole('button', { name: 'Abrir bolsa de líquido', exact: true }).click();
+  await dialog.getByLabel('Sabor', { exact: false }).selectOption(ids.flavor);
+  await level.selectOption('below_minimum');
+  await question.selectOption('no');
+  await dialog.getByRole('button', { name: 'Registrar', exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect
+    .poll(async () => {
+      // El servidor no devuelve las bolsas en orden de hora: se toma la más reciente.
+      const bag = (await snapshot(request)).state.bags
+        .toSorted((a: any, b: any) => a.openedAt.localeCompare(b.openedAt))
+        .at(-1);
+      return [bag?.tankReading?.liters, bag?.previousBagEmpty];
+    })
+    .toEqual([0.75, false]);
 });
