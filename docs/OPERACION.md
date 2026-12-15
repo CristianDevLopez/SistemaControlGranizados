@@ -11,7 +11,7 @@
 
 ### Arqueos V64-09
 
-**Turno y caja → Acciones → Arqueo** e **Inventario → Arqueo** abren el mismo formulario para administradores. Se puede contar con o sin turno, programar una sorpresa para una hora de hoy o pedir el conteo del próximo cierre o apertura. En Revisiones → Inventario se conserva el corte, el conteo y la decisión de un administrador distinto de quienes programaron o contaron.
+**Turno y caja → Acciones → Arqueo** e **Inventario → Arqueo** abren el mismo formulario para administradores. Se puede contar con o sin turno, programar una sorpresa para una hora de hoy o pedir el conteo del próximo cierre o apertura. En Revisiones → Inventario se conserva el corte, el conteo y la decisión de un administrador distinto de quien contó. Quien lo programó puede revisarlo si no contó.
 
 Para un arqueo global pendiente, **Revisiones → Inventario → Revisar arqueo** abre el conteo original, lo esperado y la columna **Conteo del admin**. El revisor puede corregir cantidades y confirmar con o sin ajuste de inventario. Ambas decisiones conservan el original y el motivo. Aprobar el arqueo no cambia la referencia de inventario: se propone en **Configuración → Inventario → Referencia de inventario** y se aplica cuando otro administrador aprueba la propuesta. **Ver arqueo** abre el detalle en modo consulta.
 

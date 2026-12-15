@@ -195,7 +195,9 @@ test('el admin inicia el arqueo completo, el cajero cuenta a ciegas y el admin r
     const review = page
       .locator('.request-card')
       .filter({ has: page.getByRole('heading', { name: 'Arqueo por aprobar', exact: true }) });
-    await expect(review).toContainText('Debe revisarla otro admin');
+    // E1-03: el admin programó el arqueo pero lo contó el cajero, así que puede revisarlo.
+    await expect(review).not.toContainText('Debe revisarla otro admin');
+    await expect(review.getByRole('button', { name: 'Rechazar', exact: true })).toBeVisible();
     await expect(review).toContainText('Corte del conteo');
     const cashRow = review
       .getByRole('row')
@@ -758,4 +760,48 @@ test('E1-07 el botón que abre el turno y pide la base se llama "Autorizar turno
   await dialog.getByRole('button', { name: 'Guardar', exact: true }).click();
   await expect(dialog).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Autorizar turno', exact: true })).toHaveCount(0);
+});
+
+test('E1-03 quien programó el arqueo lo puede revisar si lo contó el cajero', async ({ page, request }) => {
+  await request.post(server + '/reset', { data: { v4: true } });
+  expect(
+    (
+      await command(request, 'start_audit', {
+        when: 'in_shift',
+        scope: 'custom',
+        shiftId: ids.shift,
+        cash: false,
+        items: ['coronita'],
+      })
+    ).status,
+  ).toBe('accepted');
+  const active = (await snapshot(request)).state.settings[0].auditRequest;
+  expect(
+    (
+      await command(
+        request,
+        'v4',
+        {
+          action: 'submit_audit',
+          auditId: active.id,
+          shiftId: active.shiftId,
+          attempt: 1,
+          items: { coronita: 0 },
+        },
+        cashier,
+      )
+    ).status,
+  ).toBe('accepted');
+  await enterAdmin(page);
+  await nav(page, 'Revisiones');
+  await page
+    .getByLabel('Categorías de revisión')
+    .getByRole('button', { name: /^Inventario ·/ })
+    .click();
+  const review = page
+    .locator('.request-card')
+    .filter({ has: page.getByRole('heading', { name: 'Arqueo por aprobar', exact: true }) });
+  await expect(review).toBeVisible();
+  await expect(review.getByText('Debe revisarla otro admin', { exact: true })).toHaveCount(0);
+  await expect(review.getByRole('button', { name: 'Rechazar', exact: true })).toBeVisible();
 });
