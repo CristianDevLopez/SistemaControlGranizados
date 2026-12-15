@@ -23,6 +23,7 @@ import {
 } from '../domain/engine.ts';
 import { isSale } from '../domain/payment-methods.ts';
 import { hasPermission, isShiftCashier, shiftBlocksSales } from '../domain/access.ts';
+import { shiftCancelBlocker } from '../domain/cancel-shift.ts';
 import { hasPosteriorClosingReview, inRehearsalPeriod } from '../domain/closing-archive.ts';
 import { transferAccountName } from './payment-labels.ts';
 import type { ClosingCountMode, ClosingPreview, CommandType, Shift } from '../domain/types.ts';
@@ -1181,6 +1182,29 @@ function AdminCash() {
                   >
                     <ShieldCheck size={17} />
                     Autorizar turno
+                  </button>
+                )}
+                {cashTab === 'current' && admin && !shiftCancelBlocker(state, active) && (
+                  <button
+                    className="button secondary"
+                    disabled={!app.online}
+                    onClick={() =>
+                      setForm({
+                        title: 'Anular turno',
+                        type: 'v4',
+                        extra: { action: 'cancel_shift', shiftId: active.id },
+                        fields: [
+                          {
+                            name: 'notes',
+                            label: 'Motivo. El turno queda como si nunca se hubiera abierto.',
+                            type: 'textarea',
+                            required: true,
+                          },
+                        ],
+                      })
+                    }
+                  >
+                    Anular turno
                   </button>
                 )}
                 {active.status === 'requested' && !active.blindOpening?.depth && !app.online && owns && (

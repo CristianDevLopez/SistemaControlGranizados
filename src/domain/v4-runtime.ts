@@ -21,6 +21,7 @@ import { coverTurnShortage, currentMerma, inLossPeriod } from './mermas.ts';
 import { closingProposal, resolveClosing, postClosingReview } from './v4-closing.ts';
 import { processLiquidAlerts, resolveLiquidAlert, resolveLiquidAlertWithReading } from './liquid-alerts.ts';
 import { applyOpeningVoid } from './opening-void.ts';
+import { cancelShift } from './cancel-shift.ts';
 import {
   applyExpenseCorrection,
   compensatePurchaseStock,
@@ -774,6 +775,7 @@ export function applyV4(ctx: V4Context): {
   const { state, command, actor, at } = ctx;
   const p = command.payload as Record<string, any>;
   assert(actor.online, 'Esta operación requiere conexión.', 'ONLINE_REQUIRED');
+  if (p.action === 'cancel_shift') return cancelShift(ctx);
   if (['recipe_matrix', 'inventory_configure'].includes(p.action) && p.effectiveOn) {
     assert(actor.role === 'admin', 'Esta operación requiere un administrador.', 'FORBIDDEN');
     assert(/^\d{4}-\d{2}-\d{2}$/.test(p.effectiveOn), 'Fecha de vigencia inválida.');

@@ -19,6 +19,7 @@ function countsAwaitingReview(state: State) {
       pending.add(request.referenceId);
 
   for (const shift of state.shifts) {
+    if (shift.status === 'rejected') continue;
     const opening = shift.blindOpening;
     if (opening && ['recount', 'review', 'audit', 'authorized'].includes(opening.status)) {
       for (const id of [...(opening.countIds ?? []), ...(opening.auditCountIds ?? [])]) pending.add(id);

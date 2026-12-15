@@ -12,6 +12,7 @@ export function rehearsalShift(state: State, shift: Shift): boolean {
 }
 
 export function shiftReviewPending(shift: Shift) {
+  if (shift.status === 'rejected') return false;
   return (
     shift.status === 'requested' ||
     shift.v4Reviews?.at(-1)?.status === 'pending' ||

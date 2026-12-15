@@ -27,6 +27,9 @@ export function effectiveCounts(state: State): Count[] {
     else audited.add(batch);
   }
   for (const shift of state.shifts) {
+    // Un turno anulado no deja conteos válidos.
+    if (shift.status === 'rejected')
+      for (const count of state.counts) if (count.shiftId === shift.id) superseded.add(count.id);
     for (const attempts of [shift.blindOpening?.countIds, shift.blindClosing?.countIds])
       attempts?.slice(0, -1).forEach((id) => superseded.add(id));
 

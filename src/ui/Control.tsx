@@ -6,6 +6,7 @@ import { ProfitMovements } from './ProfitDistributions.tsx';
 import { PayrollApproval } from './Payroll.tsx';
 import { reviewInbox } from '../domain/review-inbox.ts';
 import { archivedShiftReview } from '../domain/closing-archive.ts';
+import { shiftCancelBlocker } from '../domain/cancel-shift.ts';
 import { OpeningVoidReview } from './OpeningVoids.tsx';
 import { ReportedLossTime } from './ReportLoss.tsx';
 import { liquidAlertLabels } from './LiquidAlerts.tsx';
@@ -918,6 +919,29 @@ function LegacyControl({
                             {isMine && shift.v4Reviews?.at(-1)?.status === 'pending'
                               ? 'Aprobar propuesta'
                               : 'Revisar turno'}
+                          </button>
+                        )}
+                        {actor.role === 'admin' && !shiftCancelBlocker(state, shift) && (
+                          <button
+                            className="button small secondary"
+                            disabled={!app.online}
+                            onClick={() =>
+                              setAction({
+                                title: 'Anular turno',
+                                command: 'v4',
+                                payload: { action: 'cancel_shift', shiftId: shift.id },
+                                fields: [
+                                  {
+                                    name: 'notes',
+                                    label: 'Motivo. El turno queda como si nunca se hubiera abierto.',
+                                    type: 'textarea',
+                                    required: true,
+                                  },
+                                ],
+                              })
+                            }
+                          >
+                            Anular turno
                           </button>
                         )}
                         <TurnCorrectionButton shift={shift} />

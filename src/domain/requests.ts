@@ -64,6 +64,7 @@ export type InboxEntry = {
 );
 
 export function shiftRequestLabel(shift: Shift) {
+  if (shift.cancellation) return 'Turno anulado';
   if (shift.status === 'requested') return 'Solicitud de apertura de turno';
   if (shift.closingReview?.status === 'returned') return 'Cuadre devuelto a caja';
   if (shift.closingReview?.status === 'approved') return 'Cuadre aprobado';

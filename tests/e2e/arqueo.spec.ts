@@ -762,6 +762,26 @@ test('E1-07 el botón que abre el turno y pide la base se llama "Autorizar turno
   await expect(page.getByRole('button', { name: 'Autorizar turno', exact: true })).toHaveCount(0);
 });
 
+test('un admin anula una solicitud de turno equivocada y se puede pedir otra', async ({ page, request }) => {
+  await request.post(server + '/reset', { data: { emptyCash: true, v4: true } });
+  await command(request, 'request_shift', {}, cashier);
+  await enterAdmin(page);
+  await nav(page, 'Turno y caja');
+  await page.getByRole('button', { name: 'Anular turno', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Anular turno', exact: true });
+  await dialog.getByLabel('Motivo', { exact: false }).fill('Lo pidió la persona equivocada');
+  await dialog.getByRole('button', { name: 'Guardar', exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Autorizar turno', exact: true })).toHaveCount(0);
+  const snapshot = await request.get(server + '/dexter/snapshot', { headers: headers(admin) });
+  const shifts = (await snapshot.json()).state.shifts as { status: string; rejectionNotes?: string }[];
+  expect(shifts.at(-1)).toMatchObject({
+    status: 'rejected',
+    rejectionNotes: 'Turno anulado: Lo pidió la persona equivocada',
+  });
+  expect((await command(request, 'request_shift', {}, cashier)).status).toBe('accepted');
+});
+
 test('E1-03 quien programó el arqueo lo puede revisar si lo contó el cajero', async ({ page, request }) => {
   await request.post(server + '/reset', { data: { v4: true } });
   expect(
