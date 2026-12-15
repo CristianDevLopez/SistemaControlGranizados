@@ -208,14 +208,9 @@ export function closingProposal(ctx: V4Context) {
   }
   state.counts.push(proposal.count);
   if (proposal.adjust) countMermas(ctx, proposal.count, id, false, proposal.recoverable);
-  else if (
-    proposal.count.difference &&
-    proposal.count.difference < 0 &&
-    state.expenses.some(
-      (expense) => expense.shiftId === shift.id && expense.source === 'cash' && expense.status === 'rejected',
-    )
-  )
-    countMermas(ctx, { ...proposal.count, differences: {} }, id, false, proposal.recoverable);
+  // Hueco 2: el faltante de efectivo no depende de verificar el inventario. Se registra al confirmar
+  // el cierre; la verificación de la apertura solo lo recalcula (v4-runtime, finishV4).
+  else countMermas(ctx, { ...proposal.count, differences: {} }, id, false, proposal.recoverable);
   proposal.stockIds = state.stock.filter((m) => !oldStock.has(m.id)).map((m) => m.id);
   proposal.orderIds = state.orders.filter((o) => !oldOrders.has(o.id)).map((o) => o.id);
   proposal.paymentIds = state.payments.filter((x) => !oldPayments.has(x.id)).map((x) => x.id);

@@ -638,7 +638,8 @@ export function V4Closing({
             )}
           </div>
           <p>
-            Sin ajustar inventario, las diferencias quedan por verificar en el próximo arqueo de apertura.
+            Sin ajustar inventario, las diferencias de inventario quedan por verificar en el próximo arqueo de
+            apertura. El faltante de efectivo se registra de una vez.
           </p>
           {[
             [

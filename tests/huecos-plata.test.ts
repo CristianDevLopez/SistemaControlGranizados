@@ -1,8 +1,9 @@
 import { expect, it } from 'vitest';
+import { finishV4 } from '../src/domain/v4-runtime.ts';
 import { closingPreview, countArticles } from '../src/domain/engine.ts';
 import { defaultCandies } from '../src/domain/v4-catalog.ts';
 import type { State } from '../src/domain/types.ts';
-import { admin, fixture, ids, order, other, run } from './support/fixture.ts';
+import { admin, cashier, cmd, fixture, ids, NOW, order, other, run } from './support/fixture.ts';
 
 // Tres huecos de plata encontrados en el mapa del núcleo (14-dic).
 
@@ -77,3 +78,55 @@ it('Hueco 1: «Cambiar medio de pago» en la revisión del cierre queda pendient
   expect(approved.payments.find((p) => p.orderId === created.order.id)?.method).toBe('transfer');
   expect(cashLosses(approved)).toHaveLength(0);
 });
+
+it('Hueco 2: «Confirmar sin ajustar inventario» registra el faltante de efectivo de una vez', () => {
+  let state = closeWithCash(ready(), (expected) => expected - 1000);
+  state = run(
+    state,
+    'v4',
+    { action: 'closing_proposal', shiftId: ids.shift, adjust: false, notes: 'Verificar en la apertura' },
+    other,
+  ).state;
+  expect(state.shifts[0].closingReview?.inventoryVerification?.status).toBe('pending');
+  expect(cashLosses(state).map((r) => [r.merma!.type, r.merma!.quantity])).toEqual([['Efectivo', 1000]]);
+});
+
+it.each([
+  [0, 1000],
+  [1000, 0],
+])(
+  'Hueco 2: la verificación de la apertura recalcula el faltante sin duplicarlo (sobrante en la apertura: %s)',
+  (openingSurplus, finalLoss) => {
+    let state = closeWithCash(ready(), (expected) => expected - 1000);
+    state = run(
+      state,
+      'v4',
+      { action: 'closing_proposal', shiftId: ids.shift, adjust: false, notes: 'Verificar en la apertura' },
+      other,
+    ).state;
+    const before = structuredClone(state);
+    const openingId = crypto.randomUUID();
+    state.counts.push({
+      id: openingId,
+      kind: 'opening',
+      by: cashier.id,
+      at: NOW,
+      items: {},
+      expectedItems: {},
+      differences: {},
+      cash: 19000 + openingSurplus,
+      expectedCash: 19000,
+      difference: openingSurplus,
+      notes: '',
+    });
+    state.shifts[0].closingReview!.inventoryVerification = { status: 'verified', countId: openingId };
+    finishV4(before, state, cmd('review_blind_opening', {}, admin), admin, NOW);
+    const losses = cashLosses(state);
+    expect(losses).toHaveLength(1);
+    expect(losses[0].merma!.quantity).toBe(finalLoss);
+    expect(losses[0].merma!.superseded).toBe(finalLoss === 0);
+    // Una segunda pasada no vuelve a contarlo.
+    finishV4(structuredClone(state), state, cmd('review_blind_opening', {}, admin), admin, NOW);
+    expect(cashLosses(state)).toHaveLength(1);
+  },
+);

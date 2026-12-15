@@ -446,6 +446,20 @@ export function finishV4(before: State, state: State, command: Command, actor: A
           : (opening.differences?.[article] ?? delta),
       ]),
     );
+    const cashLoss = state.requests.find(
+      (r) => r.merma?.sourceId === proposal.id && r.merma.article === 'cash' && !r.merma.superseded,
+    )?.merma;
+    if (cashLoss) {
+      // Hueco 2: el faltante ya quedó registrado al confirmar el cierre. Se recalcula con lo que
+      // encontró la apertura, sin crear otra pérdida.
+      updateCashLoss(
+        ctx,
+        cashLoss,
+        Math.max(0, -(verified.difference ?? 0)),
+        'Recalculada con el conteo de apertura',
+      );
+      verified.difference = 0;
+    }
     countMermas(ctx, verified, proposal.id, true, proposal.recoverable);
   }
   for (const transfer of state.transfers) {
