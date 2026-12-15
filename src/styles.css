@@ -3681,3 +3681,8 @@ td > .flavor-photo-badge {
     justify-content: flex-end;
   }
 }
+
+/* PIN como texto con puntos: el navegador no lo trata como contraseña y no ofrece guardarlo. */
+.secret {
+  -webkit-text-security: disc;
+}
