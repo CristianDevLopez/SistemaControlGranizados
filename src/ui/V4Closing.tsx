@@ -658,7 +658,7 @@ export function V4Closing({
             ],
             [
               'Cambiar medio de pago',
-              'Corrige la cuenta que recibió el cobro y el efectivo esperado. Verifica primero el ingreso.',
+              'Corrige la cuenta que recibió el cobro y el efectivo esperado. Verifica primero el ingreso. Requiere otro administrador.',
             ],
           ].map(([label, text]) => (
             <p key={label}>

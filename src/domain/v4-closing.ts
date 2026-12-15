@@ -644,6 +644,9 @@ export function applyClosingCorrections(
           proposal.expected.cash +=
             (c.method === 'cash' ? payment.amount : 0) - (oldCash ? payment.amount : 0);
         }
+        // Hueco 1: cambiar el medio de pago cambia el efectivo esperado; lo aprueba otro admin,
+        // como las demás correcciones del cierre.
+        proposal.status = 'pending';
       }
       order.version++;
     } else assert(c.kind === 'note', 'Corrección desconocida.');

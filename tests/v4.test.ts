@@ -516,11 +516,26 @@ it('un cambio a transferencia requiere verificar el ingreso y conserva el conteo
     ],
   };
   expect(() => run(s, 'v4', payload, admin)).toThrow('Verifica el ingreso');
-  const corrected = run(
+  // Cambiar el medio de pago cambia el efectivo esperado: queda pendiente de otro admin.
+  const staged = run(
     s,
     'v4',
     { ...payload, corrections: [{ ...payload.corrections[0], verified: true }] },
     admin,
+  ).state;
+  expect(staged.payments[0].method ?? 'cash').toBe('cash');
+  expect(staged.shifts[0].v4Reviews?.[0].status).toBe('pending');
+  const corrected = run(
+    staged,
+    'v4',
+    {
+      action: 'closing_resolve',
+      shiftId: ids.shift,
+      proposalId: staged.shifts[0].v4Reviews![0].id,
+      approve: true,
+      notes: 'Ingreso visto en la cuenta',
+    },
+    other,
   ).state;
   expect(corrected.payments[0].method).toBe('transfer');
   expect(corrected.shifts[0].v4Reviews?.[0].count.cash).toBe(
