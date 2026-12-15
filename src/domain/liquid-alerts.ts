@@ -58,11 +58,14 @@ export function readingForLiquidAlert(
   const zone = openBagFractions.indexOf(bagLevel);
   const bagUncertainty = zone <= 0 ? 0 : (openBagFractions[zone] - openBagFractions[zone - 1]) / 2;
   const ounces = rounded(tanks.reduce((sum, reading) => sum + reading.ounces, bagOunces));
-  const expectedOunces = stockBalances(state)['liquid:' + flavorId] ?? 0;
+  // Arreglo 1: lo esperado es lo que la app creía a la hora de la lectura, no a la hora de revisarla.
+  // Con la lectura de la mañana revisada más tarde, lo vendido después no entra en la diferencia.
+  const readAt = morning ? (morning.cutoffAt ?? morning.at) : measuredAt;
+  const expectedOunces = stockBalances(state, readAt)['liquid:' + flavorId] ?? 0;
   const differenceOunces = ounces - expectedOunces;
   return {
     tanks,
-    measuredAt: morning ? (morning.cutoffAt ?? morning.at) : measuredAt,
+    measuredAt: readAt,
     morningCountId: morning?.id,
     bagLevel,
     bagOunces,
@@ -324,8 +327,19 @@ export function resolveLiquidAlertWithReading(ctx: V4Context) {
       }
     }
   }
-  const adjustmentOunces = measurement.ounces - (stockBalances(state)[liquid] ?? 0);
-  v4Move(ctx, liquid, adjustmentOunces, 'liquid_reading_adjustment', request.id);
+  // Arreglo 1: se ajusta solo la diferencia a la hora de la lectura. Antes se comparaba con el saldo
+  // al aprobar y se borraba lo vendido entre la lectura y la aprobación.
+  // Si después de la lectura otra medición ya ajustó este sabor, esa manda: la lectura queda como dato.
+  const remeasured = state.stock.some(
+    (move) =>
+      move.article === liquid &&
+      move.at > measurement.measuredAt &&
+      ['audit_adjustment', 'global_adjustment', 'liquid_reading_adjustment'].includes(move.reason),
+  );
+  const adjustmentOunces = remeasured
+    ? 0
+    : measurement.ounces - (stockBalances(state, measurement.measuredAt)[liquid] ?? 0);
+  if (!remeasured) v4Move(ctx, liquid, adjustmentOunces, 'liquid_reading_adjustment', request.id);
   alert.reading = {
     ...measurement,
     adjustmentOunces,
@@ -333,9 +347,11 @@ export function resolveLiquidAlertWithReading(ctx: V4Context) {
   };
   const hasSurplus =
     sealedCounted !== undefined && sealedExpected !== undefined && sealedCounted > sealedExpected;
-  const notes = hasSurplus
-    ? 'Resuelto con lectura · Revisar sobrante de bolsas en el siguiente arqueo'
-    : 'Resuelto con lectura';
+  const notes = [
+    'Resuelto con lectura',
+    ...(remeasured ? ['Sin ajuste: una medición posterior ya ajustó este sabor'] : []),
+    ...(hasSurplus ? ['Revisar sobrante de bolsas en el siguiente arqueo'] : []),
+  ].join(' · ');
   resolveLiquidAlert({ state, actor, at, requestId: request.id, notes });
   for (const notice of state.notifications.filter((item) => item.referenceId === request.id))
     notice.resolved = { by: actor.name, at, outcome: 'Resuelto con lectura', eventId: command.id };
