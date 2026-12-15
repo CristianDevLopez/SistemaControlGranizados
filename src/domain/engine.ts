@@ -2218,6 +2218,23 @@ function applyCommandCore(
         break;
       }
       admin(actor);
+      if (p.cancelActive === true) {
+        // Quien inició o programó un arqueo lo puede quitar mientras nadie lo haya contado.
+        // Mientras está activo, la caja no vende por la app.
+        const request = settings.auditRequest;
+        assert(
+          settings.auditId && request?.scope && p.auditId === settings.auditId,
+          'El arqueo cambió o ya fue contado. Actualiza.',
+        );
+        assert(!request.opening, 'El arqueo de apertura se resuelve desde la apertura del turno.');
+        assert(request.by === actor.id, 'Solo quien inició el arqueo puede quitarlo.', 'FORBIDDEN');
+        assert(!request.attempts?.length, 'El arqueo ya tiene un conteo. Revísalo en Revisiones.');
+        ref = settings.auditId;
+        delete settings.auditRequest;
+        delete settings.auditId;
+        message = 'Arqueo quitado. La caja vuelve a vender normal.';
+        break;
+      }
       if (p.scope !== undefined || p.expectedScheduleId !== undefined) {
         const when = p.when;
         assert(

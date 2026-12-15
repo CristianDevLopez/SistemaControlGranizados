@@ -47,6 +47,7 @@ export function AuditLauncher({ inventory = false }: { inventory?: boolean }) {
       {inventory && (
         <small id="inventory-action-audit">Inicia o programa un conteo de caja e inventario.</small>
       )}
+      {!inventory && <ActiveAudit />}
       {!inventory && <ScheduledAudits onEdit={setEdit} />}
       {(mode === 'setup' || edit) && (
         <AuditSetupDialog
@@ -71,6 +72,70 @@ export function AuditLauncher({ inventory = false }: { inventory?: boolean }) {
         <GlobalCountDialog shift={legacyGlobal} onClose={() => setMode(undefined)} />
       )}
     </div>
+  );
+}
+
+// Un arqueo iniciado pausa las ventas. Quien lo inició lo puede quitar mientras nadie lo haya contado.
+function ActiveAudit() {
+  const app = useApp();
+  const { state, actor } = app.data!;
+  const { auditId, auditRequest: request } = state.settings[0];
+  if (!auditId || !request?.scope || request.opening || request.attempts?.length) return null;
+  return (
+    <div className="page-stack">
+      <section className="notice warning">
+        <p>
+          En curso · {auditMomentLabels[request.moment ?? 'in_shift']} · {auditScopeLabels[request.scope]} ·{' '}
+          {date(request.at)}
+        </p>
+        <p>Mientras nadie lo cuente, la caja no vende por la app.</p>
+        {request.by === actor.id ? <RemoveAuditButton /> : <p>Solo quien lo inició lo puede quitar.</p>}
+      </section>
+    </div>
+  );
+}
+
+/** Botón Quitar arqueo: solo para quien inició el arqueo y mientras nadie lo haya contado. */
+export function RemoveAuditButton() {
+  const app = useApp();
+  const { state, actor } = app.data!;
+  const { auditId, auditRequest: request } = state.settings[0];
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  if (!auditId || !request?.scope || request.opening || request.attempts?.length || request.by !== actor.id)
+    return null;
+  return (
+    <>
+      <div className="button-row">
+        <button
+          className="text-button"
+          disabled={!app.online || busy}
+          onClick={async () => {
+            setBusy(true);
+            setError('');
+            try {
+              const result = await app.run(
+                'start_audit',
+                { cancelActive: true, auditId },
+                { onlineOnly: true },
+              );
+              app.toast(result.message);
+            } catch (failure) {
+              setError((failure as Error).message);
+            } finally {
+              setBusy(false);
+            }
+          }}
+        >
+          Quitar arqueo
+        </button>
+      </div>
+      {error && (
+        <p className="form-error" role="alert">
+          {error}
+        </p>
+      )}
+    </>
   );
 }
 

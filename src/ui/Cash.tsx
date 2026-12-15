@@ -27,7 +27,7 @@ import { hasPosteriorClosingReview, inRehearsalPeriod } from '../domain/closing-
 import { transferAccountName } from './payment-labels.ts';
 import type { ClosingCountMode, ClosingPreview, CommandType, Shift } from '../domain/types.ts';
 import { openingItemsField } from './CashAudit.tsx';
-import { OperationalCountDialog } from './OperationalAudit.tsx';
+import { OperationalCountDialog, RemoveAuditButton } from './OperationalAudit.tsx';
 import { auditCanCount } from '../domain/operational-audit.ts';
 import { VisibleClosing } from './VisibleClosing.tsx';
 import { OwnClosing } from './OwnClosing.tsx';
@@ -1248,6 +1248,7 @@ function AdminCash() {
                   {owns || operationalAudit
                     ? 'Ingresa los conteos solicitados por el administrador.'
                     : 'El responsable del turno debe presentar el conteo solicitado.'}
+                  {admin && <RemoveAuditButton />}
                 </div>
               )}
               {active.blindOpening?.status === 'authorized' && active.blindOpening.audit && (
