@@ -293,6 +293,7 @@ const schema: Record<string, string[]> = {
   packages: ['id', 'sizeId', 'units', 'openedAt', 'shiftId', 'by', 'closedAt', 'priorDifference'],
   bags: [
     'levelBefore',
+    'previousBagEmpty',
     'source',
     'voidedAt',
     'id',
@@ -429,6 +430,8 @@ export function exportZip(
         resto_bolsa: row.bagLevel,
         resto_bolsa_oz: row.bagOunces,
         origen: row.source,
+        bolsa_anterior_vacia:
+          row.previousBagEmpty === undefined ? undefined : row.previousBagEmpty ? 'Sí' : 'No',
         esperado_oz: row.expectedOunces,
         margen_oz: reading.uncertaintyOunces,
       })),
@@ -446,6 +449,7 @@ export function exportZip(
         'resto_bolsa',
         'resto_bolsa_oz',
         'origen',
+        'bolsa_anterior_vacia',
         'esperado_oz',
         'margen_oz',
       ],

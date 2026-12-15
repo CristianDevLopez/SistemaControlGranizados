@@ -124,7 +124,8 @@ describe('V63 anulaciones de aperturas', () => {
       done = review(requested.state, requested.result.referenceId!).state;
     expect(done.bags.find((b) => b.id === second.result.referenceId)?.voidedAt).toBeUndefined();
     const pending = done.requests.filter((r) => r.liquidAlert && r.status === 'pending');
-    expect(pending.map((r) => r.liquidAlert!.kind).sort()).toEqual(['early_bag', 'impossible_content']);
+    // E1-05: ya no se crea "Falta líquido al abrir bolsa" (early_bag).
+    expect(pending.map((r) => r.liquidAlert!.kind).sort()).toEqual(['impossible_content']);
     expect(pending.every((r) => r.liquidAlert!.openingIds?.includes(second.result.referenceId!))).toBe(true);
   });
   it('restaura Santorini, la bolsa anterior, el rendimiento y los avisos sin alterar originales', () => {
@@ -143,7 +144,8 @@ describe('V63 anulaciones de aperturas', () => {
     s = opened.state;
     expect(stockBalances(s)['sealed_bag:' + ids.flavor]).toBe(14);
     expect(stockBalances(s)['liquid:' + ids.flavor]).toBeCloseTo(470.49, 6);
-    expect(s.requests.filter((r) => r.liquidAlert)).toHaveLength(2);
+    // E1-05: solo "Contenido imposible"; ya no se crea "Falta líquido al abrir bolsa".
+    expect(s.requests.filter((r) => r.liquidAlert)).toHaveLength(1);
     const originals = structuredClone(s.stock),
       requested = request(s, opened.result.referenceId!);
     s = requested.state;

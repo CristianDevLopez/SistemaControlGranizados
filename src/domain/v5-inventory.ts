@@ -45,6 +45,8 @@ export interface MachineConfig {
 }
 export interface V5InventorySettings {
   morningReadingsEnabled?: boolean;
+  /** E1-06: al abrir bolsa, preguntar si la anterior quedó vacía. Apagado si no está. */
+  askPreviousBagEmpty?: boolean;
   lossPhotoThreshold?: number;
   unexplainedThresholds?: Record<string, number>;
   activatedAt?: string;
@@ -484,6 +486,7 @@ export function applyInventoryV5(ctx: V4Context) {
       );
     }
     if (p.candyAlertsEnabled !== undefined) config.candyAlertsEnabled = p.candyAlertsEnabled === true;
+    if (p.askPreviousBagEmpty !== undefined) config.askPreviousBagEmpty = p.askPreviousBagEmpty === true;
     return { message: 'Configuración de inventario guardada.' };
   }
   if (p.action === 'supply_catalog') {

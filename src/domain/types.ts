@@ -857,6 +857,8 @@ export interface Bag {
   businessDate?: string;
   tankReading?: import('./tank-levels.ts').TankReading;
   levelBefore?: 'below_minimum' | 'above_minimum' | 'near_half' | 'unknown';
+  /** E1-06: respuesta a "¿La bolsa anterior quedó vacía?". Solo es un dato; no cambia ningún cálculo. */
+  previousBagEmpty?: boolean;
   source?: 'manual' | 'count';
   candyLot?: { candyId: string; presentationId: string; unitCost: number; sold?: number; loss?: number };
   id: ID;

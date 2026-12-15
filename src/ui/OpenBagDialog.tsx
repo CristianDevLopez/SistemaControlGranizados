@@ -41,6 +41,21 @@ export function OpenBagDialog({ onClose }: { onClose: () => void }) {
           { value: 'near_half', label: 'Cerca de la mitad' },
         ],
   });
+  // E1-06: solo si el interruptor está prendido y el sabor tiene una bolsa en uso.
+  const askPrevious =
+    state.settings[0].v5?.askPreviousBagEmpty === true &&
+    state.bags.some((b) => !b.voidedAt && b.flavorId === flavorId && !b.exhaustedAt);
+  if (askPrevious)
+    fields.push({
+      name: 'previousBagEmpty',
+      label: '¿La bolsa anterior quedó vacía?',
+      type: 'select',
+      required: true,
+      options: [
+        { value: 'yes', label: 'Sí' },
+        { value: 'no', label: 'No' },
+      ],
+    });
   return (
     <Modal title="Abrir bolsa de líquido" onClose={onClose}>
       <p>
@@ -55,7 +70,12 @@ export function OpenBagDialog({ onClose }: { onClose: () => void }) {
           setMachine(v.machineId ?? '');
         }}
         onSubmit={async (v) => {
-          await app.run('open_bag', { ...v, machineId: machine?.id, schemaVersion: 6 });
+          await app.run('open_bag', {
+            ...v,
+            machineId: machine?.id,
+            previousBagEmpty: askPrevious ? v.previousBagEmpty : undefined,
+            schemaVersion: 6,
+          });
           app.toast('Bolsa abierta registrada.');
           onClose();
         }}

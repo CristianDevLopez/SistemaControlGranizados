@@ -2218,6 +2218,23 @@ function applyCommandCore(
         break;
       }
       admin(actor);
+      if (p.cancelActive === true) {
+        // Quien inició o programó un arqueo lo puede quitar mientras nadie lo haya contado.
+        // Mientras está activo, la caja no vende por la app.
+        const request = settings.auditRequest;
+        assert(
+          settings.auditId && request?.scope && p.auditId === settings.auditId,
+          'El arqueo cambió o ya fue contado. Actualiza.',
+        );
+        assert(!request.opening, 'El arqueo de apertura se resuelve desde la apertura del turno.');
+        assert(request.by === actor.id, 'Solo quien inició el arqueo puede quitarlo.', 'FORBIDDEN');
+        assert(!request.attempts?.length, 'El arqueo ya tiene un conteo. Revísalo en Revisiones.');
+        ref = settings.auditId;
+        delete settings.auditRequest;
+        delete settings.auditId;
+        message = 'Arqueo quitado. La caja vuelve a vender normal.';
+        break;
+      }
       if (p.scope !== undefined || p.expectedScheduleId !== undefined) {
         const when = p.when;
         assert(
@@ -2720,7 +2737,7 @@ function applyCommandCore(
         const count = required(openingReviewCount(state, shift), 'Conteo de apertura');
         assert(
           !shift.operationsReview?.countResolutions?.[count.id] || opening.reviewReason !== 'audit',
-          'El inventario del arqueo ya fue aprobado. Autoriza la apertura con una nota.',
+          'El inventario del arqueo ya fue aprobado. Usa "Terminar revisión de apertura" con una nota.',
         );
         const previous = previousShiftForOpening(state, shift);
         const prior = state.counts.find(
@@ -5230,6 +5247,12 @@ function applyCommandCore(
           !!reading || ['below_minimum', 'above_minimum', 'near_half'].includes(p.levelBefore),
           'Indica cómo está el tanque antes de echar la bolsa.',
         );
+      // E1-06: "¿La bolsa anterior quedó vacía?" se guarda solo como dato. Abrir la bolsa sigue
+      // dando por terminada la anterior, sea cual sea la respuesta.
+      assert(
+        p.previousBagEmpty === undefined || ['yes', 'no'].includes(p.previousBagEmpty),
+        'Indica si la bolsa anterior quedó vacía.',
+      );
       const flavor = required(
         state.flavors.find((x) => x.id === p.flavorId),
         'Sabor',
@@ -5270,6 +5293,7 @@ function applyCommandCore(
           : ['below_minimum', 'above_minimum', 'near_half'].includes(p.levelBefore)
             ? p.levelBefore
             : 'unknown',
+        ...(p.previousBagEmpty === undefined ? {} : { previousBagEmpty: p.previousBagEmpty === 'yes' }),
         ounces,
         openedAt: at,
         shiftId,

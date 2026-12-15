@@ -58,11 +58,14 @@ export function readingForLiquidAlert(
   const zone = openBagFractions.indexOf(bagLevel);
   const bagUncertainty = zone <= 0 ? 0 : (openBagFractions[zone] - openBagFractions[zone - 1]) / 2;
   const ounces = rounded(tanks.reduce((sum, reading) => sum + reading.ounces, bagOunces));
-  const expectedOunces = stockBalances(state)['liquid:' + flavorId] ?? 0;
+  // Arreglo 1: lo esperado es lo que la app creía a la hora de la lectura, no a la hora de revisarla.
+  // Con la lectura de la mañana revisada más tarde, lo vendido después no entra en la diferencia.
+  const readAt = morning ? (morning.cutoffAt ?? morning.at) : measuredAt;
+  const expectedOunces = stockBalances(state, readAt)['liquid:' + flavorId] ?? 0;
   const differenceOunces = ounces - expectedOunces;
   return {
     tanks,
-    measuredAt: morning ? (morning.cutoffAt ?? morning.at) : measuredAt,
+    measuredAt: readAt,
     morningCountId: morning?.id,
     bagLevel,
     bagOunces,
@@ -253,6 +256,17 @@ export function resolveLiquidAlert(ctx: {
   request.liquidAlert.resolvedBy = ctx.actor.id;
 }
 
+// Movimientos que dejan un artículo en lo que se contó: arqueo, arqueo global, lectura y conteos de turno.
+const RECONCILED_BY_COUNT = new Set([
+  'audit_adjustment',
+  'global_adjustment',
+  'liquid_reading_adjustment',
+  'closing_adjustment',
+  'approved_employee_count',
+  'admin_count',
+  'v4_employee_count',
+]);
+
 export function resolveLiquidAlertWithReading(ctx: V4Context) {
   const { state, actor, command, at } = ctx;
   const p = command.payload;
@@ -274,7 +288,15 @@ export function resolveLiquidAlertWithReading(ctx: V4Context) {
   const flavorId = alert.flavorId;
   const liquid = 'liquid:' + flavorId;
   const sealed = 'sealed_bag:' + flavorId;
+  // Si después de la lectura otro conteo ya concilió este sabor, ese conteo manda: la lectura queda
+  // como dato y no se mueve nada que el conteo dejó cuadrado.
+  const reconciledAfter = (article: string, since: string) =>
+    state.stock.some(
+      (move) => move.article === article && move.at > since && RECONCILED_BY_COUNT.has(move.reason),
+    );
+  const remeasured = reconciledAfter(liquid, measurement.measuredAt);
   const openingIds: string[] = [];
+  let missingLeft = 0;
   let sealedCounted: number | undefined;
   let sealedExpected: number | undefined;
   if (needsSealedCount) {
@@ -304,9 +326,12 @@ export function resolveLiquidAlertWithReading(ctx: V4Context) {
         shift && openedAt > (state.settings[0].rehearsalBaseline?.at ?? ''),
         'La hora de la apertura debe pertenecer a un turno posterior al último arqueo.',
       );
+      // Revisión del PR #50: una apertura con hora anterior a un conteo posterior del líquido o de las
+      // bolsas lo descuadraría. En ese caso las bolsas que faltan quedan para el siguiente arqueo.
+      if (remeasured || reconciledAfter(sealed, openedAt)) missingLeft = missing;
       const ounces = netBagOunces(state);
       const movementContext = { ...ctx, at: openedAt };
-      for (let index = 0; index < missing; index++) {
+      for (let index = 0; index < missing - missingLeft; index++) {
         const id = eventId(command, 'liquid-alert-opening:' + index);
         openingIds.push(id);
         state.bags.push({
@@ -324,8 +349,13 @@ export function resolveLiquidAlertWithReading(ctx: V4Context) {
       }
     }
   }
-  const adjustmentOunces = measurement.ounces - (stockBalances(state)[liquid] ?? 0);
-  v4Move(ctx, liquid, adjustmentOunces, 'liquid_reading_adjustment', request.id);
+  // Arreglo 1: se ajusta solo la diferencia a la hora de la lectura. Antes se comparaba con el saldo
+  // al aprobar y se borraba lo vendido entre la lectura y la aprobación.
+  // Si después de la lectura otra medición ya ajustó este sabor, no se ajusta (ver remeasured arriba).
+  const adjustmentOunces = remeasured
+    ? 0
+    : measurement.ounces - (stockBalances(state, measurement.measuredAt)[liquid] ?? 0);
+  if (!remeasured) v4Move(ctx, liquid, adjustmentOunces, 'liquid_reading_adjustment', request.id);
   alert.reading = {
     ...measurement,
     adjustmentOunces,
@@ -333,14 +363,24 @@ export function resolveLiquidAlertWithReading(ctx: V4Context) {
   };
   const hasSurplus =
     sealedCounted !== undefined && sealedExpected !== undefined && sealedCounted > sealedExpected;
-  const notes = hasSurplus
-    ? 'Resuelto con lectura · Revisar sobrante de bolsas en el siguiente arqueo'
-    : 'Resuelto con lectura';
+  const notes = [
+    'Resuelto con lectura',
+    ...(remeasured ? ['Sin ajuste: una medición posterior ya ajustó este sabor'] : []),
+    ...(missingLeft === 1 ? ['Falta 1 bolsa sellada: revisar en el siguiente arqueo'] : []),
+    ...(missingLeft > 1 ? [`Faltan ${missingLeft} bolsas selladas: revisar en el siguiente arqueo`] : []),
+    ...(hasSurplus ? ['Revisar sobrante de bolsas en el siguiente arqueo'] : []),
+  ].join(' · ');
   resolveLiquidAlert({ state, actor, at, requestId: request.id, notes });
   for (const notice of state.notifications.filter((item) => item.referenceId === request.id))
     notice.resolved = { by: actor.name, at, outcome: 'Resuelto con lectura', eventId: command.id };
   return { referenceId: request.id, message: 'Lectura aplicada al inventario.' };
 }
+
+// E1-05: "Falta líquido al abrir bolsa" (early_bag) ya no se crea. Suponía que la bolsa nueva se
+// abre con el tanque casi vacío; en la práctica se abre con unos 3 L y parte de cada bolsa queda
+// guardada para rellenar, así que saltaba casi siempre. El cálculo se conserva para cuando se rehaga
+// el análisis de líquidos. Los avisos viejos quedan como están y se siguen cerrando con anulaciones.
+const EARLY_BAG_ALERTS = false;
 
 export function processLiquidAlerts(ctx: LiquidAlertContext) {
   closeVoidedOpeningAlerts(ctx);
@@ -371,14 +411,16 @@ export function processLiquidAlerts(ctx: LiquidAlertContext) {
       .filter((b) => b.voidedAt && !ctx.before.bags.find((old) => old.id === b.id)?.voidedAt)
       .map((b) => b.flavorId),
   );
-  const candidates = correctedFlavors.size
-    ? ctx.state.bags.filter(
-        (b) =>
-          !b.voidedAt &&
-          correctedFlavors.has(b.flavorId) &&
-          b.openedAt >= (ctx.state.counts.find((c) => c.id === cycle)?.at ?? config.activatedAt!),
-      )
-    : addedBags;
+  const candidates = !EARLY_BAG_ALERTS
+    ? []
+    : correctedFlavors.size
+      ? ctx.state.bags.filter(
+          (b) =>
+            !b.voidedAt &&
+            correctedFlavors.has(b.flavorId) &&
+            b.openedAt >= (ctx.state.counts.find((c) => c.id === cycle)?.at ?? config.activatedAt!),
+        )
+      : addedBags;
   for (const bag of candidates) {
     if (bag.source === 'count' || bag.levelBefore !== 'below_minimum') continue;
     const flavor = ctx.state.flavors.find((item) => item.id === bag.flavorId);

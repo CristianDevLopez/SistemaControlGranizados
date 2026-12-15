@@ -195,7 +195,9 @@ test('el admin inicia el arqueo completo, el cajero cuenta a ciegas y el admin r
     const review = page
       .locator('.request-card')
       .filter({ has: page.getByRole('heading', { name: 'Arqueo por aprobar', exact: true }) });
-    await expect(review).toContainText('Debe revisarla otro admin');
+    // E1-03: el admin programó el arqueo pero lo contó el cajero, así que puede revisarlo.
+    await expect(review).not.toContainText('Debe revisarla otro admin');
+    await expect(review.getByRole('button', { name: 'Rechazar', exact: true })).toBeVisible();
     await expect(review).toContainText('Corte del conteo');
     const cashRow = review
       .getByRole('row')
@@ -720,7 +722,9 @@ test('E1-02 termina la revisión de una apertura que un arqueo aprobado ya resol
   await page.getByRole('button', { name: /^Ver turno/ }).click();
   await expect(page.getByText('Apertura sin terminar')).toBeVisible();
   // Antes este botón seguía visible y respondía "La apertura ya fue autorizada".
-  await expect(page.getByRole('button', { name: 'Autorizar apertura', exact: true })).toHaveCount(0);
+  await expect(
+    page.getByRole('button', { name: 'Dejar vender sin ajustar inventario', exact: true }),
+  ).toHaveCount(0);
   await page.getByRole('button', { name: 'Terminar revisión de apertura', exact: true }).click();
   const dialog = page.getByRole('dialog').last();
   await dialog.getByLabel('Nota').fill('El arqueo de apertura ya se aprobó en Revisiones.');
@@ -736,4 +740,103 @@ test('E1-02 termina la revisión de una apertura que un arqueo aprobado ya resol
     (item: { status: string }) => item.status === 'open',
   );
   expect(shift.blindOpening).toMatchObject({ status: 'reviewed', review: { by: admin.id } });
+});
+
+test('E1-07 el botón que abre el turno y pide la base se llama "Autorizar turno"', async ({
+  page,
+  request,
+}) => {
+  await request.post(server + '/reset', { data: { emptyCash: true, v4: true } });
+  await command(request, 'request_shift', {}, cashier);
+  await enterAdmin(page);
+  await nav(page, 'Revisiones');
+  await expect(page.getByRole('button', { name: 'Autorizar turno', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Autorizar apertura', exact: true })).toHaveCount(0);
+  await nav(page, 'Turno y caja');
+  await page.getByRole('button', { name: 'Autorizar turno', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Autorizar turno', exact: true });
+  await expect(dialog).toBeVisible();
+  await dialog.getByLabel('Base inicial', { exact: false }).fill('12.000');
+  await dialog.getByRole('button', { name: 'Guardar', exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Autorizar turno', exact: true })).toHaveCount(0);
+});
+
+test('E1-03 quien programó el arqueo lo puede revisar si lo contó el cajero', async ({ page, request }) => {
+  await request.post(server + '/reset', { data: { v4: true } });
+  expect(
+    (
+      await command(request, 'start_audit', {
+        when: 'in_shift',
+        scope: 'custom',
+        shiftId: ids.shift,
+        cash: false,
+        items: ['coronita'],
+      })
+    ).status,
+  ).toBe('accepted');
+  const active = (await snapshot(request)).state.settings[0].auditRequest;
+  expect(
+    (
+      await command(
+        request,
+        'v4',
+        {
+          action: 'submit_audit',
+          auditId: active.id,
+          shiftId: active.shiftId,
+          attempt: 1,
+          items: { coronita: 0 },
+        },
+        cashier,
+      )
+    ).status,
+  ).toBe('accepted');
+  await enterAdmin(page);
+  await nav(page, 'Revisiones');
+  await page
+    .getByLabel('Categorías de revisión')
+    .getByRole('button', { name: /^Inventario ·/ })
+    .click();
+  const review = page
+    .locator('.request-card')
+    .filter({ has: page.getByRole('heading', { name: 'Arqueo por aprobar', exact: true }) });
+  await expect(review).toBeVisible();
+  await expect(review.getByText('Debe revisarla otro admin', { exact: true })).toHaveCount(0);
+  await expect(review.getByRole('button', { name: 'Rechazar', exact: true })).toBeVisible();
+});
+
+test('E1-09 quien inició el arqueo en turno lo quita antes de que lo cuenten y la caja vuelve a vender', async ({
+  page,
+  request,
+}) => {
+  await request.post('http://127.0.0.1:5180/reset');
+  await enterAdmin(page);
+  await nav(page, 'Turno y caja');
+  await page.getByRole('button', { name: 'Acciones', exact: true }).click();
+  await page.getByRole('button', { name: 'Arqueo', exact: true }).click();
+  const setup = page.getByRole('dialog', { name: 'Arqueo', exact: true });
+  await expect(setup.getByLabel('Momento')).toHaveValue('in_shift');
+  await setup.getByRole('button', { name: 'Iniciar arqueo', exact: true }).click();
+  const adminCount = page.getByRole('dialog', { name: 'Arqueo a ciegas' });
+  await expect(adminCount).toBeVisible();
+  await adminCount.getByRole('button', { name: 'Cancelar', exact: true }).click();
+  expect((await snapshot(request)).state.settings[0].auditId).toBeTruthy();
+
+  // En Acciones, debajo del botón Arqueo.
+  const notice = page.locator('.notice').filter({ hasText: 'En curso · Ahora en turno' });
+  await expect(notice).toContainText('la caja no vende por la app');
+  await expect(notice.getByRole('button', { name: 'Quitar arqueo', exact: true })).toBeVisible();
+  // En Turno actual, debajo de "Arqueo en curso", que es donde lo busca el admin.
+  await page.getByRole('button', { name: 'Turno actual', exact: true }).click();
+  const current = page.locator('.notice').filter({ hasText: 'Arqueo en curso.' });
+  await current.getByRole('button', { name: 'Quitar arqueo', exact: true }).click();
+  await expect(page.getByText('Arqueo quitado. La caja vuelve a vender normal.')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Presentar arqueo y reanudar', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Quitar arqueo', exact: true })).toHaveCount(0);
+  const state = (await snapshot(request)).state;
+  expect(state.settings[0].auditId).toBeFalsy();
+  expect(state.requests.filter((r: { type: string }) => r.type === 'difference')).toHaveLength(0);
+  await page.getByRole('button', { name: 'Acciones', exact: true }).click();
+  await expect(page.locator('.notice').filter({ hasText: 'En curso · Ahora en turno' })).toHaveCount(0);
 });

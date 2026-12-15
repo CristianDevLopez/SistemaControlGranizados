@@ -126,15 +126,9 @@ export function V5InventorySettings({
                   value: config.liquidAlertToleranceOunces ?? 40,
                   required: true,
                 },
-                {
-                  name: 'liquidAlertHalfBagOunces',
-                  label: 'Umbral de media bolsa para aviso (oz)',
-                  type: 'number',
-                  min: 0,
-                  step: '.1',
-                  value: config.liquidAlertHalfBagOunces ?? state.settings[0].bagOunces / 2,
-                  required: true,
-                },
+                // E1-05: sin "Umbral de media bolsa para aviso (oz)". Solo lo usaba el aviso "Falta líquido
+                // al abrir bolsa". Además su valor por defecto (bolsa / 2) tiene más de un decimal y el
+                // campo solo acepta uno, así que el navegador no dejaba guardar esta sección.
                 {
                   name: 'liquidAlertSealedCountOunces',
                   label: 'Diferencia para contar bolsas selladas (oz)',
@@ -160,6 +154,12 @@ export function V5InventorySettings({
                   label: 'Activar alertas de dulces después de revisar el histórico',
                   type: 'checkbox',
                   value: config.candyAlertsEnabled ?? false,
+                },
+                {
+                  name: 'askPreviousBagEmpty',
+                  label: 'Al abrir bolsa, preguntar si la anterior quedó vacía (para calibrar)',
+                  type: 'checkbox',
+                  value: config.askPreviousBagEmpty ?? false,
                 },
                 {
                   name: 'morningReadingsEnabled',

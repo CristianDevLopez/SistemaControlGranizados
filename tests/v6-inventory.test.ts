@@ -262,7 +262,7 @@ describe('V6 inventario de líquidos y bolsas', () => {
     expect(result.requests.find((item) => item.id === request.id)?.status).toBe('approved');
   });
 
-  it('dispara contenido imposible y apertura temprana con deduplicación por ciclo', () => {
+  it('dispara contenido imposible con deduplicación por ciclo, y ya no la apertura temprana (E1-05)', () => {
     const impossible = fixture();
     impossible.settings[0].v4Enabled = true;
     impossible.settings[0].v5 = { activatedAt: '2026-12-01T05:00:00.000Z' };
@@ -324,7 +324,8 @@ describe('V6 inventario de líquidos y bolsas', () => {
       },
       admin,
     ).state;
-    expect(earlyResult.requests.some((request) => request.liquidAlert?.kind === 'early_bag')).toBe(true);
+    // E1-05: el aviso "Falta líquido al abrir bolsa" ya no se crea.
+    expect(earlyResult.requests.some((request) => request.liquidAlert?.kind === 'early_bag')).toBe(false);
   });
 
   it('incluye líquidos, vasos, paquetes e insumos en el pedido sugerido sin contar aperturas de bolsa como consumo', () => {

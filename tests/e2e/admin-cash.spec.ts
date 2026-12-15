@@ -45,7 +45,9 @@ for (const account of [
     await page.getByRole('dialog').getByRole('button', { name: 'Guardar', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'Conteo de apertura', exact: true })).toBeVisible();
     await count(page, 12000);
-    await expect(page.getByRole('button', { name: 'Autorizar apertura', exact: true })).toHaveCount(0);
+    await expect(
+      page.getByRole('button', { name: 'Dejar vender sin ajustar inventario', exact: true }),
+    ).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Cerrar y contar caja', exact: true })).toBeVisible();
 
     await page.evaluate(() => window.scrollTo(0, 0));

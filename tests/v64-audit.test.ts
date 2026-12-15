@@ -137,18 +137,28 @@ it('conserva ventas anteriores, pausa las nuevas, permite contar a caja y acepta
   expect(first.state.counts.at(-1)).toMatchObject({ cutoffAt: NOW, requestedBy: admin.id, by: cashier.id });
   expect(order(first.state).order.status).toBe('open');
   expect(count(started, other, values).counts.at(-1)?.by).toBe(other.id);
+  expect(
+    () =>
+      run(
+        first.state,
+        'resolve_request',
+        {
+          requestId: first.state.requests.at(-1)!.id,
+          approve: true,
+          notes: 'Aprobación',
+        },
+        admin,
+      ),
+    // E1-03: admin programó pero no contó, así que puede revisar.
+  ).not.toThrow();
   expect(() =>
     run(
       first.state,
       'resolve_request',
-      {
-        requestId: first.state.requests.at(-1)!.id,
-        approve: true,
-        notes: 'Aprobación',
-      },
-      admin,
+      { requestId: first.state.requests.at(-1)!.id, approve: true, notes: 'Aprobación' },
+      { ...cashier, role: 'admin' },
     ),
-  ).toThrow(/distinto/);
+  ).toThrow(/distinto de quien contó/);
 });
 
 it('edita o quita con la programación vigente y activa la sorpresa de hoy solo en la caja disponible', () => {
@@ -236,9 +246,11 @@ it('consume la próxima apertura en la autorización, exige recuento a ciegas y 
   expect(() =>
     run(second, 'review_blind_opening', { action: 'authorize', shiftId: shift.result.referenceId }, admin),
   ).toThrow(/Revisiones/);
-  expect(() =>
-    run(second, 'resolve_request', { requestId: ref, approve: true, notes: 'Revisado' }, admin),
-  ).toThrow(/distinto/);
+  // E1-03: admin programó pero no contó, así que también podría revisar; aquí revisa otro admin.
+  expect(
+    run(second, 'resolve_request', { requestId: ref, approve: true, notes: 'Revisado' }, admin).state
+      .shifts[0].blindOpening?.status,
+  ).toBe('reviewed');
   const approved = run(
     second,
     'resolve_request',
@@ -311,9 +323,10 @@ it('Global exige tanques, bolsas abiertas y paquetes de dulces y conserva la cal
     ),
   ).toThrow();
   const decision = { requestId, approve: true, notes: 'Conteo verificado', adjustInventory: true };
-  expect(() => run(finished, 'resolve_request', decision, admin)).toThrow(/programó o contó/);
+  // E1-03: quien programó (admin) puede revisar porque no contó; quien contó, no.
+  expect(run(finished, 'resolve_request', decision, admin).state.requests[0].status).toBe('approved');
   expect(() => run(finished, 'resolve_request', decision, { ...cashier, role: 'admin' })).toThrow(
-    /programó o contó/,
+    /distinto de quien contó/,
   );
   expect(() => run(finished, 'resolve_request', { ...decision, items: { desconocido: 1 } }, other)).toThrow(
     /artículos incluidos/,

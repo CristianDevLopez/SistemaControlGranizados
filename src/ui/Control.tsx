@@ -911,7 +911,7 @@ function LegacyControl({
                               })
                             }
                           >
-                            Autorizar apertura
+                            Autorizar turno
                           </button>
                         ) : (
                           <button className="button small primary" onClick={() => setShiftId(shift.id)}>

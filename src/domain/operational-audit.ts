@@ -116,12 +116,9 @@ export function auditCanCount(actor: Actor, request: AuditRequest, shift?: Shift
     : hasPermission(actor, 'shifts') && isShiftCashier(actor, shift);
 }
 
+// E1-03: solo se bloquea a quien contó en ese arqueo. Quien lo programó puede revisarlo si no contó.
 export function auditCanReview(state: State, actorId: string, count: Count) {
-  return (
-    actorId !== count.by &&
-    actorId !== count.requestedBy &&
-    !state.counts.some((c) => c.auditId === count.auditId && c.by === actorId)
-  );
+  return actorId !== count.by && !state.counts.some((c) => c.auditId === count.auditId && c.by === actorId);
 }
 
 function cashBetweenShifts(state: State, prior?: Shift, reference?: Count) {
@@ -428,7 +425,7 @@ export function reviewOperationalAudit(ctx: V4Context, count: Count, request: St
   const p = command.payload;
   assert(
     actor.role === 'admin' && actor.online && auditCanReview(state, actor.id, count),
-    'Debe revisar otro administrador, distinto de quien programó o contó.',
+    'Debe revisar otro administrador, distinto de quien contó.',
     'FORBIDDEN',
   );
   assert(typeof p.approve === 'boolean', 'Selecciona aprobar o rechazar.');

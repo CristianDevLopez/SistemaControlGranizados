@@ -184,7 +184,11 @@ function TankReadingHistory() {
                 <tr key={r.id}>
                   <td>{date(r.at)}</td>
                   <td>{state.flavors.find((f) => f.id === r.reading.flavorId)?.name ?? 'Sabor archivado'}</td>
-                  <td>{r.source}</td>
+                  <td>
+                    {r.source}
+                    {r.previousBagEmpty !== undefined &&
+                      ` · anterior ${r.previousBagEmpty ? 'vacía' : 'no vacía'}`}
+                  </td>
                   <td>
                     {ounces(r.reading.ounces)} ± {ounces(r.reading.uncertaintyOunces)}
                   </td>
