@@ -3,6 +3,7 @@ import { finishV4 } from '../src/domain/v4-runtime.ts';
 import { cashExpected, closingPreview, countArticles, visibleClosingPreview } from '../src/domain/engine.ts';
 import { defaultCandies } from '../src/domain/v4-catalog.ts';
 import type { State } from '../src/domain/types.ts';
+import { currentPayments } from '../src/domain/payment-methods.ts';
 import { admin, cashier, cmd, fixture, ids, NOW, order, other, run } from './support/fixture.ts';
 
 // Tres huecos de plata encontrados en el mapa del núcleo (14-dic).
@@ -75,7 +76,16 @@ it('Hueco 1: «Cambiar medio de pago» en la revisión del cierre queda pendient
   expect(() => run(staged.state, 'v4', resolve, other)).toThrow(/Otro administrador/);
   const approved = run(staged.state, 'v4', resolve, admin).state;
   expect(approved.shifts[0].closingReview?.status).toBe('approved');
-  expect(approved.payments.find((p) => p.orderId === created.order.id)?.method).toBe('transfer');
+  // El pago original no se modifica: queda compensado y se registra el pago corregido.
+  const original = state.payments.find((p) => p.orderId === created.order.id)!;
+  expect(approved.payments.find((p) => p.id === original.id)).toEqual(original);
+  expect(
+    currentPayments(approved.payments.filter((p) => p.orderId === created.order.id)).map((p) => [
+      p.method,
+      p.amount,
+      p.correctsId,
+    ]),
+  ).toEqual([['transfer', total, original.id]]);
   expect(cashLosses(approved)).toHaveLength(0);
 });
 

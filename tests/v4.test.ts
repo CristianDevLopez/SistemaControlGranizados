@@ -5,6 +5,7 @@ import { defaultCandies } from '../src/domain/v4-catalog.ts';
 import { logistics } from '../src/domain/logistics-report.ts';
 import { fixture, admin, other, cashier, support, ids, NOW, run, order } from './support/fixture.ts';
 import type { State } from '../src/domain/types.ts';
+import { currentPayments } from '../src/domain/payment-methods.ts';
 const ready = () => {
   const s = fixture();
   s.settings[0].v4Enabled = true;
@@ -537,7 +538,9 @@ it('un cambio a transferencia requiere verificar el ingreso y conserva el conteo
     },
     other,
   ).state;
-  expect(corrected.payments[0].method).toBe('transfer');
+  // El pago original queda intacto; el vigente es el corregido.
+  expect(corrected.payments[0]).toEqual(staged.payments[0]);
+  expect(currentPayments(corrected.payments).map((p) => p.method)).toEqual(['transfer']);
   expect(corrected.shifts[0].v4Reviews?.[0].count.cash).toBe(
     s.counts.find((c) => c.id === s.shifts[0].closingCountId)?.cash,
   );
