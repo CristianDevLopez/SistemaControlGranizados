@@ -1,5 +1,5 @@
 import type { Session, SupabaseClient } from '@supabase/supabase-js';
-import type { Collection, Command, Device, Profile, Result, State } from '../domain/types.ts';
+import type { Attachment, Collection, Command, Device, Profile, Result, State } from '../domain/types.ts';
 import type { CounterScope, CounterSnapshot, StateChanges } from './counter-state.ts';
 import { counterState } from './counter-state.ts';
 import {
@@ -52,7 +52,10 @@ export interface Backend {
     parameters: State['parameters'];
     nextBefore?: number;
   }>;
-  load(): Promise<{ state: State; revision: number }>;
+  /** Estado completo del local. Con enrich: false, sin completar fotos ni avisos, que no siempre se usan. */
+  load(options?: { enrich?: boolean }): Promise<{ state: State; revision: number }>;
+  /** Una foto del local como sale en load(), y si algún sabor del local la usa como imagen. */
+  attachment(id: unknown): Promise<{ attachment?: Attachment; flavorImage: boolean }>;
   loadCounter(scope: CounterScope): Promise<CounterSnapshot>;
   revision(): Promise<number>;
   receipt(id: string): Promise<{ actorId: string; result: Result } | null>;
@@ -269,8 +272,29 @@ export class SupabaseBackend implements Backend {
     }));
     return { state, revision: raw.revision };
   }
-  async load() {
-    return this.enrich(await this.rawSnapshot());
+  async load({ enrich = true }: { enrich?: boolean } = {}) {
+    const raw = await this.rawSnapshot();
+    if (enrich) return this.enrich(raw);
+    // Copia, como enrich: la caché del proceso no debe cambiar por quien lee.
+    return { state: JSON.parse(JSON.stringify(raw.state)) as State, revision: raw.revision };
+  }
+  async attachment(id: unknown) {
+    if (!isStoredId(id)) return { flavorImage: false };
+    if (this.branchId) {
+      const result = await this.client.rpc('dexter_branch_attachment', { p_branch: this.branchId, p_id: id });
+      // Mientras la migración no esté aplicada se conserva la lectura del estado completo.
+      if (result.error?.code !== 'PGRST202')
+        return (
+          (checked(result) as { attachment: Attachment; flavorImage: boolean } | null) ?? {
+            flavorImage: false,
+          }
+        );
+    }
+    const { state } = await this.load();
+    return {
+      attachment: state.attachments.find((a) => a.id === id),
+      flavorImage: state.flavors.some((f) => f.imageId === id),
+    };
   }
   async loadStaffSnapshot() {
     if (!this.branchId || this.hasWarmFullSnapshot()) return this.load();

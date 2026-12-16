@@ -963,7 +963,8 @@ export function createGateway(options: GatewayOptions) {
       }
       if (route === 'loss-preview') {
         await rate(`loss-preview:${profile.id}`, 60, 60);
-        const { state } = await store.load();
+        // El costo no usa el estado de subida de fotos ni de avisos: no se consultan.
+        const { state } = await store.load({ enrich: false });
         assert(
           actor.role === 'admin' ||
             (state.shifts.some((s) => s.status === 'open' && s.cashierId === actor.id) &&
@@ -1428,8 +1429,7 @@ export function createGateway(options: GatewayOptions) {
         return json({ results, serverAt: now().toISOString() });
       }
       if (route === 'attachments/upload') {
-        const loaded = await store.load(),
-          attachment = loaded.state.attachments.find((x) => x.id === body.id);
+        const { attachment } = await store.attachment(body.id);
         assert(
           attachment && (attachment.by === profile.id || profile.role === 'admin'),
           'Foto no autorizada.',
@@ -1443,8 +1443,7 @@ export function createGateway(options: GatewayOptions) {
         );
       }
       if (route === 'attachments/complete') {
-        const loaded = await store.load(),
-          attachment = loaded.state.attachments.find((x) => x.id === body.id);
+        const { attachment } = await store.attachment(body.id);
         assert(attachment && attachment.by === profile.id, 'Foto no autorizada.', 'FORBIDDEN');
         if (attachment.status === 'uploaded') return json({ ok: true });
         const ext =
@@ -1486,13 +1485,10 @@ export function createGateway(options: GatewayOptions) {
         return json({ ok: true });
       }
       if (route === 'attachments/read') {
-        const loaded = await store.load();
-        const attachment = loaded.state.attachments.find((x) => x.id === url.searchParams.get('id'));
+        // Solo la foto pedida, no el estado completo del local.
+        const { attachment, flavorImage } = await store.attachment(url.searchParams.get('id'));
         assert(
-          attachment?.path &&
-            (profile.role === 'admin' ||
-              attachment.by === profile.id ||
-              loaded.state.flavors.some((f) => f.imageId === attachment.id)),
+          attachment?.path && (profile.role === 'admin' || attachment.by === profile.id || flavorImage),
           'Foto no autorizada o pendiente de subir.',
           'FORBIDDEN',
         );

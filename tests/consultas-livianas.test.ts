@@ -375,6 +375,11 @@ describe('las reglas de acceso no cambian', () => {
       body: { orderId: crypto.randomUUID(), action: 'acquire' },
     });
     expect(blocked.body.code).toBe('PIN_CHANGE_REQUIRED');
+    await db.security('staff_set', {
+      userId: support.id,
+      salt: 'test-salt',
+      hash: await pinHash('123456', 'test-salt'),
+    });
   });
 
   it('el superadministrador entra con su sesión verificada y sin equipo de caja', async () => {
@@ -424,6 +429,83 @@ describe('las reglas de acceso no cambian', () => {
   });
 });
 
+describe('fotos y costo de mermas', () => {
+  it('las rutas de fotos leen solo la foto pedida y conservan sus permisos', async () => {
+    const heavy = ['dexter_branch_read_state', 'dexter_branch_security:media_list'];
+    const photo = crypto.randomUUID();
+    await call(cashier, 'commands', {
+      body: {
+        commands: [
+          cmd(
+            'register_attachment',
+            { id: photo, name: 'nueva.jpg', mime: 'image/jpeg', size: 1000 },
+            cashier,
+            { branchId: branch },
+          ),
+        ],
+      },
+    });
+    const upload = await call(cashier, 'attachments/upload', { body: { id: photo } });
+    expect(upload.status, JSON.stringify(upload.body)).toBe(200);
+    expect(upload.body.path).toMatch(new RegExp(`^staging/${cashier.id}/${photo}/[a-f0-9]{32}\\.jpg$`));
+    expect(upload.reads.names.filter((name) => heavy.includes(name))).toEqual([]);
+    expect(upload.reads.names.filter((name) => name === 'dexter_branch_attachment')).toHaveLength(1);
+    expect(upload.reads.bytes).toBeLessThan(2000);
+    // Apoyo no puede subir la foto de otro; nadie puede pedir una foto inexistente o mal escrita.
+    expect((await call(support, 'attachments/upload', { body: { id: photo } })).body.code).toBe('FORBIDDEN');
+    for (const id of [crypto.randomUUID(), 'no-es-una-foto', photo.toUpperCase()])
+      expect((await call(admin, 'attachments/upload', { body: { id } })).body.code).toBe('FORBIDDEN');
+    // Aún no está subida: nadie la puede ver.
+    expect((await call(admin, `attachments/read?id=${photo}`)).body.code).toBe('FORBIDDEN');
+    await db.security('media_set', {
+      id: photo,
+      path: `${cashier.id}/${photo}.jpg`,
+      size: 1000,
+      mime: 'image/jpeg',
+      sha256: 'e'.repeat(64),
+    });
+    expect((await call(cashier, 'attachments/upload', { body: { id: photo } })).body).toEqual({
+      completed: true,
+    });
+    expect((await call(cashier, 'attachments/complete', { body: { id: photo, path: 'x' } })).body).toEqual({
+      ok: true,
+    });
+    const own = await call(cashier, `attachments/read?id=${photo}`);
+    expect(own.status).toBe(200);
+    expect(own.reads.names.filter((name) => heavy.includes(name))).toEqual([]);
+    expect((await call(admin, `attachments/read?id=${photo}`)).status).toBe(200);
+    // Apoyo la ve solo cuando es la imagen de un sabor.
+    expect((await call(support, `attachments/read?id=${photo}`)).body.code).toBe('FORBIDDEN');
+    await db.db.query(
+      `update public.flavors set data=jsonb_set(data,'{imageId}',to_jsonb($2::text)) where id=$1`,
+      [ids.plain, photo],
+    );
+    try {
+      expect((await call(support, `attachments/read?id=${photo}`)).status).toBe(200);
+    } finally {
+      await db.db.query(`update public.flavors set data=data-'imageId' where id=$1`, [ids.plain]);
+    }
+  });
+
+  it('el costo de una merma no consulta el estado de las fotos', async () => {
+    await db.db.query(
+      'update private.branch_members set permissions=permissions||\'{"inventory":true}\' where user_id=$1 and branch_id=$2',
+      [cashier.id, branch],
+    );
+    const sizeId = (await db.forBranch(branch).load()).state.sizes[0].id;
+    const preview = await call(cashier, 'loss-preview', {
+      body: { kind: 'served', candyMode: 'closed', sizeId, flavorIds: [ids.flavor], quantity: 1 },
+    });
+    expect(preview.status, JSON.stringify(preview.body)).toBe(200);
+    expect(preview.body).toMatchObject({
+      estimatedCost: expect.any(Number),
+      photoRequired: expect.any(Boolean),
+    });
+    expect(preview.reads.names).not.toContain('dexter_branch_security:media_list');
+    expect(preview.reads.names).not.toContain('dexter_branch_security:notification_status');
+  });
+});
+
 describe('funciones nuevas de la base', () => {
   it('dexter_branch_profile devuelve el mismo elemento que dexter_branch_profiles', async () => {
     await db.db.query(
@@ -452,6 +534,23 @@ describe('funciones nuevas de la base', () => {
     await db.db.query('update public.profiles set active=true where id=$1', [ids.third]);
   });
 
+  it('dexter_branch_attachment devuelve cada foto igual que el estado completo', async () => {
+    const { state } = await db.forBranch(branch).load();
+    expect(state.attachments.some((a) => a.status === 'uploaded')).toBe(true);
+    for (const attachment of state.attachments)
+      expect(await client.backend().forBranch(branch).attachment(attachment.id)).toEqual({
+        attachment,
+        flavorImage: state.flavors.some((f) => f.imageId === attachment.id),
+      });
+    const other = (await db.platform(admin.id, 'access')).branches.find(
+      (b: { id: string }) => b.id !== branch,
+    );
+    expect(other).toBeDefined();
+    expect(await client.backend().forBranch(other.id).attachment(state.attachments[0].id)).toEqual({
+      flavorImage: false,
+    });
+  });
+
   it('dexter_branch_media devuelve los mismos elementos que media_list, solo de las fotos pedidas', async () => {
     const all = (await db.forBranch(branch).security('media_list')) as { id: string }[];
     expect(all.length).toBeGreaterThan(0);
@@ -477,7 +576,8 @@ it('sin las funciones nuevas el gateway vuelve a las lecturas anteriores', async
   const legacy = await PgBackend.create();
   try {
     await legacy.db.exec(
-      'drop function public.dexter_branch_profile(uuid,uuid); drop function public.dexter_branch_media(uuid,uuid[]);',
+      `drop function public.dexter_branch_profile(uuid,uuid); drop function public.dexter_branch_media(uuid,uuid[]);
+       drop function public.dexter_branch_attachment(uuid,uuid);`,
     );
     const fallback = new PgliteSupabase(legacy.db);
     const legacyBranch = (await legacy.platform(admin.id, 'access')).legacyBranchId;
@@ -501,6 +601,26 @@ it('sin las funciones nuevas el gateway vuelve a las lecturas anteriores', async
     expect(response.status).toBe(200);
     expect((await response.json()).actor.id).toBe(cashier.id);
     expect(fallback.reads().names).toContain('dexter_branch_profiles');
+    await legacy.security('media_set', {
+      id: ids.photo,
+      path: `${cashier.id}/${ids.photo}.jpg`,
+      size: 100,
+      mime: 'image/jpeg',
+      sha256: 'a'.repeat(64),
+    });
+    const photo = { id: ids.photo };
+    const read = await legacyGateway(
+      new Request('http://localhost/dexter/attachments/read?id=' + photo.id, {
+        headers: {
+          authorization: 'Bearer ' + fallback.token(admin.id),
+          'x-branch-id': legacyBranch,
+          'x-device-id': admin.deviceId,
+          'x-device-token': 'test-device-token',
+        },
+      }),
+    );
+    expect(read.status).toBe(200);
+    expect(fallback.reads().names).toContain('dexter_branch_read_state');
   } finally {
     await legacy.db.close();
   }

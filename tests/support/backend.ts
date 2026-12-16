@@ -3,7 +3,14 @@ import { readFile, readdir } from 'node:fs/promises';
 import type { Session } from '@supabase/supabase-js';
 import { isStoredId, type AuthIdentity, type Backend, type DeviceSecret } from '../../src/server/backend.ts';
 import type { CounterScope, CounterSnapshot, StateChanges } from '../../src/server/counter-state.ts';
-import { COLLECTIONS, type Command, type Profile, type Result, type State } from '../../src/domain/types.ts';
+import {
+  COLLECTIONS,
+  type Attachment,
+  type Command,
+  type Profile,
+  type Result,
+  type State,
+} from '../../src/domain/types.ts';
 import { sha256, pinHash } from '../../src/server/crypto.ts';
 import { admin, other, cashier, support, owner, ids, fixture } from './fixture.ts';
 export class PgBackend implements Backend {
@@ -178,7 +185,27 @@ export class PgBackend implements Backend {
       ])
     ).rows[0].value;
   }
-  async load() {
+  async attachment(id: unknown) {
+    if (!isStoredId(id)) return { flavorImage: false };
+    try {
+      const found = (
+        await this.db.query<{ value: { attachment: Attachment; flavorImage: boolean } | null }>(
+          'select public.dexter_branch_attachment(coalesce($1,private.legacy_branch()),$2) as value',
+          [this.branchId ?? null, id],
+        )
+      ).rows[0].value;
+      return found ?? { flavorImage: false };
+    } catch (error) {
+      // Bases anteriores a la migración: igual que el gateway, se lee el estado completo.
+      if ((error as { code?: string }).code !== '42883') throw error;
+    }
+    const { state } = await this.load();
+    return {
+      attachment: state.attachments.find((a) => a.id === id),
+      flavorImage: state.flavors.some((f) => f.imageId === id),
+    };
+  }
+  async load(_options?: { enrich?: boolean }) {
     const raw = (
       await this.db.query<{ value: { state: State; revision: number } }>(
         'select public.dexter_branch_read_state(coalesce($1,private.legacy_branch()))as value',

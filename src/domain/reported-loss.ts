@@ -104,6 +104,53 @@ function positive(value: unknown, integer = false) {
   );
   return n;
 }
+/** Texto fijo que reemplaza «¿Qué?» al consultar el costo: el costo no depende de lo escrito. */
+export const LOSS_QUOTE_WHAT = 'descripción';
+/**
+ * Lo que necesita la consulta de costo de una pérdida. Lo escrito en «¿Qué?» solo importa para saber
+ * si está vacío, así que escribir la descripción no repite la consulta con cada letra.
+ */
+export function lossQuoteInput(values: Record<string, any>, kind: string, candyMode: string) {
+  const input: Record<string, unknown> = Object.fromEntries(
+    ['sizeId', 'flavorIds', 'flavorId', 'fraction', 'quantity', 'withCandy', 'presentationId', 'article'].map(
+      (key) => [key, values[key]],
+    ),
+  );
+  input.what = typeof values.what === 'string' && values.what.trim() ? LOSS_QUOTE_WHAT : values.what;
+  return { ...input, kind, candyMode };
+}
+/**
+ * Falso solo si a la pérdida le falta algo que lossPreview exige; entonces la consulta fallaría y no
+ * se envía. Verdadero no garantiza que el cálculo funcione: eso lo decide el servidor.
+ */
+export function lossQuoteReady(input: Record<string, any>) {
+  const quantity = input.quantity;
+  if (
+    quantity !== undefined &&
+    !(
+      (typeof quantity === 'number' || (typeof quantity === 'string' && quantity.trim().length > 0)) &&
+      Number(quantity) > 0 &&
+      Number(quantity) <= 100000
+    )
+  )
+    return false;
+  switch (input.kind) {
+    case 'served':
+      return !!input.sizeId && Array.isArray(input.flavorIds) && input.flavorIds.length > 0;
+    case 'open_bag':
+      return !!input.flavorId && [1 / 8, 0.25, 0.5, 7 / 8].includes(Number(input.fraction));
+    case 'sealed_bag':
+      return !!input.flavorId;
+    case 'cups':
+      return !!input.sizeId;
+    case 'candy':
+      return !!input.presentationId;
+    case 'other':
+      return typeof input.what === 'string' && !!input.what.trim() && !!input.article;
+    default:
+      return false;
+  }
+}
 export function lossPreview(state: State, input: Record<string, any>, at: string) {
   const components: Record<string, number> = {};
   let description = '';
