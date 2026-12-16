@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import { shiftCountArticles, visibleClosingPreview } from '../src/domain/engine.ts';
 import type { Actor, Command, CommandType } from '../src/domain/types.ts';
 import { pinHash } from '../src/server/crypto.ts';
@@ -37,7 +37,7 @@ async function call(
 ) {
   const response = await gateway(
     new Request('http://localhost/dexter/' + path, {
-      method: 'POST',
+      method: body === undefined ? 'GET' : 'POST',
       headers: bearer
         ? {
             authorization: 'Bearer ' + bearer,
@@ -179,8 +179,20 @@ it('vincula la tablet una vez y conserva el cierre, la apertura y los reintentos
     shiftId,
   );
   expect((await execute(firstSession, initialClose)).code).toBe('COUNT_RECOUNT');
+  const sync = 'sync?since=' + (await db.forBranch(branchId).revision());
+  const listDevices = vi.spyOn(PgBackend.prototype, 'devices');
+  try {
+    const unchanged = await call(sync, undefined, firstSession, deviceId, token, branchId);
+    expect(unchanged.body).toMatchObject({ unchanged: true, actor: { id: first.id, deviceId } });
+    expect(listDevices.mock.calls).toEqual([[{ id: deviceId }]]);
+  } finally {
+    listDevices.mockRestore();
+  }
   const resumed = (await login('caja', '123456')).body.session.access_token;
   expect((await call('snapshot', {}, firstSession)).body.code).toBe('REGISTER_SESSION_REVOKED');
+  expect((await call(sync, undefined, firstSession, deviceId, token, branchId)).body.code).toBe(
+    'REGISTER_SESSION_REVOKED',
+  );
   expect((await execute(resumed, initialClose)).code).toBe('COUNT_RECOUNT');
   const recount = await execute(
     resumed,

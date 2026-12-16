@@ -173,15 +173,27 @@ test('guarda el nombre escrito sin Enter al enviar el pedido a caja', async ({ p
 
 test('el administrador consulta exportación y avisos desde Configuración', async ({ page }) => {
   await enter(page, true);
+  let historyRequests = 0;
+  page.on('request', (request) => {
+    if (request.method() === 'GET' && new URL(request.url()).pathname.endsWith('/dexter/history'))
+      historyRequests++;
+  });
   await nav(page, 'Configuración');
   await page.getByRole('button', { name: 'Registros', exact: true }).click();
-  await page.getByRole('button', { name: 'Auditoría', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'Avisos a administradores' })).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'Rastro de auditoría' })).toBeVisible();
   await page.getByRole('button', { name: 'Exportación', exact: true }).click();
   const download = page.waitForEvent('download');
   await page.getByRole('button', { name: 'Exportar información', exact: true }).click();
   expect((await download).suggestedFilename()).toMatch(/^dexter-exportacion-.*\.zip$/);
+  expect(historyRequests).toBe(0);
+
+  const history = page.waitForResponse(
+    (response) =>
+      response.request().method() === 'GET' && new URL(response.url()).pathname.endsWith('/dexter/history'),
+  );
+  await page.getByRole('button', { name: 'Auditoría', exact: true }).click();
+  expect((await history).ok()).toBe(true);
+  await expect(page.getByRole('heading', { name: 'Avisos a administradores' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Rastro de auditoría' })).toBeVisible();
 });
 
 test('el administrador consulta aperturas y mantiene el historial de turnos', async ({ page, request }) => {

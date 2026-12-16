@@ -13,7 +13,7 @@ class FakeSupabase {
   readonly states = new Map<string, State>();
   readonly calls: string[] = [];
   readonly delay = new Map<string, number>();
-  deltaCalls = 0;
+  readonly deltaBases: number[] = [];
   raceAtDeltaCall?: number;
 
   constructor(names: string[]) {
@@ -42,9 +42,10 @@ class FakeSupabase {
       };
     }
     if (name === 'dexter_branch_read_delta') {
-      this.deltaCalls++;
+      const since = Number(args.p_since);
+      this.deltaBases.push(since);
       let revision = this.revisions.get(branch) ?? 0;
-      if (this.deltaCalls === this.raceAtDeltaCall) {
+      if (this.deltaBases.length === this.raceAtDeltaCall) {
         revision++;
         this.revisions.set(branch, revision);
         this.states.set(branch, {
@@ -56,7 +57,7 @@ class FakeSupabase {
         data: {
           revision,
           changes: {
-            flavors: revision > Number(args.p_since) ? (this.states.get(branch)?.flavors ?? []) : [],
+            flavors: revision > since ? (this.states.get(branch)?.flavors ?? []) : [],
           },
           deleted: [],
         },
@@ -124,17 +125,31 @@ describe('V6 raw backend cache', () => {
     expect(fake.calls.filter((call) => call === 'dexter_branch_read_state')).toHaveLength(2);
   });
 
-  it('applies a delta that overtakes the cached revision before returning sync', async () => {
+  it('uses the observed revision and the same delta for cache and client', async () => {
     const fake = new FakeSupabase(['a']);
     const store = backend(fake, 'a');
     await store.load();
     fake.revisions.set('a', 2);
     fake.states.set('a', { ...branchState('a'), flavors: [{ id: 'a-flavor', name: 'warm' }] as never });
-    fake.raceAtDeltaCall = 2;
-    const result = await store.loadSync(1);
+    fake.raceAtDeltaCall = 1;
+    fake.calls.length = 0;
+    const result = await store.loadSync(1, false, 2);
     expect(result.revision).toBe(3);
     expect(result.state.flavors[0].name).toBe('latest');
     expect(result.changedIds.flavors).toContain('a-flavor');
+    expect(fake.calls).toEqual(['dexter_branch_read_delta', 'dexter_branch_security']);
+  });
+
+  it('reads the complete client delta when the warm cache starts at another revision', async () => {
+    const fake = new FakeSupabase(['a']);
+    fake.revisions.set('a', 2);
+    const store = backend(fake, 'a');
+    await store.load();
+    fake.revisions.set('a', 3);
+    const result = await store.loadSync(1, false, 3);
+    expect(result.revision).toBe(3);
+    expect(result.changedIds.flavors).toContain('a-flavor');
+    expect(fake.deltaBases).toEqual([2, 1]);
   });
 
   it('bounds locals to four entries and expires entries after the TTL', async () => {
