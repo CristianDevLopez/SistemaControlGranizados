@@ -9,6 +9,7 @@ import { businessDay } from '../domain/business-date.ts';
 import { useEffect, useRef, useState } from 'react';
 import { Plus, ClipboardCheck, ShieldCheck, Wallet } from 'lucide-react';
 import { useApp } from '../lib/store.tsx';
+import { CancelShiftButton } from './CancelShift.tsx';
 import { parseMoney } from '../lib/money.ts';
 import { api } from '../lib/api.ts';
 import {
@@ -23,7 +24,6 @@ import {
 } from '../domain/engine.ts';
 import { isSale } from '../domain/payment-methods.ts';
 import { hasPermission, isShiftCashier, shiftBlocksSales } from '../domain/access.ts';
-import { shiftCancelBlocker } from '../domain/cancel-shift.ts';
 import { hasPosteriorClosingReview, inRehearsalPeriod } from '../domain/closing-archive.ts';
 import { transferAccountName } from './payment-labels.ts';
 import type { ClosingCountMode, ClosingPreview, CommandType, Shift } from '../domain/types.ts';
@@ -1184,29 +1184,7 @@ function AdminCash() {
                     Autorizar turno
                   </button>
                 )}
-                {cashTab === 'current' && admin && !shiftCancelBlocker(state, active) && (
-                  <button
-                    className="button secondary"
-                    disabled={!app.online}
-                    onClick={() =>
-                      setForm({
-                        title: 'Anular turno',
-                        type: 'v4',
-                        extra: { action: 'cancel_shift', shiftId: active.id },
-                        fields: [
-                          {
-                            name: 'notes',
-                            label: 'Motivo. El turno queda como si nunca se hubiera abierto.',
-                            type: 'textarea',
-                            required: true,
-                          },
-                        ],
-                      })
-                    }
-                  >
-                    Anular turno
-                  </button>
-                )}
+                {cashTab === 'current' && admin && <CancelShiftButton state={state} shift={active} />}
                 {active.status === 'requested' && !active.blindOpening?.depth && !app.online && owns && (
                   <OfflineOpening shiftId={active.id} />
                 )}

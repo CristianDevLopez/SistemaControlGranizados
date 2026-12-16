@@ -769,8 +769,9 @@ test('un admin anula una solicitud de turno equivocada y se puede pedir otra', a
   await nav(page, 'Turno y caja');
   await page.getByRole('button', { name: 'Anular turno', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Anular turno', exact: true });
+  await expect(dialog).toContainText('Sirve aunque ya tenga el conteo de apertura.');
   await dialog.getByLabel('Motivo', { exact: false }).fill('Lo pidió la persona equivocada');
-  await dialog.getByRole('button', { name: 'Guardar', exact: true }).click();
+  await dialog.getByRole('button', { name: 'Anular turno', exact: true }).click();
   await expect(dialog).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Autorizar turno', exact: true })).toHaveCount(0);
   const snapshot = await request.get(server + '/dexter/snapshot', { headers: headers(admin) });
@@ -780,6 +781,36 @@ test('un admin anula una solicitud de turno equivocada y se puede pedir otra', a
     rejectionNotes: 'Turno anulado: Lo pidió la persona equivocada',
   });
   expect((await command(request, 'request_shift', {}, cashier)).status).toBe('accepted');
+});
+
+test('la ventana de anular explica por qué no se puede anular un turno con ventas', async ({
+  page,
+  request,
+}) => {
+  await request.post(server + '/reset', { data: { v4: true } });
+  const before = (await snapshot(request)).state;
+  const open = before.shifts.find((s: { status: string }) => s.status === 'open');
+  const sale = await command(
+    request,
+    'create_order',
+    {
+      orderId: crypto.randomUUID(),
+      lines: [{ flavorId: ids.flavor, sizeId: before.sizes[0].id, quantity: 1 }],
+    },
+    cashier,
+  );
+  expect(sale).toMatchObject({ status: 'accepted' });
+  await enterAdmin(page);
+  await nav(page, 'Turno y caja');
+  await page.getByRole('button', { name: 'Anular turno', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Anular turno', exact: true });
+  await expect(dialog.getByRole('alert')).toContainText('Este turno no se puede anular.');
+  await expect(dialog.getByLabel(/Motivo/)).toHaveCount(0);
+  await dialog.getByRole('button', { name: 'Entendido', exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  expect((await snapshot(request)).state.shifts.find((s: { id: string }) => s.id === open.id).status).toBe(
+    'open',
+  );
 });
 
 test('anula un turno abierto sin conteo y asigna otro principal con un admin', async ({ page, request }) => {
@@ -793,7 +824,7 @@ test('anula un turno abierto sin conteo y asigna otro principal con un admin', a
   await cancel.press('Enter');
   const dialog = page.getByRole('dialog', { name: 'Anular turno', exact: true });
   await dialog.getByLabel(/Motivo/).fill('Solicitud equivocada y caja sin ventas');
-  await dialog.getByRole('button', { name: 'Guardar', exact: true }).press('Enter');
+  await dialog.getByRole('button', { name: 'Anular turno', exact: true }).press('Enter');
   await expect(dialog).toHaveCount(0);
   expect((await snapshot(request)).state.shifts.find((s: { id: string }) => s.id === shiftId)).toMatchObject({
     status: 'rejected',

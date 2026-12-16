@@ -6,7 +6,6 @@ import { ProfitMovements } from './ProfitDistributions.tsx';
 import { PayrollApproval } from './Payroll.tsx';
 import { reviewInbox } from '../domain/review-inbox.ts';
 import { archivedShiftReview } from '../domain/closing-archive.ts';
-import { shiftCancelBlocker } from '../domain/cancel-shift.ts';
 import { OpeningVoidReview } from './OpeningVoids.tsx';
 import { ReportedLossTime } from './ReportLoss.tsx';
 import { liquidAlertLabels } from './LiquidAlerts.tsx';
@@ -21,6 +20,7 @@ import { V4Mermas } from './V4Mermas.tsx';
 import { useState } from 'react';
 import { articles, currentPayments, paymentMethod } from '../domain/engine.ts';
 import { useApp } from '../lib/store.tsx';
+import { CancelShiftButton } from './CancelShift.tsx';
 import {
   Badge,
   Empty,
@@ -923,28 +923,8 @@ function LegacyControl({
                               : 'Revisar turno'}
                           </button>
                         )}
-                        {actor.role === 'admin' && !shiftCancelBlocker(state, shift) && (
-                          <button
-                            className="button small secondary"
-                            disabled={!app.online}
-                            onClick={() =>
-                              setAction({
-                                title: 'Anular turno',
-                                command: 'v4',
-                                payload: { action: 'cancel_shift', shiftId: shift.id },
-                                fields: [
-                                  {
-                                    name: 'notes',
-                                    label: 'Motivo. El turno queda como si nunca se hubiera abierto.',
-                                    type: 'textarea',
-                                    required: true,
-                                  },
-                                ],
-                              })
-                            }
-                          >
-                            Anular turno
-                          </button>
+                        {actor.role === 'admin' && (
+                          <CancelShiftButton state={state} shift={shift} className="button small secondary" />
                         )}
                         {!shift.cancellation && <TurnCorrectionButton shift={shift} />}
                       </RequestCard>
