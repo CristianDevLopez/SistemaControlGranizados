@@ -2069,8 +2069,8 @@ function applyCommandCore(
       if (adminOpening) admin(actor);
       else
         assert(
-          actor.role !== 'apoyo' && actor.primary,
-          'Solo el encargado en el equipo de caja solicita turno.',
+          actor.role !== 'apoyo' && (actor.online || actor.primary),
+          'Solo un cajero solicita turno, con conexión.',
           'FORBIDDEN',
         );
       assert(

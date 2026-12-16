@@ -1663,7 +1663,7 @@ function replaySync(ctx: V4Context) {
   assert(request?.originalCommand, 'Operación en conflicto no disponible.');
   assert(
     actor.role === 'admin' ||
-      (actor.primary &&
+      ((actor.online || actor.primary) &&
         request.by === actor.id &&
         request.originalCommand.actorId === actor.id &&
         state.shifts.some(

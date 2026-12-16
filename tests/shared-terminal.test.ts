@@ -48,28 +48,38 @@ async function authenticated(route: string, actor: typeof cashier, deviceId = id
   return { status: response.status, body: await response.json() };
 }
 
-it('permite handoff solo del equipo principal activo y revoca la sesión operativa anterior', async () => {
-  expect((await login(support.username!, '654321', ids.device, 'wrong-token')).status).toBe(403);
+it('cada persona entra en cualquier equipo con un equipo propio, sin quitarle el suyo a otra', async () => {
+  // Con un token equivocado no usa ese equipo: registra uno nuevo a su nombre.
+  const wrong = await login(support.username!, '654321', ids.device, 'wrong-token');
+  expect(wrong.status).toBe(200);
+  expect(wrong.body.deviceId).not.toBe(ids.device);
+  expect(wrong.body.deviceToken).toEqual(expect.any(String));
 
+  // Sin acceso activo al local no entra.
   await db.db.query('update private.branch_members set active=false where user_id=$1', [support.id]);
   expect((await login(support.username!, '654321', ids.device)).status).toBe(403);
   await db.db.query('update private.branch_members set active=true where user_id=$1', [support.id]);
 
-  expect((await login(cashier.username!, '123456', ids.supportDevice)).status).toBe(403);
-
-  const handedOff = await login(support.username!, '654321', ids.device);
-  expect(handedOff.status).toBe(200);
-  expect(handedOff.body.deviceId).toBe(ids.device);
-  expect((await db.devices()).find((device) => device.id === ids.device)?.userId).toBe(support.id);
-  expect((await db.load()).state.audit.find((entry) => entry.action === 'device_handoff')).toMatchObject({
-    by: support.id,
-    deviceId: ids.device,
+  // En el equipo de otra persona entra con un equipo propio y el equipo de la otra persona no cambia.
+  const shared = await login(support.username!, '654321', ids.device);
+  expect(shared.status).toBe(200);
+  expect(shared.body.deviceId).not.toBe(ids.device);
+  const devices = await db.devices();
+  expect(devices.find((device) => device.id === ids.device)).toMatchObject({
+    userId: cashier.id,
+    primary: true,
   });
+  expect(devices.find((device) => device.id === shared.body.deviceId)).toMatchObject({
+    userId: support.id,
+    active: true,
+    primary: false,
+  });
+  expect((await db.load()).state.audit.some((entry) => entry.action === 'device_handoff')).toBe(false);
+  expect((await authenticated('snapshot', cashier)).status).toBe(200);
 
-  expect((await authenticated('snapshot', cashier)).status).toBe(403);
-  expect((await authenticated('snapshot', support, ids.device)).status).toBe(200);
-  expect((await db.devices()).find((device) => device.id === ids.device)?.primary).toBe(true);
-  expect((await db.devices()).find((device) => device.id === ids.device)?.tokenHash).toBe(
-    await sha256('test-device-token'),
-  );
+  // Con su propio equipo vuelve a entrar sin registrar otro.
+  const again = await login(support.username!, '654321', shared.body.deviceId, shared.body.deviceToken);
+  expect(again.status).toBe(200);
+  expect(again.body.deviceId).toBe(shared.body.deviceId);
+  expect(again.body.deviceToken).toBeUndefined();
 });

@@ -7,7 +7,7 @@ import { V4Settings } from './V4Settings.tsx';
 import { orderedFlavors } from '../domain/flavors.ts';
 import { supplies } from '../domain/supplies.ts';
 import { configuredAdditions } from '../domain/additions.ts';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import {
   Plus,
   SlidersHorizontal,
@@ -19,7 +19,7 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import { useApp } from '../lib/store.tsx';
-import { api, localRegister, registerLocalCash } from '../lib/api.ts';
+import { api } from '../lib/api.ts';
 import { getMeta, setMeta, type OfflineAuthorizer } from '../lib/db.ts';
 import type { CommandType, Result } from '../domain/types.ts';
 import { DEFAULT_LIQUID_BAG_WINDOW } from '../domain/initial.ts';
@@ -42,10 +42,6 @@ export function Settings() {
     { state, actor, profiles, devices } = app.data!,
     settings = state.settings[0];
   const [sub, setSub] = useState('flavors');
-  const [register, setRegister] = useState<Awaited<ReturnType<typeof localRegister>>>();
-  useEffect(() => {
-    void localRegister().then(setRegister);
-  }, []);
   const [tab, setTab] = useState('catalog'),
     [form, setForm] = useState<{
       title: string;
@@ -54,7 +50,6 @@ export function Settings() {
       initial?: Record<string, unknown>;
       save: (values: Record<string, any>) => Promise<unknown>;
     } | null>(null),
-    [code, setCode] = useState<string | null>(null),
     [error, setError] = useState('');
   const businessForm = (
     title: string,
@@ -814,23 +809,6 @@ export function Settings() {
                             {sub === 'users' && p.role !== 'admin' && p.active && (
                               <button
                                 className="button small secondary"
-                                onClick={async () => {
-                                  try {
-                                    const result = await api<{ code: string }>('devices/invite', {
-                                      userId: p.id,
-                                    });
-                                    setCode(result.code);
-                                  } catch (error) {
-                                    setError((error as Error).message);
-                                  }
-                                }}
-                              >
-                                Registrar dispositivo
-                              </button>
-                            )}
-                            {sub === 'users' && p.role !== 'admin' && p.active && (
-                              <button
-                                className="button small secondary"
                                 onClick={() =>
                                   setForm({
                                     title: `Asignar PIN a ${p.name}`,
@@ -876,41 +854,12 @@ export function Settings() {
             </Panel>
           )}
           {sub === 'devices' && (
-            <Panel
-              title="Dispositivos registrados"
-              action={
-                actor.branchId &&
-                !register?.confirmed && (
-                  <button
-                    className="button secondary"
-                    disabled={!app.online || app.previewing}
-                    onClick={() =>
-                      setForm({
-                        title: 'Registrar esta tablet como Caja del local',
-                        submit: 'Registrar Caja del local',
-                        fields: [
-                          {
-                            name: 'confirm',
-                            label:
-                              'Esta tablet se queda en el local. Los cajeros autorizados usarán su propio PIN.',
-                            type: 'checkbox',
-                            required: true,
-                          },
-                        ],
-                        save: async () => {
-                          await registerLocalCash(actor.branchId!);
-                          setRegister(await localRegister());
-                          await app.load();
-                          app.toast('Caja del local registrada. El cajero puede ingresar con su PIN.');
-                        },
-                      })
-                    }
-                  >
-                    Registrar Caja del local
-                  </button>
-                )
-              }
-            >
+            <Panel title="Dispositivos">
+              <p className="panel-copy">
+                Cada persona entra con su usuario y PIN en cualquier equipo, y el equipo aparece aquí solo.
+                Desactivar un equipo cierra la sesión en ese equipo; para que una persona no entre más,
+                desactiva su usuario. El equipo principal solo hace falta para trabajar sin internet.
+              </p>
               <div className="table-wrap">
                 <table>
                   <thead>
@@ -1124,26 +1073,6 @@ export function Settings() {
               app.toast('Cambio guardado.');
             }}
           />
-        </Modal>
-      )}
-      {code && (
-        <Modal title="Código de registro de dispositivo" onClose={() => setCode(null)}>
-          <div className="detail-content">
-            <p>
-              El empleado debe escribir este código junto con su usuario y PIN en «Registrar un dispositivo
-              nuevo». Vence en 15 minutos y se utiliza una vez.
-            </p>
-            <code className="large-code">{code}</code>
-            <button
-              className="button primary"
-              onClick={async () => {
-                await navigator.clipboard.writeText(code);
-                app.toast('Código copiado.');
-              }}
-            >
-              Copiar código
-            </button>
-          </div>
         </Modal>
       )}
     </div>

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { ArrowRight, ShieldCheck, WifiOff, Smartphone, FlaskConical } from 'lucide-react';
+import { ArrowRight, ShieldCheck, WifiOff, FlaskConical } from 'lucide-react';
 import {
   api,
   ApiError,
@@ -7,7 +7,6 @@ import {
   loginAdmin,
   loginGoogle,
   loginPin,
-  localRegister,
   session,
   saveDeviceCredential,
 } from '../lib/api.ts';
@@ -123,10 +122,6 @@ export function Login({ onRecover }: { onRecover: () => void }) {
     ),
     [error, setError] = useState(() => googleLoginError(window.location)),
     [busy, setBusy] = useState(false);
-  const [sharedRegister, setSharedRegister] = useState(false);
-  useEffect(() => {
-    void localRegister().then((register) => setSharedRegister(!!register?.confirmed));
-  }, []);
   const ready = async () => {
     try {
       await app.load();
@@ -188,8 +183,6 @@ export function Login({ onRecover }: { onRecover: () => void }) {
         await loginPin({
           username: v('username'),
           pin: v('pin'),
-          enrollmentCode: v('enrollment'),
-          deviceName: v('deviceName') || 'Celular',
         });
         const s = await session();
         if (s) await cacheLocalPin(v('pin'), s.user.id);
@@ -374,9 +367,6 @@ export function Login({ onRecover }: { onRecover: () => void }) {
           )}
           {mode === 'employee' && (
             <>
-              {sharedRegister && (
-                <p className="notice info">Caja del local · Ingresa con tu usuario y PIN.</p>
-              )}
               <label>
                 Usuario
                 <input
@@ -401,21 +391,6 @@ export function Login({ onRecover }: { onRecover: () => void }) {
                   placeholder="6 dígitos"
                 />
               </label>
-              {!sharedRegister && (
-                <details>
-                  <summary>
-                    <Smartphone size={16} /> Registrar un dispositivo nuevo
-                  </summary>
-                  <label>
-                    Código del administrador
-                    <input name="enrollment" autoComplete="off" />
-                  </label>
-                  <label>
-                    Nombre del equipo
-                    <input name="deviceName" placeholder="Celular de apoyo" />
-                  </label>
-                </details>
-              )}
             </>
           )}
           {mode === 'device' && (

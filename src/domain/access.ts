@@ -105,14 +105,15 @@ export function isShiftCashier(actor: Actor, shift: Shift | undefined): boolean 
     !!shift &&
     actor.role !== 'apoyo' &&
     shift.cashierId === actor.id &&
-    ((actor.primary && shift.deviceId === actor.deviceId) || (actor.role === 'admin' && actor.online))
+    (actor.online || shift.deviceId === actor.deviceId)
   );
 }
 
 export function isOrderAssistant(actor: Actor, state: State): boolean {
   if (actor.role !== 'encargado') return false;
   const shift = operatingShift(state);
-  return !actor.primary || (!!shift && !isShiftCashier(actor, shift));
+  // Con un turno abierto de otro cajero, o fuera del equipo del turno sin conexión, solo envía a caja.
+  return !!shift && !isShiftCashier(actor, shift);
 }
 
 export function isCustomerOrderCommand(type: CommandType): boolean {

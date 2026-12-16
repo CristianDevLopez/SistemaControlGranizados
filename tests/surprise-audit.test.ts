@@ -48,8 +48,11 @@ it('exige turno abierto, selección válida y al menos un ítem', () => {
 
 it('solo el responsable del turno puede ingresar el conteo; ser admin no permite sustituirlo', () => {
   const state = start();
-  for (const actor of [admin, other, { ...cashier, deviceId: ids.remote }])
-    expect(() => submit(state, {}, actor)).toThrow(/encargado y equipo/);
+  for (const actor of [admin, other]) expect(() => submit(state, {}, actor)).toThrow(/encargado y equipo/);
+  // El turno es de la persona: con conexión responde desde cualquiera de sus equipos.
+  expect(submit(state, {}, { ...cashier, deviceId: ids.remote, primary: false }).counts[0].by).toBe(
+    cashier.id,
+  );
   expect(() => submit(state, {}, support)).toThrow(/permiso/);
   expect(() => submit(state, {}, { ...cashier, permissions: { shifts: false } })).toThrow(/permiso/);
   expect(() => submit(state, {}, { ...cashier, online: false })).toThrow(/conexión/);

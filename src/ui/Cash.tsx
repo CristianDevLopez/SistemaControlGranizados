@@ -606,7 +606,8 @@ function EmployeeCash() {
   const { auditId, auditRequest } = state.settings[0];
   const operationalAudit = auditRequest?.scope ? auditRequest : undefined;
   const owns = hasPermission(actor, 'shifts') && isShiftCashier(actor, active);
-  const canStart = actor.primary && actor.role !== 'apoyo' && hasPermission(actor, 'shifts');
+  // Cualquier cajero con permiso pide turno desde su equipo. Con el turno de otro cajero abierto, solo envía a caja.
+  const canStart = actor.role !== 'apoyo' && hasPermission(actor, 'shifts') && !state.sharedShift;
   const sharedRegister = !!actor.registerAuthorizedBy;
   const [count, setCount] = useState<EmployeeCountKind | null>(null);
   const { beforeCount, merchandisePrompt } = useMerchandiseBeforeCount();
@@ -1083,7 +1084,7 @@ function AdminCash() {
           <h2>Turno y efectivo</h2>
           <p>Una caja, un responsable y cada entrega confirmada.</p>
         </div>
-        {!active && (admin || (actor.primary && actor.role !== 'apoyo')) && (
+        {!active && (admin || actor.role !== 'apoyo') && (
           <button
             className="button primary"
             disabled={

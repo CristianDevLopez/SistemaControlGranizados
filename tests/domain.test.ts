@@ -183,10 +183,15 @@ describe('Operación del mostrador', () => {
     expect(s.payments[0].amount).toBe(28000);
     expect(stockBalances(s)[`liquid:${ids.flavor}`]).toBe(-24);
   });
-  it('rechaza cobrar desde apoyo, admin remoto u otro equipo', () => {
+  it('rechaza cobrar desde apoyo, otro admin u otro equipo sin conexión', () => {
     const { state, order: o } = order(fixture());
-    for (const actor of [support, admin, { ...cashier, deviceId: ids.remote }])
+    for (const actor of [support, admin, { ...cashier, deviceId: ids.remote, online: false }])
       expect(() => run(state, 'pay', { orderId: o.id }, actor)).toThrow(/encargado|permiso/);
+  });
+  it('el cajero del turno cobra con conexión desde cualquiera de sus equipos', () => {
+    const { state, order: o } = order(fixture());
+    const phone = { ...cashier, deviceId: ids.remote, primary: false };
+    expect(run(state, 'pay', { orderId: o.id }, phone).state.orders[0].status).not.toBe('open');
   });
   it('conserva degustaciones sin venta y descuenta una onza', () => {
     let s = run(fixture(), 'taste', { flavorId: ids.flavor }).state;

@@ -81,7 +81,12 @@ it('vincula la tablet una vez y conserva el cierre, la apertura y los reintentos
   ).toHaveLength(1);
 
   expect((await login('apoyo', '654321')).status).toBe(403);
-  expect((await login('caja', '123456', 'wrong-token')).status).toBe(403);
+  // Con un token equivocado no entra a la Caja del local: entra con un equipo propio.
+  const personal = await login('caja', '123456', 'wrong-token');
+  expect(personal.status).toBe(200);
+  expect(personal.body).toMatchObject({ deviceToken: expect.any(String) });
+  expect(personal.body.deviceId).not.toBe(deviceId);
+  expect(personal.body.localRegister).toBeUndefined();
   await db.db.query("update private.branch_members set role='encargado' where user_id=$1", [support.id]);
   const firstSession = (await login('caja', '123456')).body.session.access_token;
   expect((await call('snapshot', {}, cashier.id)).body.code).toBe('REGISTER_SESSION_REVOKED');
