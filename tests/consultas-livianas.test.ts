@@ -1,0 +1,404 @@
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import type { Actor } from '../src/domain/types.ts';
+import { createGateway } from '../src/server/gateway.ts';
+import { pinHash, sha256 } from '../src/server/crypto.ts';
+import { PgBackend } from './support/backend.ts';
+import { PgliteSupabase } from './support/supabase-pglite.ts';
+import { NOW, admin, cashier, cmd, ids, owner, support } from './support/fixture.ts';
+
+// Estas pruebas pasan por el SupabaseBackend real (el del Edge Function) sobre PGlite con todas las
+// migraciones, y cuentan lo que la base le devuelve al gateway en cada solicitud.
+let db: PgBackend, client: PgliteSupabase, branch: string;
+let gateway: ReturnType<typeof createGateway>;
+const sessions = new Map<string, string>();
+
+beforeAll(async () => {
+  db = await PgBackend.create();
+  client = new PgliteSupabase(db.db);
+  branch = (await db.platform(admin.id, 'access')).legacyBranchId;
+  gateway = createGateway({ backend: client.backend(), allowedOrigins: [], now: () => new Date(NOW) });
+  for (const actor of [cashier, support, admin, owner]) sessions.set(actor.id, client.token(actor.id));
+}, 60000);
+afterAll(async () => db?.db.close());
+
+async function call(
+  actor: Actor,
+  path: string,
+  options: {
+    body?: unknown;
+    device?: string | null;
+    key?: string;
+    bearer?: string;
+    branchId?: string | null;
+  } = {},
+) {
+  const device = options.device === undefined ? actor.deviceId : options.device;
+  client.calls.length = 0;
+  const response = await gateway(
+    new Request('http://localhost/dexter/' + path, {
+      method: options.body === undefined ? 'GET' : 'POST',
+      headers: {
+        authorization: 'Bearer ' + (options.bearer ?? sessions.get(actor.id)),
+        ...(options.branchId === null ? {} : { 'x-branch-id': options.branchId ?? branch }),
+        'content-type': 'application/json',
+        ...(device ? { 'x-device-id': device, 'x-device-token': options.key ?? 'test-device-token' } : {}),
+      },
+      body: options.body === undefined ? undefined : JSON.stringify(options.body),
+    }),
+  );
+  return { status: response.status, body: await response.json(), reads: client.reads() };
+}
+/** Cada lectura una vez por solicitud. La revisión se lee dos veces en un sync con cambios: fijarla
+ * podría dejar inservible una caché que otra solicitud acaba de adelantar, y cuesta 18 bytes. */
+function expectEachReadOnce(names: string[]) {
+  const counts = new Map<string, number>();
+  for (const name of names) counts.set(name, (counts.get(name) ?? 0) + 1);
+  for (const [name, times] of counts)
+    expect(times, name).toBeLessThanOrEqual(name === 'dexter_branch_security:revision' ? 2 : 1);
+}
+const revision = async () => (await db.forBranch(branch).revision()) as number;
+const poll = async (actor: Actor, options: Parameters<typeof call>[2] = {}) =>
+  call(actor, 'sync?since=' + (await revision()), options);
+
+describe('sondeo sin cambios', () => {
+  it('lee solo la persona y el equipo de la solicitud, sin importar cuántos haya en el local', async () => {
+    const before = new Map<string, number>();
+    for (const actor of [cashier, support, admin]) {
+      const { status, body, reads } = await poll(actor);
+      expect(status, JSON.stringify(body)).toBe(200);
+      expect(body.unchanged).toBe(true);
+      expect(reads.names).not.toContain('dexter_branch_profiles');
+      expect(reads.names).not.toContain('devices:all');
+      expect(reads.names.filter((name) => name === 'devices:one')).toHaveLength(1);
+      expect(reads.names.filter((name) => name === 'dexter_branch_profile')).toHaveLength(1);
+      // Antes eran 7 lecturas y unos 11,6 KB con 25 equipos; ahora un sondeo queda por debajo de 2 KB.
+      expect(reads.bytes).toBeLessThan(2000);
+      before.set(actor.id, reads.bytes);
+    }
+    const hash = await sha256('test-device-token');
+    for (let i = 0; i < 30; i++)
+      await db.forBranch(branch).saveDevice({
+        id: crypto.randomUUID(),
+        userId: [cashier.id, support.id, admin.id][i % 3],
+        name: 'Equipo adicional',
+        active: i % 4 !== 0,
+        primary: false,
+        tokenHash: hash,
+      });
+    for (let i = 0; i < 10; i++) {
+      const id = crypto.randomUUID();
+      await db.db.query('insert into auth.users(id,email) values($1,$2)', [id, `${id}@test.invalid`]);
+      await db.forBranch(branch).saveProfile({ id, name: 'Persona ' + i, role: 'apoyo', active: true });
+    }
+    for (const actor of [cashier, support, admin]) {
+      const { reads } = await poll(actor);
+      // Solo puede variar el número de revisión, que ganó dígitos con los cambios de arriba.
+      expect(reads.bytes - before.get(actor.id)!).toBeLessThanOrEqual(4);
+    }
+  });
+
+  it('la reserva de pedido valida al equipo con las mismas lecturas puntuales', async () => {
+    const order = await call(cashier, 'commands', {
+      body: {
+        commands: [
+          cmd(
+            'create_order',
+            {
+              lines: [{ flavorId: ids.flavor, sizeId: '00000000-0000-4000-8000-000000000016', quantity: 1 }],
+            },
+            cashier,
+            { branchId: branch },
+          ),
+        ],
+      },
+    });
+    expect(order.body.results[0].status, JSON.stringify(order.body)).toBe('accepted');
+    const lease = await call(cashier, 'order-lease', {
+      body: { orderId: order.body.results[0].referenceId, action: 'acquire' },
+    });
+    expect(lease.body.allowed).toBe(true);
+    expect(lease.reads.names).not.toContain('devices:all');
+    expect(lease.reads.names).not.toContain('dexter_branch_profiles');
+    expect(lease.reads.bytes).toBeLessThan(2000);
+  });
+});
+
+describe('sync con cambios', () => {
+  it('lee cada lista una sola vez y solo los equipos de la persona', async () => {
+    const since = await revision();
+    await db.db.query('update private.branch_runtime set revision=revision+1 where branch_id=$1', [branch]);
+    await db.db.query(
+      `update public.flavors set data=jsonb_set(data,'{name}','"Nombre nuevo"'),
+       revision=(select revision from private.branch_runtime where branch_id=$1) where id=$2`,
+      [branch, ids.flavor],
+    );
+    for (const actor of [cashier, support, admin]) {
+      const { status, body, reads } = await call(actor, 'sync?since=' + since);
+      expect(status, JSON.stringify(body)).toBe(200);
+      expect(body.delta).toBe(true);
+      const count = (name: string) => reads.names.filter((item) => item === name).length;
+      expect(count('dexter_branch_profiles')).toBe(1);
+      expect(count('devices:all')).toBe(1);
+      expect(count('devices:one')).toBe(1);
+      expectEachReadOnce(reads.names);
+      // Ninguna foto cambió: no se consulta el estado de subida de ninguna.
+      expect(reads.names).not.toContain('dexter_branch_security:media_list');
+      expect(reads.names).not.toContain('dexter_branch_media');
+      // Los empleados siguen recibiendo solo sus equipos; el admin, todos menos el privado.
+      expect(body.devices.length).toBeGreaterThan(0);
+      if (actor.role !== 'admin')
+        expect(body.devices.every((device: { userId?: string }) => device.userId === actor.id)).toBe(true);
+      else
+        expect(body.devices.some((device: { userId?: string }) => device.userId === cashier.id)).toBe(true);
+    }
+  });
+
+  it('completa solo las fotos que cambiaron con su estado de subida', async () => {
+    const photo = crypto.randomUUID();
+    const registered = await call(cashier, 'commands', {
+      body: {
+        commands: [
+          cmd(
+            'register_attachment',
+            { id: photo, name: 'foto.jpg', mime: 'image/jpeg', size: 1000 },
+            cashier,
+            { branchId: branch },
+          ),
+        ],
+      },
+    });
+    expect(registered.body.results[0].status, JSON.stringify(registered.body)).toBe('accepted');
+    const since = await revision();
+    await db.security('media_set', {
+      id: photo,
+      path: `${cashier.id}/${photo}.jpg`,
+      size: 1000,
+      mime: 'image/jpeg',
+      sha256: 'f'.repeat(64),
+    });
+    for (const actor of [cashier, admin]) {
+      const { body, reads } = await call(actor, 'sync?since=' + since);
+      expect(body.changes.attachments).toEqual([
+        expect.objectContaining({ id: photo, status: 'uploaded', name: 'foto.jpg' }),
+      ]);
+      expect(reads.names).not.toContain('dexter_branch_security:media_list');
+      expect(reads.names.filter((name) => name === 'dexter_branch_media')).toHaveLength(1);
+      expectEachReadOnce(reads.names);
+    }
+  });
+});
+
+describe('las reglas de acceso no cambian', () => {
+  it('un equipo desactivado cierra la sesión del equipo', async () => {
+    const id = crypto.randomUUID();
+    await db.forBranch(branch).saveDevice({
+      id,
+      userId: support.id,
+      name: 'Celular retirado',
+      active: false,
+      primary: false,
+      tokenHash: await sha256('test-device-token'),
+    });
+    const revoked = await poll(support, { device: id });
+    expect(revoked.status).toBe(403);
+    expect(revoked.body.code).toBe('DEVICE_REVOKED');
+  });
+
+  it('rechaza equipos ajenos, de otro local, con otra clave o con un identificador inválido', async () => {
+    expect((await poll(support, { device: cashier.deviceId })).body.code).toBe('DEVICE_REQUIRED');
+    expect((await poll(cashier, { key: 'otra-clave' })).body.code).toBe('DEVICE_REQUIRED');
+    expect((await poll(cashier, { device: crypto.randomUUID() })).body.code).toBe('DEVICE_REQUIRED');
+    const invalid = await poll(cashier, { device: 'no-es-un-equipo' });
+    expect(invalid.status).toBe(403);
+    expect(invalid.body.code).toBe('DEVICE_REQUIRED');
+    expect((await poll(cashier, { device: null })).body.code).toBe('DEVICE_REQUIRED');
+    const business = (await db.platform(admin.id, 'access')).businesses[0].id;
+    const other = (await db.platform(admin.id, 'branch_create', {
+      businessId: business,
+      name: 'Otra sede',
+      city: 'Cali',
+      status: 'active',
+    })) as { id: string };
+    const foreign = crypto.randomUUID();
+    await db.forBranch(other.id).saveDevice({
+      id: foreign,
+      userId: admin.id,
+      name: 'Equipo de otra sede',
+      active: true,
+      primary: false,
+      tokenHash: await sha256('test-device-token'),
+    });
+    // El admin tiene acceso a ambos locales, pero el equipo solo vale en el suyo.
+    expect((await poll(admin, { device: foreign })).body.code).toBe('DEVICE_REQUIRED');
+    // Sin X-Branch-Id el local sale del equipo de la solicitud, como antes, y esa misma lectura
+    // sirve para validarlo.
+    const byDevice = await call(admin, 'snapshot', { body: {}, device: foreign, branchId: null });
+    expect(byDevice.status, JSON.stringify(byDevice.body)).toBe(200);
+    expect(byDevice.body.actor.branchId).toBe(other.id);
+    expect(byDevice.reads.names.filter((name) => name === 'devices:one')).toHaveLength(1);
+  });
+
+  it('un usuario desactivado en el local o en general queda bloqueado', async () => {
+    await db.db.query('update private.branch_members set active=false where user_id=$1 and branch_id=$2', [
+      support.id,
+      branch,
+    ]);
+    const local = await poll(support);
+    expect(local.status).toBe(403);
+    expect(local.body.code).toBe('USER_REVOKED');
+    await db.db.query('update private.branch_members set active=true where user_id=$1 and branch_id=$2', [
+      support.id,
+      branch,
+    ]);
+    expect((await poll(support)).status).toBe(200);
+    await db.db.query('update public.profiles set active=false where id=$1', [support.id]);
+    const global = await poll(support);
+    expect(global.status).toBe(403);
+    expect(global.body.code).toBe('USER_REVOKED');
+    await db.db.query('update public.profiles set active=true where id=$1', [support.id]);
+  });
+
+  it('conserva el PIN temporal: lo marca en la persona y solo deja consultar', async () => {
+    await db.security('staff_set', {
+      userId: support.id,
+      salt: 'temporal',
+      hash: await pinHash('111111', 'temporal'),
+      requiresPinChange: true,
+    });
+    const polled = await call(support, 'snapshot', { body: {} });
+    expect(polled.status).toBe(200);
+    expect(polled.body.actor.requiresPinChange).toBe(true);
+    const blocked = await call(support, 'order-lease', {
+      body: { orderId: crypto.randomUUID(), action: 'acquire' },
+    });
+    expect(blocked.body.code).toBe('PIN_CHANGE_REQUIRED');
+  });
+
+  it('el superadministrador entra con su sesión verificada y sin equipo de caja', async () => {
+    const first = await poll(owner, { device: null });
+    expect(first.status, JSON.stringify(first.body)).toBe(200);
+    expect(first.body.actor).toMatchObject({ superAdmin: true, primary: false });
+    const sessionDevice = first.body.actor.deviceId;
+    const again = await poll(owner, { device: null });
+    expect(again.body.actor.deviceId).toBe(sessionDevice);
+    expect(again.reads.names).not.toContain('devices:upsert');
+    expect(again.reads.names).not.toContain('devices:all');
+    await db.db.query('update public.devices set active=false where id=$1', [sessionDevice]);
+    const closed = await poll(owner, { device: null });
+    expect(closed.status).toBe(403);
+    expect(closed.body.error).toContain('La sesión privada no está disponible');
+    await db.db.query('update public.devices set active=true where id=$1', [sessionDevice]);
+  });
+
+  it('Caja del local sigue ligada a la sesión del cajero que ingresó con PIN', async () => {
+    const register = crypto.randomUUID(),
+      key = 'cd'.repeat(32);
+    await db.db.query(
+      'insert into public.devices(id,branch_id,register_authorized_by,name,token_hash) values($1,$2,$3,$4,$5)',
+      [register, branch, admin.id, 'Caja del local', await sha256(key)],
+    );
+    const login = await call(cashier, 'login-pin', {
+      body: { username: 'caja', pin: '123456', deviceId: register, deviceToken: key },
+      device: null,
+    });
+    expect(login.status, JSON.stringify(login.body)).toBe(200);
+    expect(login.body.localRegister).toBe(true);
+    // El acceso por PIN ya no recorre todos los equipos de todos los locales.
+    expect(login.reads.names).not.toContain('devices:all');
+    const session = login.body.session.access_token;
+    const polled = await poll(cashier, { device: register, key, bearer: session });
+    expect(polled.status, JSON.stringify(polled.body)).toBe(200);
+    expect(polled.body.unchanged).toBe(true);
+    expect(polled.body.actor).toMatchObject({ registerAuthorizedBy: admin.id, primary: true });
+    expect(polled.reads.names).toContain('dexter_branch_security:register_verify');
+    // Otra sesión del mismo cajero no sirve en la Caja del local.
+    const other = await poll(cashier, { device: register, key });
+    expect(other.body.code).toBe('REGISTER_SESSION_REVOKED');
+    await db.db.query('update public.devices set active=false where id=$1', [register]);
+    expect((await poll(cashier, { device: register, key, bearer: session })).body.code).toBe(
+      'DEVICE_REVOKED',
+    );
+  });
+});
+
+describe('funciones nuevas de la base', () => {
+  it('dexter_branch_profile devuelve el mismo elemento que dexter_branch_profiles', async () => {
+    await db.db.query(
+      `update private.branch_members set permissions='{"orders":false}' where user_id=$1 and branch_id=$2`,
+      [support.id, branch],
+    );
+    await db.db.query('update public.profiles set active=false where id=$1', [ids.third]);
+    const list = (
+      await db.db.query<{ value: { id: string }[] }>('select public.dexter_branch_profiles($1) as value', [
+        branch,
+      ])
+    ).rows[0].value;
+    const people = (await db.db.query<{ id: string }>('select id from public.profiles')).rows.map(
+      (r) => r.id,
+    );
+    expect(people).toContain(owner.id);
+    for (const person of [...people, crypto.randomUUID()]) {
+      const one = (
+        await db.db.query<{ value: unknown }>('select public.dexter_branch_profile($1,$2) as value', [
+          branch,
+          person,
+        ])
+      ).rows[0].value;
+      expect(one).toEqual(list.find((item) => item.id === person) ?? null);
+    }
+    await db.db.query('update public.profiles set active=true where id=$1', [ids.third]);
+  });
+
+  it('dexter_branch_media devuelve los mismos elementos que media_list, solo de las fotos pedidas', async () => {
+    const all = (await db.forBranch(branch).security('media_list')) as { id: string }[];
+    expect(all.length).toBeGreaterThan(0);
+    const wanted = [all[0].id, crypto.randomUUID()];
+    const some = (
+      await db.db.query<{ value: unknown }>('select public.dexter_branch_media($1,$2) as value', [
+        branch,
+        wanted,
+      ])
+    ).rows[0].value;
+    expect(some).toEqual([all[0]]);
+    const elsewhere = (
+      await db.db.query<{ value: unknown }>('select public.dexter_branch_media($1,$2) as value', [
+        crypto.randomUUID(),
+        wanted,
+      ])
+    ).rows[0].value;
+    expect(elsewhere).toEqual([]);
+  });
+});
+
+it('sin las funciones nuevas el gateway vuelve a las lecturas anteriores', async () => {
+  const legacy = await PgBackend.create();
+  try {
+    await legacy.db.exec(
+      'drop function public.dexter_branch_profile(uuid,uuid); drop function public.dexter_branch_media(uuid,uuid[]);',
+    );
+    const fallback = new PgliteSupabase(legacy.db);
+    const legacyBranch = (await legacy.platform(admin.id, 'access')).legacyBranchId;
+    const legacyGateway = createGateway({
+      backend: fallback.backend(),
+      allowedOrigins: [],
+      now: () => new Date(NOW),
+    });
+    const response = await legacyGateway(
+      new Request('http://localhost/dexter/snapshot', {
+        method: 'POST',
+        headers: {
+          authorization: 'Bearer ' + fallback.token(cashier.id),
+          'x-branch-id': legacyBranch,
+          'x-device-id': cashier.deviceId,
+          'x-device-token': 'test-device-token',
+        },
+        body: '{}',
+      }),
+    );
+    expect(response.status).toBe(200);
+    expect((await response.json()).actor.id).toBe(cashier.id);
+    expect(fallback.reads().names).toContain('dexter_branch_profiles');
+  } finally {
+    await legacy.db.close();
+  }
+}, 60000);

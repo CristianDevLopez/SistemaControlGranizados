@@ -1,7 +1,7 @@
 import { PGlite } from '@electric-sql/pglite';
 import { readFile, readdir } from 'node:fs/promises';
 import type { Session } from '@supabase/supabase-js';
-import type { AuthIdentity, Backend, DeviceSecret } from '../../src/server/backend.ts';
+import { isStoredId, type AuthIdentity, type Backend, type DeviceSecret } from '../../src/server/backend.ts';
 import type { CounterScope, CounterSnapshot, StateChanges } from '../../src/server/counter-state.ts';
 import { COLLECTIONS, type Command, type Profile, type Result, type State } from '../../src/domain/types.ts';
 import { sha256, pinHash } from '../../src/server/crypto.ts';
@@ -98,6 +98,22 @@ export class PgBackend implements Backend {
     return this.tokens.get(t) ?? null;
   }
   async profile(id: string) {
+    if (this.branchId) {
+      if (!isStoredId(id)) return null;
+      try {
+        return (
+          (
+            await this.db.query<{ value: Profile | null }>(
+              'select public.dexter_branch_profile($1,$2) as value',
+              [this.branchId, id],
+            )
+          ).rows[0].value ?? null
+        );
+      } catch (error) {
+        // Bases anteriores a la migración: igual que el gateway, se lee todo el equipo.
+        if ((error as { code?: string }).code !== '42883') throw error;
+      }
+    }
     return (await this.profiles()).find((p) => p.id === id) ?? null;
   }
   async profiles() {
@@ -118,6 +134,10 @@ export class PgBackend implements Backend {
       'insert into public.profiles(id,name,username,role,active,permissions)values($1,$2,$3,$4,$5,$6)on conflict(id)do update set name=excluded.name,username=excluded.username,role=excluded.role,active=excluded.active,permissions=excluded.permissions',
       [p.id, p.name, p.username ?? null, p.role, p.active, p.permissions ?? {}],
     );
+  }
+  async device(id: unknown) {
+    if (!isStoredId(id)) return null;
+    return (await this.devices({ id })).find((d) => d.id === id) ?? null;
   }
   async devices(filter?: Parameters<Backend['devices']>[0]) {
     return (

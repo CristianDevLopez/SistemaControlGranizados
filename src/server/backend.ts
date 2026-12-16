@@ -1,5 +1,5 @@
 import type { Session, SupabaseClient } from '@supabase/supabase-js';
-import type { Command, Device, Profile, Result, State } from '../domain/types.ts';
+import type { Collection, Command, Device, Profile, Result, State } from '../domain/types.ts';
 import type { CounterScope, CounterSnapshot, StateChanges } from './counter-state.ts';
 import { counterState } from './counter-state.ts';
 import {
@@ -20,14 +20,21 @@ export interface AuthIdentity {
   aal: 'aal1' | 'aal2';
   sessionId?: string;
 }
+/** Identificador tal como lo guarda Postgres: un valor distinto no puede coincidir con ninguna fila. */
+const STORED_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+export const isStoredId = (value: unknown): value is string =>
+  typeof value === 'string' && STORED_UUID.test(value);
 export interface Backend {
   readonly branchId?: string;
   forBranch(branchId: string): Backend;
   platform(actorId: string, action: string, payload?: Record<string, unknown>): Promise<any>;
   verifyUser(token: string): Promise<AuthIdentity | null>;
+  /** Una persona; en un local, solo su fila de ese local (rol, estado y permisos del local). */
   profile(id: string): Promise<Profile | null>;
   profiles(): Promise<Profile[]>;
   saveProfile(profile: Profile): Promise<void>;
+  /** Un equipo por id, del local si el backend está acotado a uno. */
+  device(id: unknown): Promise<DeviceSecret | null>;
   devices(filter?: DeviceFilter): Promise<DeviceSecret[]>;
   saveDevice(device: DeviceSecret): Promise<void>;
   setPrimary(id: string): Promise<void>;
@@ -103,7 +110,14 @@ export class SupabaseBackend implements Backend {
     }
   }
   async profile(id: string) {
-    if (this.branchId) return (await this.profiles()).find((p: Profile) => p.id === id) ?? null;
+    if (this.branchId) {
+      if (!isStoredId(id)) return null;
+      const result = await this.client.rpc('dexter_branch_profile', { p_branch: this.branchId, p_user: id });
+      // Mientras la migración no esté aplicada se conserva la lectura de todo el equipo.
+      if (result.error?.code === 'PGRST202')
+        return (await this.profiles()).find((p: Profile) => p.id === id) ?? null;
+      return (checked(result) as Profile | null) ?? null;
+    }
     const data = checked(await this.client.from('profiles').select('*').eq('id', id).maybeSingle());
     return data ? this.toProfile(data) : null;
   }
@@ -142,11 +156,8 @@ export class SupabaseBackend implements Backend {
       }),
     );
   }
-  async devices(filter?: DeviceFilter) {
-    let query = this.client.from('devices').select('*');
-    if (this.branchId) query = query.eq('branch_id', this.branchId);
-    if (filter) query = 'id' in filter ? query.eq('id', filter.id) : query.eq('user_id', filter.userId);
-    return checked(await query).map((d: any) => ({
+  private toDevice(d: any): DeviceSecret {
+    return {
       id: d.id,
       userId: d.user_id ?? undefined,
       registerAuthorizedBy: d.register_authorized_by ?? undefined,
@@ -156,7 +167,20 @@ export class SupabaseBackend implements Backend {
       tokenHash: d.token_hash,
       lastSeen: d.last_seen,
       branchId: d.branch_id,
-    }));
+    };
+  }
+  async device(id: unknown) {
+    if (!isStoredId(id)) return null;
+    let query = this.client.from('devices').select('*').eq('id', id);
+    if (this.branchId) query = query.eq('branch_id', this.branchId);
+    const row = checked(await query.maybeSingle());
+    return row ? this.toDevice(row) : null;
+  }
+  async devices(filter?: DeviceFilter) {
+    let query = this.client.from('devices').select('*');
+    if (this.branchId) query = query.eq('branch_id', this.branchId);
+    if (filter) query = 'id' in filter ? query.eq('id', filter.id) : query.eq('user_id', filter.userId);
+    return checked(await query).map((d: any) => this.toDevice(d));
   }
   async saveDevice(d: DeviceSecret) {
     checked(
@@ -277,9 +301,36 @@ export class SupabaseBackend implements Backend {
       if (delta.revision > raw.revision) raw = applyRawDelta(raw, delta);
       break;
     }
-    const state = await this.enrich(raw);
     const ids = changedIds(delta);
+    // Un delta solo envía las filas que cambiaron: basta con completar esas fotos y avisos.
+    // Si el cliente viene de una revisión posterior recibe el estado completo, completo como antes.
+    const state = since > raw.revision ? await this.enrich(raw) : await this.enrichChanged(raw, ids);
     return { ...state, changedIds: ids, deleted: delta.deleted ?? [] };
+  }
+  private async enrichChanged(raw: RawSnapshot, ids: Record<Collection, string[]>) {
+    const state = JSON.parse(JSON.stringify(raw.state)) as State;
+    const photos = new Set(ids.attachments);
+    if (state.attachments.some((a) => photos.has(a.id))) {
+      const uploads = await this.mediaFor([...photos]);
+      state.attachments = state.attachments.map((a: any) =>
+        photos.has(a.id) ? { ...a, ...uploads.find((u: any) => u.id === a.id) } : a,
+      );
+    }
+    const notices = new Set(ids.notifications);
+    if (state.notifications.some((n) => notices.has(n.id))) {
+      const dispatch = await this.security('notification_status');
+      state.notifications = state.notifications.map((n: any) =>
+        notices.has(n.id) ? { ...n, ...dispatch.find((d: any) => d.id === n.id) } : n,
+      );
+    }
+    return { state, revision: raw.revision };
+  }
+  /** Estado de subida de algunas fotos del local, con la misma forma que media_list. */
+  private async mediaFor(ids: string[]) {
+    if (!this.branchId) return this.security('media_list');
+    const result = await this.client.rpc('dexter_branch_media', { p_branch: this.branchId, p_ids: ids });
+    if (result.error?.code === 'PGRST202') return this.security('media_list');
+    return checked(result);
   }
   async loadHistory(before?: number, limit = 100) {
     const rpc = this.branchId ? 'dexter_branch_read_history' : 'dexter_read_history';

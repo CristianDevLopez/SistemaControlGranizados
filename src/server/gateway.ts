@@ -241,7 +241,7 @@ export function createGateway(options: GatewayOptions) {
           };
           await store.saveDevice(device);
         } else {
-          const provided = (await store.devices()).find((x) => x.id === body.deviceId);
+          const provided = (await store.device(body.deviceId)) ?? undefined;
           const trusted =
             !!provided &&
             provided.active &&
@@ -422,7 +422,7 @@ export function createGateway(options: GatewayOptions) {
       const requestedBranch = req.headers.get('x-branch-id');
       const knownDevice =
         !requestedBranch && req.headers.get('x-device-id')
-          ? await store.security('device_lookup', { id: id(req.headers.get('x-device-id')) })
+          ? await store.device(id(req.headers.get('x-device-id')).toLowerCase())
           : null;
       const branch =
         access.branches.find((b) => b.id === (requestedBranch ?? knownDevice?.branchId)) ??
@@ -459,8 +459,9 @@ export function createGateway(options: GatewayOptions) {
         admin();
         assert(!isSuperAdmin, 'Tu acceso de superadministrador no requiere registrar equipos.', 'FORBIDDEN');
         const previousId = req.headers.get('x-device-id');
+        const previous = previousId ? await store.device(previousId) : null;
         assert(
-          !previousId || !(await store.devices()).some((d) => d.id === previousId && !d.active),
+          !previous || previous.active,
           'El dispositivo fue desactivado. Solicita su reactivación a un administrador.',
           'DEVICE_REVOKED',
         );
@@ -480,6 +481,11 @@ export function createGateway(options: GatewayOptions) {
       }
       const deviceId = req.headers.get('x-device-id'),
         deviceToken = req.headers.get('x-device-token');
+      // Solo se lee el equipo de la solicitud, y una sola vez por solicitud.
+      const requestDevice = async (key: unknown) =>
+        (knownDevice && knownDevice.id === key && knownDevice.branchId === branch.id
+          ? knownDevice
+          : await store.device(key)) ?? undefined;
       let device: DeviceSecret | undefined;
       if (isSuperAdmin) {
         // Use the verified Auth session for auditing, independently of POS hardware.
@@ -490,7 +496,7 @@ export function createGateway(options: GatewayOptions) {
           branch.id === access.legacyBranchId
             ? authSessionId
             : `${hash.slice(0, 8)}-${hash.slice(8, 12)}-4${hash.slice(13, 16)}-a${hash.slice(17, 20)}-${hash.slice(20, 32)}`;
-        [device] = await store.devices({ id: sessionId });
+        device = await requestDevice(sessionId);
         if (!device) {
           device = {
             id: sessionId,
@@ -514,15 +520,11 @@ export function createGateway(options: GatewayOptions) {
           'FORBIDDEN',
         );
       } else {
-        const matchingDevices =
-          deviceId && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(deviceId)
-            ? await store.devices({ id: deviceId })
-            : [];
-        device = matchingDevices.find(
-          (x) =>
-            x.id === deviceId &&
-            (x.registerAuthorizedBy || x.userId === profile.id || profile.role === 'admin'),
-        );
+        const found = deviceId ? await requestDevice(deviceId) : undefined;
+        device =
+          found && (found.registerAuthorizedBy || found.userId === profile.id || profile.role === 'admin')
+            ? found
+            : undefined;
         assert(
           device && deviceToken && constantEqual(await sha256(deviceToken), device.tokenHash),
           'Dispositivo desactivado o no registrado.',
@@ -1168,7 +1170,7 @@ export function createGateway(options: GatewayOptions) {
       }
       if (route === 'devices/update') {
         admin();
-        const target = (await store.devices()).find((x) => x.id === body.deviceId);
+        const target = await store.device(body.deviceId);
         assert(target, 'Dispositivo desconocido.');
         assert(
           !target.userId || target.userId !== ownerId,
