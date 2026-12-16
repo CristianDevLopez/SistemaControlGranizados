@@ -1,3 +1,4 @@
+import { countsOutsideRejectedShifts } from './effective-counts.ts';
 import { stockBalances } from './engine.ts';
 import type { TankReading } from './tank-levels.ts';
 import type { State } from './types.ts';
@@ -18,7 +19,7 @@ type ReadingRow = {
 
 export function tankReadingHistory(state: State): ReadingRow[] {
   const rows: ReadingRow[] = [];
-  for (const count of state.counts.filter((item) => !item.revisesId)) {
+  for (const count of countsOutsideRejectedShifts(state).filter((item) => !item.revisesId)) {
     const at = count.cutoffAt ?? count.at;
     for (const group of [
       {

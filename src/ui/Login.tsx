@@ -13,6 +13,18 @@ import {
 } from '../lib/api.ts';
 import { cacheLocalPin, useApp } from '../lib/store.tsx';
 import { googleLoginError } from '../lib/admin-auth.ts';
+
+// Si el navegador no puede enmascarar el texto, conservar la protección nativa.
+const pinInput = {
+  type: typeof CSS !== 'undefined' && CSS.supports('-webkit-text-security', 'disc') ? 'text' : 'password',
+  className: 'secret',
+  spellCheck: false,
+  autoCorrect: 'off',
+  autoCapitalize: 'none',
+  onCopy: (e: React.ClipboardEvent) => e.preventDefault(),
+  onCut: (e: React.ClipboardEvent) => e.preventDefault(),
+  onDragStart: (e: React.DragEvent) => e.preventDefault(),
+};
 function consumeActivationToken() {
   const token = new URLSearchParams(window.location.hash.slice(1)).get('activar-superadmin');
   if (token) window.history.replaceState(null, '', window.location.pathname + window.location.search);
@@ -57,16 +69,16 @@ export function PinChange() {
         </div>
         <h2>Cambia tu PIN para continuar</h2>
         <p>El administrador te asignó un PIN temporal. Nadie más verá el nuevo PIN.</p>
-        <form className="login-form" onSubmit={submit}>
+        <form className="login-form" onSubmit={submit} autoComplete="off">
           <label>
             PIN nuevo
             <input
               name="pin"
-              type="password"
+              {...pinInput}
               inputMode="numeric"
               pattern="[0-9]{6}"
               maxLength={6}
-              autoComplete="new-password"
+              autoComplete="off"
               value={pin}
               onChange={(event) => setPin(event.target.value.replace(/\D/g, '').slice(0, 6))}
               required
@@ -76,11 +88,11 @@ export function PinChange() {
             Repite el PIN nuevo
             <input
               name="confirmation"
-              type="password"
+              {...pinInput}
               inputMode="numeric"
               pattern="[0-9]{6}"
               maxLength={6}
-              autoComplete="new-password"
+              autoComplete="off"
               value={confirmation}
               onChange={(event) => setConfirmation(event.target.value.replace(/\D/g, '').slice(0, 6))}
               required
@@ -295,7 +307,7 @@ export function Login({ onRecover }: { onRecover: () => void }) {
             </button>
           </div>
         )}
-        <form onSubmit={submit} className="login-form">
+        <form onSubmit={submit} className="login-form" autoComplete="off">
           {mode === 'admin' && (
             <button
               type="button"
@@ -338,7 +350,14 @@ export function Login({ onRecover }: { onRecover: () => void }) {
             <>
               <label>
                 Correo electrónico
-                <input name="email" type="email" required autoComplete="username" />
+                <input
+                  name="email"
+                  type="email"
+                  required
+                  autoComplete="off"
+                  spellCheck={false}
+                  autoCapitalize="none"
+                />
               </label>
               <label>
                 Contraseña
@@ -348,7 +367,7 @@ export function Login({ onRecover }: { onRecover: () => void }) {
                   required
                   minLength={['setup', 'superadmin'].includes(mode) ? 14 : 1}
                   maxLength={200}
-                  autoComplete={['setup', 'superadmin'].includes(mode) ? 'new-password' : 'current-password'}
+                  autoComplete="off"
                 />
               </label>
             </>
@@ -360,18 +379,25 @@ export function Login({ onRecover }: { onRecover: () => void }) {
               )}
               <label>
                 Usuario
-                <input name="username" required autoComplete="username" placeholder="Tu usuario" />
+                <input
+                  name="username"
+                  spellCheck={false}
+                  required
+                  autoComplete="off"
+                  autoCapitalize="none"
+                  placeholder="Tu usuario"
+                />
               </label>
               <label>
                 PIN
                 <input
                   name="pin"
                   required
-                  type="password"
+                  {...pinInput}
                   inputMode="numeric"
                   pattern="[0-9]{6}"
                   maxLength={6}
-                  autoComplete="current-password"
+                  autoComplete="off"
                   placeholder="6 dígitos"
                 />
               </label>
@@ -400,7 +426,14 @@ export function Login({ onRecover }: { onRecover: () => void }) {
               </label>
               <label>
                 PIN local para respaldo offline
-                <input name="localPin" type="password" inputMode="numeric" pattern="[0-9]{6}" maxLength={6} />
+                <input
+                  name="localPin"
+                  {...pinInput}
+                  autoComplete="off"
+                  inputMode="numeric"
+                  pattern="[0-9]{6}"
+                  maxLength={6}
+                />
               </label>
             </>
           )}
@@ -410,7 +443,8 @@ export function Login({ onRecover }: { onRecover: () => void }) {
               <input
                 name="pin"
                 required
-                type="password"
+                {...pinInput}
+                autoComplete="off"
                 pattern="[0-9]{6}"
                 inputMode="numeric"
                 maxLength={6}

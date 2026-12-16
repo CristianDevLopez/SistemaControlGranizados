@@ -1,3 +1,4 @@
+import { countsOutsideRejectedShifts } from './effective-counts.ts';
 import { effectiveOpeningMovements } from './opening-void.ts';
 import { operatingDay } from './operating-day.ts';
 import { liquidPerformanceReport, liquidIntervals } from './performance-report.ts';
@@ -29,7 +30,7 @@ export type LiquidAlertReading = {
 export function morningReadingForAlert(state: State, request: Request, until?: string) {
   const flavorId = request.liquidAlert?.flavorId;
   if (!flavorId) return undefined;
-  return state.counts
+  return countsOutsideRejectedShifts(state)
     .filter(
       (count) =>
         !count.revisesId &&

@@ -3681,3 +3681,8 @@ td > .flavor-photo-badge {
     justify-content: flex-end;
   }
 }
+
+/* Ocultar el PIN en las cajas compartidas. */
+.secret {
+  -webkit-text-security: disc;
+}
