@@ -80,10 +80,14 @@ test('releva a dos cajeros en una tablet y recupera un cierre pendiente con el m
   await exit(page);
   const pin = page.getByLabel('PIN', { exact: true });
   await expect(pin).toHaveAttribute('type', 'text');
+  await expect(pin).toHaveCSS('-webkit-text-security', 'disc');
   await expect(pin).toHaveAttribute('autocomplete', 'off');
   await expect(page.getByLabel('Usuario', { exact: true })).toHaveAttribute('autocomplete', 'off');
   expect((await snapshot()).state.shifts[0].status).toBe('open');
-  await page.getByLabel('Usuario', { exact: true }).fill(cashier.username!);
+  const username = page.getByLabel('Usuario', { exact: true });
+  await username.fill(cashier.username!);
+  await username.press('Tab');
+  await expect(pin).toBeFocused();
   await pin.fill('123456');
   await page.getByRole('button', { name: 'Continuar', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Mi turno', exact: true })).toBeVisible();

@@ -13,6 +13,18 @@ import {
 } from '../lib/api.ts';
 import { cacheLocalPin, useApp } from '../lib/store.tsx';
 import { googleLoginError } from '../lib/admin-auth.ts';
+
+// Si el navegador no puede enmascarar el texto, conservar la protección nativa.
+const pinInput = {
+  type: typeof CSS !== 'undefined' && CSS.supports('-webkit-text-security', 'disc') ? 'text' : 'password',
+  className: 'secret',
+  spellCheck: false,
+  autoCorrect: 'off',
+  autoCapitalize: 'none',
+  onCopy: (e: React.ClipboardEvent) => e.preventDefault(),
+  onCut: (e: React.ClipboardEvent) => e.preventDefault(),
+  onDragStart: (e: React.DragEvent) => e.preventDefault(),
+};
 function consumeActivationToken() {
   const token = new URLSearchParams(window.location.hash.slice(1)).get('activar-superadmin');
   if (token) window.history.replaceState(null, '', window.location.pathname + window.location.search);
@@ -62,8 +74,7 @@ export function PinChange() {
             PIN nuevo
             <input
               name="pin"
-              type="text"
-              className="secret"
+              {...pinInput}
               inputMode="numeric"
               pattern="[0-9]{6}"
               maxLength={6}
@@ -77,8 +88,7 @@ export function PinChange() {
             Repite el PIN nuevo
             <input
               name="confirmation"
-              type="text"
-              className="secret"
+              {...pinInput}
               inputMode="numeric"
               pattern="[0-9]{6}"
               maxLength={6}
@@ -340,7 +350,14 @@ export function Login({ onRecover }: { onRecover: () => void }) {
             <>
               <label>
                 Correo electrónico
-                <input name="email" type="email" required autoComplete="off" />
+                <input
+                  name="email"
+                  type="email"
+                  required
+                  autoComplete="off"
+                  spellCheck={false}
+                  autoCapitalize="none"
+                />
               </label>
               <label>
                 Contraseña
@@ -364,6 +381,7 @@ export function Login({ onRecover }: { onRecover: () => void }) {
                 Usuario
                 <input
                   name="username"
+                  spellCheck={false}
                   required
                   autoComplete="off"
                   autoCapitalize="none"
@@ -375,8 +393,7 @@ export function Login({ onRecover }: { onRecover: () => void }) {
                 <input
                   name="pin"
                   required
-                  type="text"
-                  className="secret"
+                  {...pinInput}
                   inputMode="numeric"
                   pattern="[0-9]{6}"
                   maxLength={6}
@@ -411,8 +428,7 @@ export function Login({ onRecover }: { onRecover: () => void }) {
                 PIN local para respaldo offline
                 <input
                   name="localPin"
-                  type="text"
-                  className="secret"
+                  {...pinInput}
                   autoComplete="off"
                   inputMode="numeric"
                   pattern="[0-9]{6}"
@@ -427,9 +443,8 @@ export function Login({ onRecover }: { onRecover: () => void }) {
               <input
                 name="pin"
                 required
-                type="text"
+                {...pinInput}
                 autoComplete="off"
-                className="secret"
                 pattern="[0-9]{6}"
                 inputMode="numeric"
                 maxLength={6}

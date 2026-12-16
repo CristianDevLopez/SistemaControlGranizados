@@ -3682,7 +3682,7 @@ td > .flavor-photo-badge {
   }
 }
 
-/* PIN como texto con puntos: el navegador no lo trata como contraseña y no ofrece guardarlo. */
+/* Ocultar el PIN en las cajas compartidas. */
 .secret {
   -webkit-text-security: disc;
 }

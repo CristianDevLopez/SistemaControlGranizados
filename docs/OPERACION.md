@@ -270,6 +270,15 @@ Esto también funciona desde Superadministrador y desde su vista Administrador, 
 
 El encargado sigue solicitando apertura desde el equipo principal para que un admin la autorice. La contingencia offline conserva el registro del equipo principal y la autorización presencial existente; abrir directamente como admin requiere conexión.
 
+## Turno equivocado y equipo principal
+
+1. Antes de anular, comprueba que no haya operaciones ni fotos pendientes en los equipos del turno. Sincroniza primero y conserva los datos del navegador.
+2. Un administrador conectado abre **Turno y caja → Turno actual → Anular turno**, verifica el responsable y escribe el motivo. También puede hacerlo desde la tarjeta en **Revisiones**. Sirve para solicitudes y turnos abiertos sin movimientos, sin cierre iniciado ni arqueo en curso. No exige aprobar la apertura. Quedan registrados el motivo, el administrador y los conteos originales, que dejan de afectar los cálculos.
+3. Si el turno tiene movimientos, completa el cierre habitual. Salir de una Caja del local con conexión y sin pendientes conserva el turno. Su titular puede volver con su PIN. Otro cajero necesita que el turno se cierre o se anule.
+4. Para sustituir el equipo principal individual, un administrador conectado abre **Configuración → Equipo → Dispositivos → Asignar como principal** y confirma el equipo activo. La asignación se aplica de inmediato y queda en el historial. No puede haber turnos solicitados, abiertos o provisionales. Registrar una **Caja del local** es una operación distinta. Las activaciones siguen requiriendo aprobación.
+
+La migración `20261216000329` conserva las propuestas de clientes anteriores. Para volver atrás, restaura la web y la función anteriores y conserva la migración compatible. No restaures una copia antigua de los movimientos. Si se asignó el dispositivo equivocado, corrígelo desde Configuración con la caja cerrada y sincronizada.
+
 ## Caja del local y relevo
 
 1. Con el turno anterior terminado y la cola sincronizada, un administrador abre **Configuración → Equipo → Dispositivos → Registrar Caja del local**. Después de confirmar, cierra sesión. El registro queda en ese navegador, para ese local.

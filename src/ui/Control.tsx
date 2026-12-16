@@ -889,7 +889,9 @@ function LegacyControl({
                             </button>
                           </div>
                         )}
-                        {requested ? (
+                        {shift.cancellation ? (
+                          <p>Motivo de anulación · {shift.cancellation.notes}</p>
+                        ) : requested ? (
                           <button
                             className="button small primary"
                             disabled={!app.online}
@@ -944,7 +946,7 @@ function LegacyControl({
                             Anular turno
                           </button>
                         )}
-                        <TurnCorrectionButton shift={shift} />
+                        {!shift.cancellation && <TurnCorrectionButton shift={shift} />}
                       </RequestCard>
                     );
                   }

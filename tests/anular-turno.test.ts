@@ -84,7 +84,10 @@ it('anula un turno con el conteo de apertura enviado, sin aprobarlo ni rechazarl
   expect(cancelled.shifts[0]).toMatchObject({ status: 'rejected', cancellation: { countIds } });
   expect(shiftReviewPending(cancelled.shifts[0])).toBe(false);
   expect(effectiveCounts(cancelled).some((count) => count.shiftId === id)).toBe(false);
-  expect(cancelled.counts.find((count) => count.id === countIds[0])?.morningReadings).toBeUndefined();
+  expect(cancelled.counts).toEqual(state.counts);
+  expect(() =>
+    run(cancelled, 'review_blind_opening', { shiftId: id, action: 'request_audit' }, admin),
+  ).toThrow();
   expect(run(cancelled, 'request_shift').state.shifts.at(-1)?.status).toBe('requested');
 });
 

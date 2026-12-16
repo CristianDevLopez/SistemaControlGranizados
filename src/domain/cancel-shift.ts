@@ -4,18 +4,27 @@ import { v4Note, type V4Context } from './v4-runtime.ts';
 
 /** Lo que impide anular un turno: ya tiene ventas, plata, inventario o cierre. */
 export function shiftCancelBlocker(state: State, shift: Shift): string | undefined {
-  if (shift.status === 'requested') return undefined;
-  if (shift.status !== 'open') return 'Solo se anula un turno solicitado o abierto.';
+  if (!['requested', 'open'].includes(shift.status)) return 'Solo se anula un turno solicitado o abierto.';
   const id = shift.id;
-  if (shift.closingCountId || shift.blindClosing || shift.closingReview || shift.v4ClosingStarted)
+  if (
+    shift.closingCountId ||
+    shift.blindClosing ||
+    shift.closingReview ||
+    shift.v4ClosingStarted ||
+    shift.closingFlow
+  )
     return 'El turno ya empezó el cierre. Ciérralo con el conteo normal.';
   if (
     shift.blindOpening?.status === 'audit' ||
     shift.blindOpening?.audit ||
+    shift.blindOpening?.scheduledAuditReviewId ||
     state.settings[0].auditRequest?.shiftId === id
   )
     return 'El turno tiene un arqueo en curso. Termínalo antes de anular el turno.';
   if (
+    shift.openingInventoryReview ||
+    Object.keys(shift.openingAuthorization?.inventoryAdjustments ?? {}).length ||
+    state.counts.some((count) => count.shiftId === id && count.kind !== 'opening') ||
     state.orders.some((order) => order.shiftId === id) ||
     state.payments.some((payment) => payment.shiftId === id) ||
     state.expenses.some((expense) => expense.shiftId === id) ||
@@ -50,12 +59,7 @@ export function cancelShift(ctx: V4Context) {
   assert(!blocker, blocker ?? '');
   const wasOpen = shift.status === 'open';
   const countIds = state.counts.filter((count) => count.shiftId === shift.id).map((count) => count.id);
-  // Las lecturas de tanques de un turno anulado no sirven para los avisos de líquido.
-  for (const count of state.counts)
-    if (count.shiftId === shift.id) {
-      delete count.morningReadings;
-      delete count.tankReadings;
-    }
+  // Los conteos originales son inmutables. Se excluyen al consultar las lecturas.
   for (const transfer of state.transfers)
     if (transfer.cancellation?.appliedToShiftId === shift.id) delete transfer.cancellation.appliedToShiftId;
   shift.status = 'rejected';

@@ -140,11 +140,15 @@ export function adminRequests(state: State) {
         pending,
       });
     }
-    const pending = shiftReviewPending(item) || legacyOpeningNeedsReview(state, item);
+    const pending =
+      shiftReviewPending(item) || (item.status !== 'rejected' && legacyOpeningNeedsReview(state, item));
     if (
       pending ||
       (!historical &&
-        (item.closingReview?.status === 'approved' || item.authorizedBy || item.openingAuthorization))
+        (item.cancellation ||
+          item.closingReview?.status === 'approved' ||
+          item.authorizedBy ||
+          item.openingAuthorization))
     )
       queue.push({
         source: 'shift',

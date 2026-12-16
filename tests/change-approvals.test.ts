@@ -100,6 +100,47 @@ it('requiere dos personas distintas después de aprobar el nuevo parámetro', as
   expect((await db.forBranch(branchId).profile(support.id))?.permissions).toEqual({ orders: false });
 });
 
+it('un admin asigna el principal sin reactivar equipos, alterar permisos ni saltar turnos', async () => {
+  const body = { deviceId: support.deviceId, primary: true, assignNow: true };
+  await db.db.exec('begin');
+  try {
+    expect((await request('devices/update', body, cashier)).status).toBe(403);
+    for (const status of ['requested', 'open', 'provisional']) {
+      await db.db.query("update public.shifts set data=jsonb_set(data,'{status}',to_jsonb($1::text))", [
+        status,
+      ]);
+      expect((await request('devices/update', body)).body.error).toMatch(/Cierra y sincroniza/);
+    }
+    await db.db.exec('delete from public.shifts');
+    const legacy = await request('devices/update', { deviceId: support.deviceId, primary: true });
+    expect(legacy.body.result.approvalPending).toBe(true);
+    expect((await request('devices/update', { ...body, active: true })).status).toBeGreaterThanOrEqual(400);
+    await db.db.exec('set local role service_role');
+    const assigned = await request('devices/update', body);
+    expect(assigned.body).toMatchObject({
+      result: { status: 'accepted', message: 'Equipo principal asignado.' },
+    });
+    expect((await db.devices()).filter((d) => d.primary).map((d) => d.id)).toEqual([support.deviceId]);
+    const change = (await db.load()).state.audit.find((e) => e.eventId === assigned.body.result.id)?.change;
+    expect(change).toMatchObject({
+      access: 'device',
+      proposedBy: { by: admin.id },
+      votes: [],
+      before: { primaryDevice: { id: cashier.deviceId } },
+      after: { primaryDevice: { id: support.deviceId } },
+    });
+    const vote = { requestId: legacy.body.result.referenceId, approve: true };
+    expect((await submit('resolve_change', vote, other)).approvalPending).toBe(true);
+    expect((await submit('resolve_change', vote, third)).message).toMatch(/cambiaron desde la propuesta/);
+    await request('devices/update', { deviceId: cashier.deviceId, active: false });
+    expect(
+      (await request('devices/update', { ...body, deviceId: cashier.deviceId })).status,
+    ).toBeGreaterThanOrEqual(400);
+  } finally {
+    await db.db.exec('rollback');
+  }
+});
+
 it('revoca usuario y dispositivo de inmediato y registra quién lo hizo', async () => {
   const permissions = (await db.forBranch(branchId).profile(support.id))?.permissions;
   const user = await request('users/update', { userId: support.id, active: false });

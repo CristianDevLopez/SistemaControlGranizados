@@ -1,12 +1,17 @@
 import { effectiveSupplyObservations } from './supply-consumption.ts';
 import type { Count, State } from './types.ts';
 
+export function countsOutsideRejectedShifts(state: State) {
+  const rejected = new Set(state.shifts.filter((s) => s.status === 'rejected').map((s) => s.id));
+  return state.counts.filter((count) => !count.shiftId || !rejected.has(count.shiftId));
+}
+
 export function effectiveCounts(state: State): Count[] {
   const superseded = new Set<string>();
   const audited = new Set<string>();
   const originals = new Map(state.counts.map((count) => [count.id, count]));
   const cutoff = (count: Count) => count.cutoffAt ?? count.at;
-  const counts = state.counts
+  const counts = countsOutsideRejectedShifts(state)
     .map((count) => {
       if (count.cutoffAt || !count.revisesId) return count;
       const original = originals.get(count.revisesId);
@@ -27,9 +32,6 @@ export function effectiveCounts(state: State): Count[] {
     else audited.add(batch);
   }
   for (const shift of state.shifts) {
-    // Un turno anulado no deja conteos válidos.
-    if (shift.status === 'rejected')
-      for (const count of state.counts) if (count.shiftId === shift.id) superseded.add(count.id);
     for (const attempts of [shift.blindOpening?.countIds, shift.blindClosing?.countIds])
       attempts?.slice(0, -1).forEach((id) => superseded.add(id));
 

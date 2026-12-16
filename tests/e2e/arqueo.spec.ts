@@ -782,6 +782,41 @@ test('un admin anula una solicitud de turno equivocada y se puede pedir otra', a
   expect((await command(request, 'request_shift', {}, cashier)).status).toBe('accepted');
 });
 
+test('anula un turno abierto sin conteo y asigna otro principal con un admin', async ({ page, request }) => {
+  await request.post(server + '/reset', { data: { emptyCash: true, v4: true } });
+  const shiftId = (await command(request, 'request_shift', {}, cashier)).referenceId;
+  expect((await command(request, 'authorize_shift', { shiftId, base: 0 })).status).toBe('accepted');
+  await enterAdmin(page);
+  await nav(page, 'Turno y caja');
+  const cancel = page.getByRole('button', { name: 'Anular turno', exact: true });
+  await cancel.focus();
+  await cancel.press('Enter');
+  const dialog = page.getByRole('dialog', { name: 'Anular turno', exact: true });
+  await dialog.getByLabel(/Motivo/).fill('Solicitud equivocada y caja sin ventas');
+  await dialog.getByRole('button', { name: 'Guardar', exact: true }).press('Enter');
+  await expect(dialog).toHaveCount(0);
+  expect((await snapshot(request)).state.shifts.find((s: { id: string }) => s.id === shiftId)).toMatchObject({
+    status: 'rejected',
+    cancellation: { wasOpen: true },
+  });
+  await nav(page, 'Configuración');
+  await page.getByRole('button', { name: 'Equipo', exact: true }).click();
+  await page.getByRole('button', { name: 'Dispositivos', exact: true }).click();
+  const assign = page.getByRole('button', { name: 'Asignar como principal' }).first();
+  await assign.focus();
+  await assign.press('Enter');
+  const confirmation = page.getByRole('dialog', { name: 'Asignar equipo principal' });
+  const agree = confirmation.getByRole('checkbox');
+  await agree.focus();
+  await agree.press('Space');
+  await expect(agree).toBeChecked();
+  await confirmation.getByRole('button', { name: 'Asignar ahora' }).press('Enter');
+  await expect(confirmation).toHaveCount(0);
+  const devices = (await snapshot(request)).devices.filter((d: { primary: boolean }) => d.primary);
+  expect(devices).toHaveLength(1);
+  expect(devices[0].id).not.toBe(cashier.deviceId);
+});
+
 test('E1-03 quien programó el arqueo lo puede revisar si lo contó el cajero', async ({ page, request }) => {
   await request.post(server + '/reset', { data: { v4: true } });
   expect(
