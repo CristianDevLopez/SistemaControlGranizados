@@ -76,9 +76,17 @@ test('releva a dos cajeros en una tablet y recupera un cierre pendiente con el m
   await countOpening(page);
   const first = (await snapshot()).state.shifts[0];
   expect(first).toMatchObject({ cashierId: cashier.id, deviceId: device.id, status: 'open' });
-  const exitWhileOpen = await exit(page);
-  await expect(exitWhileOpen.getByRole('alert')).toContainText('Termina el cierre');
-  await exitWhileOpen.getByRole('button', { name: 'Continuar aquí' }).click();
+  // Cerrar sesión siempre sale, aunque el turno siga abierto. El mismo cajero vuelve a entrar y lo cierra.
+  await exit(page);
+  const pin = page.getByLabel('PIN', { exact: true });
+  await expect(pin).toHaveAttribute('type', 'text');
+  await expect(pin).toHaveAttribute('autocomplete', 'off');
+  await expect(page.getByLabel('Usuario', { exact: true })).toHaveAttribute('autocomplete', 'off');
+  expect((await snapshot()).state.shifts[0].status).toBe('open');
+  await page.getByLabel('Usuario', { exact: true }).fill(cashier.username!);
+  await pin.fill('123456');
+  await page.getByRole('button', { name: 'Continuar', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Mi turno', exact: true })).toBeVisible();
 
   await page.getByRole('button', { name: 'Cerrar para relevo', exact: true }).click();
   await enterVisibleClosing(page, '0', {});

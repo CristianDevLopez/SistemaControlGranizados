@@ -272,15 +272,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
         throw new Error('La sesión de caja cambió. Vuelve a ingresar.');
       if (await registerHasPending(actor.deviceId))
         throw new Error('Sincroniza los registros y las fotos de esta caja antes del relevo.');
-      if (
-        current.current?.state.shifts.some(
-          (shift) =>
-            shift.deviceId === actor.deviceId &&
-            shift.cashierId === actor.id &&
-            ['open', 'provisional'].includes(shift.status),
-        )
-      )
-        throw new Error('Termina el cierre de tu turno antes de cambiar de cajero.');
+      // Cerrar sesión siempre cierra la sesión, aunque el turno siga abierto. El turno queda a nombre
+      // de su cajero, que puede volver a entrar; un admin lo puede anular si nadie lo va a cerrar.
       try {
         await api('devices/register-signout', {});
       } catch (error) {
