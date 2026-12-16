@@ -2,7 +2,8 @@ import { createClient, type Session, type SupabaseClient } from '@supabase/supab
 import type { Command, Result, Role, Snapshot } from '../domain/types.ts';
 import { db, getMeta, setMeta, migrateBranchCache, type DeviceCredential } from './db.ts';
 import { hasRecoveryLinkError } from './recovery.ts';
-import type { Access, Branch } from '../domain/platform.ts';
+import type { Access } from '../domain/platform.ts';
+import type { UnchangedSnapshot } from './incremental-sync.ts';
 import { requireGoogleProvider, signInAdminWithGoogle } from './admin-auth.ts';
 
 export const url = import.meta.env.VITE_SUPABASE_URL as string | undefined;
@@ -268,17 +269,7 @@ export async function logout(localOnly = false) {
 export async function sendCommands(commands: Command[]): Promise<{ results: Result[]; serverAt: string }> {
   return api('commands', { commands });
 }
-export async function snapshot(revision?: number): Promise<
-  | Snapshot
-  | {
-      unchanged: true;
-      actor: Snapshot['actor'];
-      serverAt: string;
-      revision: number;
-      access?: Access;
-      branch?: Branch;
-    }
-> {
+export async function snapshot(revision?: number): Promise<Snapshot | UnchangedSnapshot> {
   const current = await session();
   const queued = current
     ? (await db.outbox.where('actorId').equals(current.user.id).toArray()).filter(

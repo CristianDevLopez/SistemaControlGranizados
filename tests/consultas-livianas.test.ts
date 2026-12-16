@@ -2,6 +2,8 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Actor } from '../src/domain/types.ts';
 import { createGateway } from '../src/server/gateway.ts';
 import { pinHash, sha256 } from '../src/server/crypto.ts';
+import { settleUnchanged } from '../src/lib/incremental-sync.ts';
+import type { Snapshot } from '../src/domain/types.ts';
 import { PgBackend } from './support/backend.ts';
 import { PgliteSupabase } from './support/supabase-pglite.ts';
 import { NOW, admin, cashier, cmd, ids, owner, support } from './support/fixture.ts';
@@ -120,6 +122,107 @@ describe('sondeo sin cambios', () => {
     expect(lease.reads.names).not.toContain('devices:all');
     expect(lease.reads.names).not.toContain('dexter_branch_profiles');
     expect(lease.reads.bytes).toBeLessThan(2000);
+  });
+});
+
+describe('respuesta sin cambios', () => {
+  it('omite local, accesos y persona solo si el cliente ya tiene la misma huella', async () => {
+    const full = await poll(cashier);
+    expect(full.body).toMatchObject({
+      unchanged: true,
+      actor: { id: cashier.id, deviceId: cashier.deviceId },
+      branch: { id: branch },
+      access: { legacyBranchId: branch },
+      accessTag: expect.stringMatching(/^[0-9a-f]{16}$/),
+    });
+    const tag = full.body.accessTag;
+    const lite = await call(cashier, `sync?since=${await revision()}&tag=${tag}`);
+    expect(lite.body).toEqual({
+      unchanged: true,
+      revision: full.body.revision,
+      accessTag: tag,
+      serverAt: expect.any(String),
+    });
+    expect(JSON.stringify(lite.body).length).toBeLessThan(120);
+    expect(JSON.stringify(full.body).length).toBeGreaterThan(600);
+    // Otra persona en el mismo local tiene otra huella.
+    expect((await call(support, `sync?since=${await revision()}&tag=${tag}`)).body.actor.id).toBe(support.id);
+    // Si cambia algo de lo que describe la huella, vuelve completo aunque la revisión no cambie.
+    await db.db.query('update private.branches set name=$2 where id=$1', [branch, 'Local renombrado']);
+    try {
+      const renamed = await call(cashier, `sync?since=${await revision()}&tag=${tag}`);
+      expect(renamed.body.branch.name).toBe('Local renombrado');
+      expect(renamed.body.accessTag).not.toBe(tag);
+    } finally {
+      await db.db.query('update private.branches set name=$2 where id=$1', [branch, full.body.branch.name]);
+    }
+    await db.db.query("update private.branch_members set role='apoyo' where user_id=$1 and branch_id=$2", [
+      cashier.id,
+      branch,
+    ]);
+    try {
+      const demoted = await call(cashier, `sync?since=${await revision()}&tag=${tag}`);
+      expect(demoted.body.actor.role).toBe('apoyo');
+    } finally {
+      await db.db.query(
+        "update private.branch_members set role='encargado' where user_id=$1 and branch_id=$2",
+        [cashier.id, branch],
+      );
+    }
+  });
+
+  it('el cliente entiende la respuesta de un servidor anterior y la del nuevo', async () => {
+    const { body } = await call(cashier, 'snapshot', { body: {} });
+    const current = body as Snapshot;
+    const renamed = { ...current.branch!, name: 'Otro nombre' };
+    // Servidor anterior: siempre trae persona, local y accesos, sin huella.
+    const old = settleUnchanged(
+      current,
+      {
+        unchanged: true,
+        revision: 1,
+        serverAt: NOW,
+        actor: current.actor,
+        access: current.access,
+        branch: renamed,
+      },
+      'huella-vieja',
+    );
+    expect(old).toMatchObject({
+      reload: false,
+      tag: undefined,
+      snapshot: { branch: { name: 'Otro nombre' } },
+    });
+    // Servidor nuevo con todo: se guarda su huella.
+    const fresh = settleUnchanged(
+      current,
+      {
+        unchanged: true,
+        revision: 1,
+        serverAt: NOW,
+        actor: current.actor,
+        access: current.access,
+        branch: current.branch,
+        accessTag: 'abc',
+      },
+      undefined,
+    );
+    expect(fresh).toMatchObject({ reload: false, tag: 'abc' });
+    // Respuesta corta: nada cambia y se conserva la huella.
+    const lite = settleUnchanged(
+      current,
+      { unchanged: true, revision: 1, serverAt: NOW, accessTag: 'abc' },
+      'abc',
+    );
+    expect(lite).toEqual({ reload: false, snapshot: current, tag: 'abc' });
+    // Otra persona o rol: se vuelve a consultar todo, como antes.
+    expect(
+      settleUnchanged(
+        current,
+        { unchanged: true, revision: 1, serverAt: NOW, actor: { ...current.actor, role: 'apoyo' } },
+        'abc',
+      ),
+    ).toEqual({ reload: true });
   });
 });
 

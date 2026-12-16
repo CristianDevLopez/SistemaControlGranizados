@@ -829,8 +829,22 @@ export function createGateway(options: GatewayOptions) {
           });
         }
         const revision = since === null ? undefined : await store.revision();
-        if (revision !== undefined && since === String(revision))
-          return json({ unchanged: true, revision, actor, branch, access, serverAt: now().toISOString() });
+        if (revision !== undefined && since === String(revision)) {
+          // Huella del local, los accesos y la persona. Un cliente que ya la tiene la envía en
+          // ?tag= y entonces no se le repiten; los clientes anteriores no la envían y reciben todo.
+          const accessTag = (await sha256(JSON.stringify([access, branch, actor]))).slice(0, 16);
+          if (url.searchParams.get('tag') === accessTag)
+            return json({ unchanged: true, revision, accessTag, serverAt: now().toISOString() });
+          return json({
+            unchanged: true,
+            revision,
+            actor,
+            branch,
+            access,
+            accessTag,
+            serverAt: now().toISOString(),
+          });
+        }
         const incremental = route === 'sync' && since !== null && /^\d+$/.test(since) && !!store.loadSync;
         const staff = actor.role !== 'admin';
         const loaded = incremental

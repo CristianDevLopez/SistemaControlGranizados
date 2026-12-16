@@ -1,4 +1,9 @@
-import { mergeSnapshot, type DeltaSnapshot } from './incremental-sync.ts';
+import {
+  mergeSnapshot,
+  settleUnchanged,
+  type DeltaSnapshot,
+  type UnchangedSnapshot,
+} from './incremental-sync.ts';
 import {
   createContext,
   useCallback,
@@ -166,7 +171,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
     commandLock = useRef<Promise<unknown>>(Promise.resolve()),
     live = useRef(true),
     recentResults = useRef(new Map<string, Result>()),
-    localWrites = useRef(0);
+    localWrites = useRef(0),
+    // Huella del local, accesos y persona que el servidor confirmó en la última consulta sin cambios.
+    accessTag = useRef<string | undefined>(undefined);
   const switchingBranch = useRef(false);
   const installingUpdate = useRef(false);
   const retry = useRef({ failures: 0, after: 0 });
@@ -250,6 +257,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setViewRole(null);
     current.current = null;
     confirmedSnapshot.current = null;
+    accessTag.current = undefined;
     setData(null);
     setOutbox([]);
     setPhotosPending(0);
@@ -335,6 +343,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
       if (!received) await ensureBranch();
       const result = received ?? (await snapshot());
       if ('unchanged' in result) return;
+      // La huella describía la información anterior; la próxima consulta sin cambios trae la nueva.
+      accessTag.current = undefined;
       confirmedSnapshot.current = result;
       const entries = (await db.outbox.toArray())
         .filter((x) => belongsToBranch(x, result))
@@ -410,19 +420,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const refresh = useCallback(
     async (full: boolean) => {
       const base = confirmedSnapshot.current;
+      const tag = accessTag.current;
       const response = base
-        ? await api<
-            | DeltaSnapshot
-            | Snapshot
-            | {
-                unchanged: true;
-                actor: Snapshot['actor'];
-                revision: number;
-                serverAt: string;
-                access?: Snapshot['access'];
-                branch?: Snapshot['branch'];
-              }
-          >('sync?since=' + base.revision)
+        ? await api<DeltaSnapshot | Snapshot | UnchangedSnapshot>(
+            'sync?since=' + base.revision + (tag ? '&tag=' + encodeURIComponent(tag) : ''),
+          )
         : await snapshot();
       let result: Awaited<ReturnType<typeof snapshot>>;
       if ('delta' in response) {
@@ -436,18 +438,17 @@ export function AppProvider({ children }: { children: ReactNode }) {
         await load(result);
         return;
       }
-      if (
-        current.current &&
-        (result.actor.id !== current.current.actor.id ||
-          result.actor.role !== current.current.actor.role ||
-          result.actor.branchId !== current.current.actor.branchId)
-      ) {
-        await load();
-        return;
-      }
-      if (result.access && current.current) {
-        current.current = { ...current.current, access: result.access, branch: result.branch };
-        setData(current.current);
+      if (current.current) {
+        const settled = settleUnchanged(current.current, result, accessTag.current);
+        if (settled.reload) {
+          await load();
+          return;
+        }
+        if (settled.snapshot !== current.current) {
+          current.current = settled.snapshot;
+          setData(current.current);
+        }
+        accessTag.current = settled.tag;
       }
       setLastSync(result.serverAt);
       markContact();
