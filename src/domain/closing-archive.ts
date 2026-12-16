@@ -23,6 +23,20 @@ export function shiftReviewPending(shift: Shift) {
   );
 }
 
+/**
+ * Turno liquidado: cerrado y aprobado, sin devolución ni revisión pendiente. Mi cierre ya no lo
+ * muestra y «Mis turnos» solo muestra su total, así que el empleado no necesita su detalle.
+ * dexter_branch_read_staff_compact aplica el mismo criterio (o uno más estricto) en SQL.
+ */
+export function settledShift(shift: Shift) {
+  return (
+    shift.status === 'closed' &&
+    shift.closingReview?.status === 'approved' &&
+    !shift.closingFlow?.returned &&
+    !shiftReviewPending(shift)
+  );
+}
+
 export function hasPosteriorClosingReview(shift: Shift) {
   return (
     shift.closingReview?.posteriorReview === true ||

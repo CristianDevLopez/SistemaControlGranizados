@@ -16,7 +16,12 @@ import { isPendingProfitAttempt, isProfitLine } from './profit-distributions.ts'
 
 import { initialState } from './initial.ts';
 import { openingBlock } from './opening-void.ts';
-import { archivedRequest, archivedShiftReview, hasPosteriorClosingReview } from './closing-archive.ts';
+import {
+  archivedRequest,
+  archivedShiftReview,
+  hasPosteriorClosingReview,
+  settledShift,
+} from './closing-archive.ts';
 import { isSale, orderPaymentLabels, paymentMethod, paymentTotals, salePayments } from './payment-methods.ts';
 import { hasPermission, isOrderAssistant, shiftBlocksSales } from './access.ts';
 import type { Actor, Order, Promotion, Shift, State } from './types.ts';
@@ -596,7 +601,22 @@ export function employeeView(full: State, actor: Actor, at = new Date().toISOStr
     visibleShifts
       .filter((shift) => ['open', 'closed', 'provisional'].includes(shift.status) || shift.closingFlow)
       .map((shift) => {
-        const totals = paymentsByMethod(full, shift.id);
+        // La vista compacta trae ya sumados los pagos de los turnos liquidados.
+        const folded = full.staffHistory?.shiftPayments[shift.id];
+        const totals = folded
+          ? { cash: folded.cash, transfer: folded.transfer, byAccount: Object.fromEntries(folded.accounts) }
+          : paymentsByMethod(full, shift.id);
+        const payments = [
+          { name: 'Efectivo', amount: totals.cash },
+          { name: 'Transferencias', amount: totals.transfer },
+        ];
+        const transferAccounts = Object.entries(totals.byAccount).map(([id, amount]) => ({
+          name: full.locations.find((item) => item.id === id)?.name ?? 'Cuenta archivada',
+          amount,
+        }));
+        // De un turno liquidado el empleado solo ve el total en «Mis turnos»: no se recalcula el resto.
+        if (folded || settledShift(shift))
+          return { shiftId: shift.id, sizes: [], payments, transferAccounts, expenses: 0, handoffs: [] };
         const pending = pendingCashExpenses(full, shift.id);
         return {
           shiftId: shift.id,
@@ -605,14 +625,8 @@ export function employeeView(full: State, actor: Actor, at = new Date().toISOStr
             name: full.sizes.find((item) => item.id === id)?.name ?? id,
             quantity,
           })),
-          payments: [
-            { name: 'Efectivo', amount: totals.cash },
-            { name: 'Transferencias', amount: totals.transfer },
-          ],
-          transferAccounts: Object.entries(totals.byAccount).map(([id, amount]) => ({
-            name: full.locations.find((item) => item.id === id)?.name ?? 'Cuenta archivada',
-            amount,
-          })),
+          payments,
+          transferAccounts,
           expectedCash:
             !shift.blindOpening || ['matched', 'authorized', 'reviewed'].includes(shift.blindOpening.status)
               ? cashExpected(full, shift.id) -

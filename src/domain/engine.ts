@@ -424,10 +424,12 @@ export function countHasDifferences(count: Count): boolean {
 }
 
 export function cupBalances(state: State): Record<string, number> {
-  return (
-    state.cupBalances ??
-    Object.fromEntries(Object.entries(stockBalances(state)).filter(([key]) => key.startsWith('cup:')))
-  );
+  if (state.cupBalances) return state.cupBalances;
+  const balances = stockBalances(state);
+  // La vista compacta del empleado trae sumados los movimientos que stockBalances no filtra.
+  for (const [article, quantity] of Object.entries(state.staffHistory?.cups ?? {}))
+    balances[article] = (balances[article] ?? 0) + quantity;
+  return Object.fromEntries(Object.entries(balances).filter(([key]) => key.startsWith('cup:')));
 }
 
 /** Un cierre revisado sigue comparando el corte original, no el stock de otro turno. */
