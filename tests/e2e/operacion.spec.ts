@@ -417,6 +417,65 @@ test('resuelve los cambios de pago de dos ventas desde Solicitudes', async ({ pa
   }
 });
 
+test('recupera una solicitud de turno de la cola y permite autorizar una sola de dos solicitudes', async ({
+  page,
+  request,
+}) => {
+  await request.post('http://127.0.0.1:5180/reset', { data: { registerHandoff: true } });
+  const previous = await execute(request, 'request_shift', {}, support);
+  await login(page, 'caja@test.invalid');
+  await nav(page, 'Mi turno');
+
+  const open = page.getByRole('button', { name: 'Abrir turno', exact: true });
+  await expect(open).toBeEnabled();
+
+  const { branch, state } = await snapshot(request);
+  const options = {
+    branchId: branch.id,
+    configVersion: state.settings[0].version,
+    at: new Date().toISOString(),
+  };
+  const rejected = cmd('request_shift', {}, cashier, { ...options, sequence: 101 });
+  const queued = cmd('request_shift', {}, cashier, { ...options, sequence: 102 });
+  const message = 'El servidor no pudo validar este registro.';
+  await seedOutbox(page, [
+    {
+      ...pending(rejected),
+      status: 'conflict',
+      message,
+      result: { id: rejected.id, status: 'conflict', code: '23505', message },
+    },
+    pending(queued),
+  ]);
+  await page.reload();
+  await nav(page, 'Mi turno');
+  await expect(page.getByText('Apertura pendiente de autorización de un administrador.')).toBeVisible();
+  const sync = page.getByRole('button', { name: 'Estado de sincronización' });
+  await sync.press('Enter');
+  const dialog = page.getByRole('dialog', { name: 'Estado de sincronización' });
+  await expect(dialog.getByRole('button', { name: 'Cerrar', exact: true })).toBeFocused();
+  await expect(dialog.getByText('No quedan operaciones pendientes.')).toBeVisible();
+  await dialog.getByText('Operaciones no aplicadas (1)').click();
+  await expect(dialog.getByText('Solicitud de turno', { exact: true })).toBeVisible();
+  await expect(dialog.getByText(rejected.id, { exact: false })).toBeVisible();
+  await dialog.getByRole('button', { name: 'Cerrar', exact: true }).press('Enter');
+  await expect(sync).toBeFocused();
+
+  const saved = (await snapshot(request)).state;
+  expect(saved.shifts.map((shift: { status: string }) => shift.status)).toEqual(['requested', 'requested']);
+  const own = saved.shifts.find((shift: { cashierId: string }) => shift.cashierId === cashier.id);
+  expect(saved.audit.filter((event: { eventId: string }) => event.eventId === rejected.id)).toHaveLength(0);
+  expect(saved.audit.filter((event: { eventId: string }) => event.eventId === queued.id)).toHaveLength(1);
+  await execute(request, 'authorize_shift', { shiftId: own.id, base: 0 });
+  const authorized = (await snapshot(request)).state;
+  expect(authorized.shifts).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ id: own.id, status: 'open' }),
+      expect.objectContaining({ id: previous.referenceId, status: 'rejected' }),
+    ]),
+  );
+});
+
 test('recupera una cortesía rechazada en la versión anterior y envía la operación siguiente una sola vez', async ({
   page,
   request,

@@ -72,6 +72,8 @@ const legacyCouponRejections = new Set([
 export function isFinalRejection(entry: OutboxEntry, result = entry.result) {
   if (entry.optimistic !== false || result?.status !== 'conflict' || result.id !== entry.id) return false;
   if (result.finalRejection === true) return true;
+  // The older gateway returned the unique-index violation after rolling back the shift request.
+  if (entry.command.type === 'request_shift' && result.code === '23505' && !result.syncReview) return true;
   // This historical SQL permission failure rolls back the entire configuration command.
   if (
     entry.command.type === 'v4' &&
