@@ -1,7 +1,8 @@
 import { expect, test, type Page } from '@playwright/test';
-import type { Snapshot } from '../../src/domain/types.ts';
-import { admin, cashier, cmd, support } from '../support/fixture.ts';
+import type { CommandType, Snapshot } from '../../src/domain/types.ts';
+import { admin, cashier, cmd, countedItems, support } from '../support/fixture.ts';
 import { enterVisibleClosing, submitCashDistribution } from '../support/visible-closing.ts';
+import { pending, seedOutbox } from '../support/outbox.ts';
 
 const service = 'http://127.0.0.1:5180';
 const gateway = service + '/dexter';
@@ -109,4 +110,104 @@ test('dos cajeros entran en la misma tablet con su usuario y solo el del turno a
   await enterVisibleClosing(page, '0', {});
   await submitCashDistribution(page, '0');
   await expect.poll(async () => (await snapshot()).state.shifts[0].status).toBe('closed');
+});
+
+test('al actualizar con un cierre en cola, la tablet de Caja del local conserva su identidad hasta subirlo', async ({
+  page,
+  request,
+}) => {
+  test.setTimeout(60000);
+  expect((await request.post(service + '/reset', { data: { v4: true, registerHandoff: true } })).ok()).toBe(
+    true,
+  );
+  const snapshot = async () =>
+    (await (await request.get(gateway + '/snapshot', { headers })).json()) as Snapshot;
+  const register = { id: crypto.randomUUID(), token: 'ab'.repeat(32) };
+  expect(
+    (
+      await request.post(gateway + '/devices/register-local', {
+        headers,
+        data: { deviceId: register.id, token: register.token },
+      })
+    ).ok(),
+  ).toBe(true);
+  const branchId = (await snapshot()).branch!.id;
+
+  // Con la versión anterior, el cajero entró en la Caja del local y abrió su turno.
+  const before = await (
+    await request.post(gateway + '/login-pin', {
+      data: { username: cashier.username, pin: '123456', deviceId: register.id, deviceToken: register.token },
+    })
+  ).json();
+  expect(before.localRegister).toBe(true);
+  const onRegister = { ...cashier, deviceId: register.id };
+  const send = async (type: CommandType, payload: Record<string, unknown>, shiftId?: string) =>
+    (
+      await (
+        await request.post(gateway + '/commands', {
+          headers: {
+            authorization: 'Bearer ' + before.session.access_token,
+            'x-device-id': register.id,
+            'x-device-token': register.token,
+          },
+          data: {
+            commands: [cmd(type, payload, onRegister, { at: new Date().toISOString(), branchId, shiftId })],
+          },
+        })
+      ).json()
+    ).results[0];
+  const opened = await send('request_shift', {});
+  expect(opened.status).toBe('accepted');
+  const shiftId = opened.referenceId;
+  const counted = await send(
+    'submit_blind_count',
+    { kind: 'opening', shiftId, cash: 0, items: countedItems((await snapshot()).state), attempt: 1 },
+    shiftId,
+  );
+  expect(counted.status, JSON.stringify(counted)).toBe('accepted');
+  const devicesBefore = (await snapshot()).devices.filter((device) => device.userId === cashier.id).length;
+
+  // El inicio del cierre quedó en la cola de la tablet cuando llegó la actualización.
+  const queued = cmd('v4', { action: 'start_closing', shiftId }, onRegister, {
+    at: new Date().toISOString(),
+    branchId,
+    shiftId,
+    sequence: 9001,
+  });
+  await page.goto('/');
+  await page.evaluate(
+    async ({ register, branchId, cashierId, username }) => {
+      const database = await new Promise<IDBDatabase>((resolve, reject) => {
+        const open = indexedDB.open('dexter-v1');
+        open.onsuccess = () => resolve(open.result);
+        open.onerror = () => reject(open.error);
+      });
+      await new Promise<void>((resolve, reject) => {
+        const tx = database.transaction('meta', 'readwrite');
+        tx.objectStore('meta').put({
+          key: 'local-register',
+          value: { ...register, branchId, confirmed: true, lastUser: { id: cashierId, username } },
+        });
+        tx.oncomplete = () => resolve();
+        tx.onabort = () => reject(tx.error);
+      });
+      database.close();
+    },
+    { register, branchId, cashierId: cashier.id, username: cashier.username! },
+  );
+  await seedOutbox(page, [pending(queued)]);
+  await page.reload();
+
+  // El mismo cajero vuelve a entrar: entra como Caja del local y el cierre en cola se sube con su autor.
+  await page.getByLabel('Usuario', { exact: true }).fill(cashier.username!);
+  await page.getByLabel('PIN', { exact: true }).fill('123456');
+  await page.getByRole('button', { name: 'Continuar', exact: true }).click();
+  await expect
+    .poll(async () => (await snapshot()).state.shifts.find((shift) => shift.id === shiftId)?.v4ClosingStarted)
+    .toBe(true);
+  await expect(page.getByRole('button', { name: 'Estado de sincronización' })).toContainText('Sincronizado');
+  expect((await snapshot()).devices.filter((device) => device.userId === cashier.id)).toHaveLength(
+    devicesBefore,
+  );
+  expect((await snapshot()).state.requests.some((item) => item.type === 'sync')).toBe(false);
 });

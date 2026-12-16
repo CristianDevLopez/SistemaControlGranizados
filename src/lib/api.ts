@@ -176,10 +176,14 @@ export async function loginPin(data: Record<string, unknown>) {
       'El cajero anterior debe sincronizar los registros pendientes de esta caja antes del relevo.',
     );
   }
-  // Cada persona entra con su propio usuario en cualquier equipo, sin código de registro ni Caja del local.
-  const device =
-    (await getMeta<DeviceCredential>(`device-user:${username}`)) ??
-    (await getMeta<DeviceCredential>('device'));
+  // Cada persona entra con su propio usuario en cualquier equipo, sin código de registro. Una tablet que
+  // venía de Caja del local sigue entrando como Caja del local mientras tenga registros sin subir, para
+  // que esos registros conserven su autor y su equipo; después entra con el equipo propio de cada persona.
+  const usingRegister = !!register?.confirmed && (await registerHasPending(register.id));
+  const device = usingRegister
+    ? register
+    : ((await getMeta<DeviceCredential>(`device-user:${username}`)) ??
+      (await getMeta<DeviceCredential>('device')));
   const result = await api('login-pin', {
     ...data,
     username,
@@ -187,8 +191,18 @@ export async function loginPin(data: Record<string, unknown>) {
     deviceId: device?.id,
     deviceToken: device?.token,
   });
+  if (
+    usingRegister &&
+    (!result.localRegister || result.branchId !== register.branchId || result.deviceId !== register.id)
+  ) {
+    throw new Error('La Caja del local no está disponible. Vuelve a intentar con conexión.');
+  }
   if (result.branchId) await setActiveBranch(result.branchId, result.profile.id);
-  if (register?.lastUser) await setMeta('local-register', { ...register, lastUser: undefined });
+  if (usingRegister) {
+    await setMeta('local-register', { ...register, lastUser: { id: result.profile.id, username } });
+  } else if (register?.lastUser) {
+    await setMeta('local-register', { ...register, lastUser: undefined });
+  }
   if (testGateway) {
     testToken = result.session.access_token;
     testUserId = result.profile.id;
