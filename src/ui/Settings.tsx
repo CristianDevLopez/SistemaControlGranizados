@@ -948,11 +948,32 @@ export function Settings() {
                             {d.active && !d.primary && !d.registerAuthorizedBy && (
                               <button
                                 className="text-button"
+                                disabled={!app.online || app.previewing}
                                 onClick={() =>
-                                  void invoke('devices/update', { deviceId: d.id, primary: true })
+                                  setForm({
+                                    title: 'Asignar equipo principal',
+                                    submit: 'Asignar ahora',
+                                    fields: [
+                                      {
+                                        name: 'confirm',
+                                        label: `Confirmo que ${d.name} será el equipo principal de inmediato. El anterior perderá esa función.`,
+                                        type: 'checkbox',
+                                        required: true,
+                                      },
+                                    ],
+                                    save: async () => {
+                                      const { result } = await api<{ result: Result }>('devices/update', {
+                                        deviceId: d.id,
+                                        primary: true,
+                                        assignNow: true,
+                                      });
+                                      await app.load();
+                                      app.toast(result.message);
+                                    },
+                                  })
                                 }
                               >
-                                Proponer como principal
+                                Asignar como principal
                               </button>
                             )}
                             <button

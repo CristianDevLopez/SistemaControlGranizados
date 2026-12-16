@@ -168,6 +168,11 @@ function accessValues(state: State, command: Command, actor: Actor, access?: App
   check(!target.registerAuthorizedBy || primary === undefined, 'La Caja del local ya tiene acceso de caja.');
   check(role === undefined && permissions === undefined, 'Opciones de dispositivo inválidas.');
   check(primary === undefined || primary === true, 'Equipo principal inválido.');
+  if (command.payload.assignNow === true)
+    check(
+      primary === true && active === undefined && target.active && !target.primary,
+      'Elige un equipo activo que todavía no sea principal.',
+    );
   check(active !== false || primary === undefined, 'Desactiva el equipo en una operación independiente.');
   const before = { active: target.active, primary: target.primary };
   const after = {
@@ -669,12 +674,21 @@ export function applyChangeApproval(
     audit.change = record;
     return candidate;
   }
-  if (command.type === 'change_access' && command.payload.active === false) {
+  const assignPrimary =
+    command.type === 'change_access' &&
+    command.payload.kind === 'device' &&
+    command.payload.primary === true &&
+    command.payload.assignNow === true;
+  if (command.type === 'change_access' && (command.payload.active === false || assignPrimary)) {
     audit.change = record;
     audit.referenceId = String(command.payload.targetId);
     return {
       state: candidate.state,
-      result: { ...candidate.result, referenceId: audit.referenceId, message: 'Acceso desactivado.' },
+      result: {
+        ...candidate.result,
+        referenceId: audit.referenceId,
+        message: assignPrimary ? 'Equipo principal asignado.' : 'Acceso desactivado.',
+      },
     };
   }
 

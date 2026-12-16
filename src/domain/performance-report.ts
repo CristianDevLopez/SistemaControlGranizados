@@ -1,3 +1,4 @@
+import { countsOutsideRejectedShifts } from './effective-counts.ts';
 import { effectiveOpeningMovements } from './opening-void.ts';
 import { recordBusinessDate } from './operating-day.ts';
 import type { Count, State, StockMovement } from './types.ts';
@@ -59,10 +60,11 @@ export function liquidIntervals(state: State): LiquidInterval[] {
   const activated = state.settings[0].v5?.activatedAt;
   if (!activated) return [];
   const result: LiquidInterval[] = [];
+  const counts = countsOutsideRejectedShifts(state);
   for (const flavor of state.flavors) {
     const article = 'liquid:' + flavor.id,
       readings: Reading[] = [];
-    for (const c of state.counts) {
+    for (const c of counts) {
       if (c.revisesId || Date.parse(c.cutoffAt ?? c.at) < Date.parse(activated)) continue;
       const global = isGlobalCountApproved(state, c),
         morning = c.kind === 'opening' ? c.morningReadings : undefined;

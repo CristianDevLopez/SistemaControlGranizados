@@ -2647,7 +2647,7 @@ function applyCommandCore(
     case 'review_blind_opening': {
       admin(actor);
       const shift = required(
-        state.shifts.find((x) => x.id === p.shiftId && !x.closingArchive),
+        state.shifts.find((x) => x.id === p.shiftId && !x.closingArchive && x.status !== 'rejected'),
         'Turno',
       );
       assert(shift.cashierId !== actor.id, 'Otro administrador debe revisar tu turno.', 'FORBIDDEN');

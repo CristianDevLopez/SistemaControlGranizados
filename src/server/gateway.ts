@@ -1167,6 +1167,7 @@ export function createGateway(options: GatewayOptions) {
           targetId: target.id,
           active: body.active,
           primary: body.primary,
+          assignNow: body.assignNow,
         });
         return json({ ok: true, result });
       }

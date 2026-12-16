@@ -292,6 +292,8 @@ export interface Shift {
   deviceId: ID;
   status: 'requested' | 'open' | 'closed' | 'provisional' | 'rejected';
   rejectionNotes?: string;
+  /** Un admin anuló el turno antes de que tuviera ventas o movimientos. */
+  cancellation?: { at: string; by: ID; notes: string; wasOpen: boolean; countIds: ID[] };
   requestedAt: string;
   openedAt?: string;
   authorizedBy?: ID;

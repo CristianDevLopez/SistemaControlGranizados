@@ -64,6 +64,7 @@ export type InboxEntry = {
 );
 
 export function shiftRequestLabel(shift: Shift) {
+  if (shift.cancellation) return 'Turno anulado';
   if (shift.status === 'requested') return 'Solicitud de apertura de turno';
   if (shift.closingReview?.status === 'returned') return 'Cuadre devuelto a caja';
   if (shift.closingReview?.status === 'approved') return 'Cuadre aprobado';
@@ -139,11 +140,15 @@ export function adminRequests(state: State) {
         pending,
       });
     }
-    const pending = shiftReviewPending(item) || legacyOpeningNeedsReview(state, item);
+    const pending =
+      shiftReviewPending(item) || (item.status !== 'rejected' && legacyOpeningNeedsReview(state, item));
     if (
       pending ||
       (!historical &&
-        (item.closingReview?.status === 'approved' || item.authorizedBy || item.openingAuthorization))
+        (item.cancellation ||
+          item.closingReview?.status === 'approved' ||
+          item.authorizedBy ||
+          item.openingAuthorization))
     )
       queue.push({
         source: 'shift',
