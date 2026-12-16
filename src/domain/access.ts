@@ -1,4 +1,4 @@
-import type { Actor, Expense, Order, CommandType, Permission, Profile, Shift, State } from './types.ts';
+import type { Actor, Expense, Order, CommandType, ID, Permission, Profile, Shift, State } from './types.ts';
 import { operatingShift } from './employee-view.ts';
 
 export function canCorrectTastings(actor: Actor, order: Order, activeShift?: Shift): boolean {
@@ -93,7 +93,14 @@ export function openingBlocksClosing(shift: Shift) {
   return ['pending', 'recount', 'review', 'audit'].includes(opening ?? '');
 }
 
+/** Quien maneja la caja del turno: su cajero o, en un cierre en ausencia, el admin que lo registra. */
+export function shiftOperatorId(shift: Shift): ID {
+  return shift.absentClosing?.by ?? shift.cashierId;
+}
+
 export function isShiftCashier(actor: Actor, shift: Shift | undefined): boolean {
+  if (shift?.absentClosing)
+    return actor.role === 'admin' && actor.online === true && shift.absentClosing.by === actor.id;
   return (
     !!shift &&
     actor.role !== 'apoyo' &&

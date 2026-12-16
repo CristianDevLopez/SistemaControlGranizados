@@ -1,3 +1,4 @@
+import { shiftOperatorId } from '../domain/access.ts';
 import { V4Closing } from './V4Closing.tsx';
 import { ClosingCashExpenses } from './ExpenseApproval.tsx';
 import { useState } from 'react';
@@ -59,7 +60,7 @@ function LegacyClosingConfirmation({ count, blocked }: { count: Count; blocked: 
   ];
   const format = (value: number | undefined, monetary: boolean) =>
     value === undefined ? '—' : monetary ? money(value) : value;
-  const own = shift.cashierId === actor.id;
+  const own = shiftOperatorId(shift) === actor.id;
   return (
     <form
       className="fields-form"

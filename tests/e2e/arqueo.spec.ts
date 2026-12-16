@@ -3,6 +3,7 @@ import { admin, cashier, cmd, ids, other } from '../support/fixture.ts';
 import { defaultAuditArticles } from '../../src/domain/operational-audit.ts';
 import type { Actor, CommandType } from '../../src/domain/types.ts';
 import { pending, seedOutbox } from '../support/outbox.ts';
+import { enterVisibleClosing, submitCashDistribution } from '../support/visible-closing.ts';
 
 async function nav(page: Page, name: string) {
   await expect(page.locator('.app-shell')).toBeVisible();
@@ -811,6 +812,64 @@ test('la ventana de anular explica por qué no se puede anular un turno con vent
   expect((await snapshot(request)).state.shifts.find((s: { id: string }) => s.id === open.id).status).toBe(
     'open',
   );
+});
+
+test('un admin cierra en ausencia el turno con ventas de un cajero que no está', async ({
+  page,
+  request,
+}) => {
+  test.setTimeout(60000);
+  await request.post(server + '/reset', { data: { v4: true } });
+  const before = (await snapshot(request)).state;
+  const open = before.shifts.find((s: { status: string }) => s.status === 'open');
+  const sale = await command(
+    request,
+    'create_order',
+    {
+      orderId: crypto.randomUUID(),
+      lines: [{ flavorId: ids.flavor, sizeId: before.sizes[0].id, quantity: 1 }],
+    },
+    cashier,
+  );
+  expect(sale).toMatchObject({ status: 'accepted' });
+  await enterAdmin(page);
+  await nav(page, 'Turno y caja');
+  await page.getByRole('button', { name: 'Cerrar en ausencia', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Cerrar turno en ausencia', exact: true });
+  await expect(dialog).toContainText('ya no puede vender ni cerrar');
+  await dialog.getByLabel('Quién cuenta en el local').fill('Cajero de apoyo');
+  await dialog.getByLabel('Motivo').fill('El cajero no volvió al local');
+  await dialog.getByRole('button', { name: 'Tomar el cierre', exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByText(/Cierre en ausencia de .* · cuenta Cajero de apoyo/)).toBeVisible();
+  const blocked = await command(
+    request,
+    'create_order',
+    {
+      orderId: crypto.randomUUID(),
+      lines: [{ flavorId: ids.flavor, sizeId: before.sizes[0].id, quantity: 1 }],
+    },
+    cashier,
+  );
+  expect(blocked.status).not.toBe('accepted');
+  await page.getByRole('button', { name: 'Cerrar y contar caja', exact: true }).click();
+  await enterVisibleClosing(page, '0', {});
+  await submitCashDistribution(page, '0');
+  const state = (await snapshot(request)).state;
+  expect(state.shifts.find((s: { id: string }) => s.id === open.id)).toMatchObject({
+    status: 'closed',
+    cashierId: cashier.id,
+    absentClosing: { by: admin.id, countedBy: 'Cajero de apoyo' },
+  });
+  expect(
+    state.counts.some(
+      (c: { kind: string; shiftId: string; by: string }) =>
+        c.kind === 'closing' && c.shiftId === open.id && c.by === admin.id,
+    ),
+  ).toBe(true);
+  // Quien cerró en ausencia no aprueba su propio cierre: lo hace otro admin.
+  const own = await command(request, 'v4', { action: 'closing_proposal', shiftId: open.id });
+  expect(own).toMatchObject({ status: 'conflict', message: 'Otro administrador debe revisar el cierre.' });
 });
 
 test('anula un turno abierto sin conteo y asigna otro principal con un admin', async ({ page, request }) => {

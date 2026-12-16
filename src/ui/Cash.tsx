@@ -10,6 +10,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Plus, ClipboardCheck, ShieldCheck, Wallet } from 'lucide-react';
 import { useApp } from '../lib/store.tsx';
 import { CancelShiftButton } from './CancelShift.tsx';
+import { AbsentClosingButton, AbsentClosingNotice } from './AbsentClosing.tsx';
 import { parseMoney } from '../lib/money.ts';
 import { api } from '../lib/api.ts';
 import {
@@ -733,6 +734,12 @@ function EmployeeCash() {
                       : stateNames[active.status]}
                 </Badge>
               </div>
+              {active.absentClosing && (
+                <p className="notice warning">
+                  Un administrador está cerrando este turno en tu ausencia. Ya no puedes vender ni cerrar en
+                  él.
+                </p>
+              )}
               {active.status === 'requested' && (
                 <p className="notice info">Apertura pendiente de autorización de un administrador.</p>
               )}
@@ -1157,6 +1164,7 @@ function AdminCash() {
                   </Badge>
                 </div>
               )}
+              {cashTab === 'current' && <AbsentClosingNotice shift={active} profiles={profiles} />}
               <div className="button-row">
                 {cashTab === 'current' && active.status === 'requested' && admin && (
                   <button
@@ -1185,6 +1193,7 @@ function AdminCash() {
                   </button>
                 )}
                 {cashTab === 'current' && admin && <CancelShiftButton state={state} shift={active} />}
+                {cashTab === 'current' && admin && <AbsentClosingButton state={state} shift={active} />}
                 {active.status === 'requested' && !active.blindOpening?.depth && !app.online && owns && (
                   <OfflineOpening shiftId={active.id} />
                 )}

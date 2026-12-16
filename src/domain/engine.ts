@@ -63,6 +63,7 @@ import {
   isShiftCashier,
   openingBlocksClosing,
   shiftBlocksSales,
+  shiftOperatorId,
 } from './access.ts';
 import { lineTotal, quoteOrder } from './pricing.ts';
 import { orderedFlavors, hasAlcohol, liquidPortions, sameFlavors } from './flavors.ts';
@@ -2394,7 +2395,9 @@ function applyCommandCore(
       };
       const allowedItems = physicalArticles(state).map((x) => x.id);
       const allowedPayments =
-        shift?.cashierId === actor.id ? closingPaymentMethods(state, shift.id).map((x) => x.id) : [];
+        shift && shiftOperatorId(shift) === actor.id
+          ? closingPaymentMethods(state, shift.id).map((x) => x.id)
+          : [];
       const items =
         mode === 'full'
           ? scheduled && p.global !== true
@@ -2648,7 +2651,7 @@ function applyCommandCore(
         state.shifts.find((x) => x.id === p.shiftId && !x.closingArchive && x.status !== 'rejected'),
         'Turno',
       );
-      assert(shift.cashierId !== actor.id, 'Otro administrador debe revisar tu turno.', 'FORBIDDEN');
+      assert(shiftOperatorId(shift) !== actor.id, 'Otro administrador debe revisar tu turno.', 'FORBIDDEN');
       if (p.resolution !== undefined)
         assert(
           ['previous_shortage', 'count_error'].includes(p.resolution),
@@ -3521,7 +3524,11 @@ function applyCommandCore(
         state.counts.find((c) => c.id === shift.closingCountId),
         'Cierre original',
       );
-      assert(shift.cashierId !== actor.id, 'Otro administrador debe confirmar el cierre.', 'FORBIDDEN');
+      assert(
+        shiftOperatorId(shift) !== actor.id,
+        'Otro administrador debe confirmar el cierre.',
+        'FORBIDDEN',
+      );
       if (shift.closingFlow) {
         const notes = original.blindAttempt
           ? text(p.notes, 'Nota de revisión', 1500)
@@ -5027,7 +5034,11 @@ function applyCommandCore(
           const shift = operating();
           cashier(actor, state, shift.id);
           if (paymentPlan)
-            assert(shift.cashierId === actor.id, 'La caja del turno debe estar a tu cargo.', 'FORBIDDEN');
+            assert(
+              shiftOperatorId(shift) === actor.id,
+              'La caja del turno debe estar a tu cargo.',
+              'FORBIDDEN',
+            );
           assert(amount <= settings.expenseLimit, 'La compra supera el tope de gastos de caja.');
         }
         if (source === 'treasury' && paymentPlan?.payment.status !== 'unpaid')
@@ -5324,7 +5335,7 @@ function applyCommandCore(
       if (paymentPlan && source === 'cash')
         assert(
           shift?.status === 'open' &&
-            shift.cashierId === actor.id &&
+            shiftOperatorId(shift) === actor.id &&
             !settings.auditId &&
             !settings.auditRequest,
           'La caja abierta debe estar a tu cargo y sin arqueo pendiente.',
