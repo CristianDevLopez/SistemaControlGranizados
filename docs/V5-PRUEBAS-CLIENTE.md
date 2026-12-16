@@ -23,7 +23,7 @@ Las degustaciones nuevas permanecen deshabilitadas en v4. La corrección histór
 3. El cierre diario usa Cierre básico; los adicionales son Arqueo configurado y Arqueo global.
 4. En la revisión probar las pistas de paquete olvidado, venta faltante, venta de más, tamaño incorrecto y medio de pago cruzado. Solo las ve el administrador; requieren verificar físicamente o con soportes la explicación sugerida.
 5. Cambiar tamaño o sabores, agregar una venta con adiciones, anularla y agregar una apertura olvidada de dulces. Comprobar dinero, vasos, líquido y dulces. Rechazar la propuesta desde otro administrador debe deshacer sus movimientos netos.
-6. Confirmar sin ajustar inventario: debe quedar «por verificar». El arqueo de la siguiente apertura verifica la diferencia y registra la merma una sola vez. No se admite devolver un cierre al cajero ni reescribir sus conteos.
+6. Confirmar sin ajustar inventario: debe quedar «por verificar». El arqueo de la siguiente apertura verifica la diferencia y registra la merma una sola vez. El faltante de efectivo se registra al confirmar y esa verificación solo lo recalcula. No se admite devolver un cierre al cajero ni reescribir sus conteos.
 7. Abrir un cierre aprobado y registrar una revisión posterior con motivo y prueba. Otro administrador la aprueba. El hallazgo queda en Mermas, a nombre del turno original; el ajuste de inventario de hoy solo se realiza si se marca expresamente. Los turnos intermedios conservan sus conteos.
 
 ## Dinero, anulaciones y exportación — puntos 22–32, 35, 41–43

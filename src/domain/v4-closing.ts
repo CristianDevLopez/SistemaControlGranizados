@@ -34,6 +34,7 @@ import {
   stageTurnCorrection,
 } from './turn-correction.ts';
 import { isConsumableSupply } from './supplies.ts';
+import { currentPayments, paymentMethod } from './payment-methods.ts';
 import { coverTurnShortage, resolvePackageLoss } from './mermas.ts';
 
 function restoreState(target: State, snapshot: State) {
@@ -208,14 +209,9 @@ export function closingProposal(ctx: V4Context) {
   }
   state.counts.push(proposal.count);
   if (proposal.adjust) countMermas(ctx, proposal.count, id, false, proposal.recoverable);
-  else if (
-    proposal.count.difference &&
-    proposal.count.difference < 0 &&
-    state.expenses.some(
-      (expense) => expense.shiftId === shift.id && expense.source === 'cash' && expense.status === 'rejected',
-    )
-  )
-    countMermas(ctx, { ...proposal.count, differences: {} }, id, false, proposal.recoverable);
+  // Hueco 2: el faltante de efectivo no depende de verificar el inventario. Se registra al confirmar
+  // el cierre; la verificación de la apertura solo lo recalcula (v4-runtime, finishV4).
+  else countMermas(ctx, { ...proposal.count, differences: {} }, id, false, proposal.recoverable);
   proposal.stockIds = state.stock.filter((m) => !oldStock.has(m.id)).map((m) => m.id);
   proposal.orderIds = state.orders.filter((o) => !oldOrders.has(o.id)).map((o) => o.id);
   proposal.paymentIds = state.payments.filter((x) => !oldPayments.has(x.id)).map((x) => x.id);
@@ -573,7 +569,9 @@ export function applyClosingCorrections(
       const delta = (unitPrice - old.unitPrice) * line.quantity;
       order.total += delta;
       order.version++;
-      const original = state.payments.find((p) => p.orderId === order.id && p.amount > 0);
+      const original = currentPayments(state.payments.filter((p) => p.orderId === order.id)).find(
+        (p) => p.amount > 0,
+      );
       const method = c.method ?? original?.method ?? 'cash',
         accountId = c.accountId ?? original?.accountId;
       assert(
@@ -636,14 +634,38 @@ export function applyClosingCorrections(
           'Cuenta desconocida.',
         );
         assert(c.method !== 'transfer' || c.verified === true, 'Verifica el ingreso de la transferencia.');
-        for (const payment of payments.filter((x) => !x.reversesId)) {
-          const oldCash = (payment.method ?? 'cash') === 'cash';
+        // Los pagos guardados no se modifican: se compensa el pago vigente y se registra el corregido,
+        // igual que la corrección de medio de pago del mostrador.
+        for (const payment of currentPayments(payments)) {
+          const accountId = c.method === 'transfer' ? c.accountId : undefined;
+          if (paymentMethod(payment) === c.method && payment.accountId === accountId) continue;
+          const oldCash = paymentMethod(payment) === 'cash';
           proposal.before.payments.push(structuredClone(payment));
-          payment.method = c.method;
-          payment.accountId = c.method === 'transfer' ? c.accountId : undefined;
+          state.payments.push({
+            ...payment,
+            id: eventId(command, 'method-reversal:' + payment.id),
+            amount: -payment.amount,
+            type: 'refund',
+            reversesId: payment.id,
+            correctsId: undefined,
+            eventId: command.id,
+          });
+          state.payments.push({
+            ...payment,
+            id: eventId(command, 'method-correction:' + payment.id),
+            method: c.method,
+            accountId,
+            reference: undefined,
+            reversesId: undefined,
+            correctsId: payment.id,
+            eventId: command.id,
+          });
           proposal.expected.cash +=
             (c.method === 'cash' ? payment.amount : 0) - (oldCash ? payment.amount : 0);
         }
+        // Hueco 1: cambiar el medio de pago cambia el efectivo esperado; lo aprueba otro admin,
+        // como las demás correcciones del cierre.
+        proposal.status = 'pending';
       }
       order.version++;
     } else assert(c.kind === 'note', 'Corrección desconocida.');

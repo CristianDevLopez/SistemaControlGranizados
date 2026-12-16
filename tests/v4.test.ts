@@ -5,6 +5,7 @@ import { defaultCandies } from '../src/domain/v4-catalog.ts';
 import { logistics } from '../src/domain/logistics-report.ts';
 import { fixture, admin, other, cashier, support, ids, NOW, run, order } from './support/fixture.ts';
 import type { State } from '../src/domain/types.ts';
+import { currentPayments } from '../src/domain/payment-methods.ts';
 const ready = () => {
   const s = fixture();
   s.settings[0].v4Enabled = true;
@@ -516,13 +517,30 @@ it('un cambio a transferencia requiere verificar el ingreso y conserva el conteo
     ],
   };
   expect(() => run(s, 'v4', payload, admin)).toThrow('Verifica el ingreso');
-  const corrected = run(
+  // Cambiar el medio de pago cambia el efectivo esperado: queda pendiente de otro admin.
+  const staged = run(
     s,
     'v4',
     { ...payload, corrections: [{ ...payload.corrections[0], verified: true }] },
     admin,
   ).state;
-  expect(corrected.payments[0].method).toBe('transfer');
+  expect(staged.payments[0].method ?? 'cash').toBe('cash');
+  expect(staged.shifts[0].v4Reviews?.[0].status).toBe('pending');
+  const corrected = run(
+    staged,
+    'v4',
+    {
+      action: 'closing_resolve',
+      shiftId: ids.shift,
+      proposalId: staged.shifts[0].v4Reviews![0].id,
+      approve: true,
+      notes: 'Ingreso visto en la cuenta',
+    },
+    other,
+  ).state;
+  // El pago original queda intacto; el vigente es el corregido.
+  expect(corrected.payments[0]).toEqual(staged.payments[0]);
+  expect(currentPayments(corrected.payments).map((p) => p.method)).toEqual(['transfer']);
   expect(corrected.shifts[0].v4Reviews?.[0].count.cash).toBe(
     s.counts.find((c) => c.id === s.shifts[0].closingCountId)?.cash,
   );

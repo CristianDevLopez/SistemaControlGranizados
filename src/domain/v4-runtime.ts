@@ -151,8 +151,13 @@ function updateCashLoss(ctx: V4Context, loss: Merma, quantity: number, notes: st
   const cashCost = loss.costBreakdown?.cash;
   if (cashCost) cashCost.quantity = quantity;
   loss.superseded = quantity === 0;
+  // Una pérdida cerrada como «No se puede recuperar» sigue cerrada mientras quede faltante.
   loss.state =
-    quantity <= loss.recoveries.reduce((sum, row) => sum + row.quantity, 0) ? 'reconciled' : 'open';
+    quantity <= loss.recoveries.reduce((sum, row) => sum + row.quantity, 0)
+      ? 'reconciled'
+      : loss.state === 'lost'
+        ? 'lost'
+        : 'open';
   loss.history.push({ by: ctx.actor.id, at: ctx.at, notes });
 }
 
@@ -447,6 +452,20 @@ export function finishV4(before: State, state: State, command: Command, actor: A
           : (opening.differences?.[article] ?? delta),
       ]),
     );
+    const cashLoss = state.requests.find(
+      (r) => r.merma?.sourceId === proposal.id && r.merma.article === 'cash' && !r.merma.superseded,
+    )?.merma;
+    if (cashLoss) {
+      // Hueco 2: el faltante ya quedó registrado al confirmar el cierre. Se recalcula con lo que
+      // encontró la apertura, sin crear otra pérdida.
+      updateCashLoss(
+        ctx,
+        cashLoss,
+        Math.max(0, -(verified.difference ?? 0)),
+        'Recalculada con el conteo de apertura',
+      );
+      verified.difference = 0;
+    }
     countMermas(ctx, verified, proposal.id, true, proposal.recoverable);
   }
   for (const transfer of state.transfers) {
