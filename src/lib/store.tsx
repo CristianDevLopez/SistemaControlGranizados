@@ -67,6 +67,7 @@ import {
 import { decryptPermit, pinHash, randomToken, constantEqual } from '../server/crypto.ts';
 import { compressPhoto } from './photos.ts';
 import { photoBlob } from './db.ts';
+import { showSettled, withPendingOperations } from './local-state.ts';
 import { SYNC_FAST_MS, syncInterval, syncOnInteraction } from './sync-schedule.ts';
 
 interface AppContext {
@@ -180,7 +181,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
     sinceSync = useRef(0),
     lastActivity = useRef(Date.now()),
     lastInteraction = useRef(Date.now()),
-    pendingWork = useRef(false);
+    pendingWork = useRef(false),
+    // Operaciones registradas en la cola por este equipo. Una sincronización que calculó su copia
+    // antes de la última no la muestra (ver showSettled).
+    outboxWrites = useRef(0);
   const switchingBranch = useRef(false);
   const installingUpdate = useRef(false);
   const retry = useRef({ failures: 0, after: 0 });
@@ -246,7 +250,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
     [],
   );
   const confirmedSnapshot = useRef<Snapshot | null>(null);
-  const remember = useCallback(async (value: Snapshot) => {
+  // Reemplaza la copia en memoria y en pantalla en un solo paso, sin esperas.
+  const show = useCallback((value: Snapshot) => {
     if (!value.actor.superAdmin) {
       preview.current = null;
       setPreviewRole(null);
@@ -254,10 +259,19 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }
     current.current = value;
     setData(value);
+  }, []);
+  const persist = useCallback(async (value: Snapshot) => {
     const cached = offlineSnapshot(value);
     await setMeta('snapshot', cached);
     if (value.actor.branchId) await setMeta(`snapshot:${value.actor.branchId}:${value.actor.id}`, cached);
   }, []);
+  const remember = useCallback(
+    async (value: Snapshot) => {
+      show(value);
+      await persist(value);
+    },
+    [persist, show],
+  );
   const reset = useCallback(() => {
     preview.current = null;
     setPreviewRole(null);
@@ -357,68 +371,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
       // Datos nuevos: el equipo consulta seguido durante el minuto siguiente.
       lastActivity.current = Date.now();
       confirmedSnapshot.current = result;
-      const entries = (await db.outbox.toArray())
-        .filter((x) => belongsToBranch(x, result))
-        .sort((a, b) => a.sequence - b.sequence);
-      const queued = await retryLegacyDatabaseConflicts(entries, result.state);
-      let state = result.state;
-      const unresolved: OutboxEntry[] = [];
-      const orderConflicts = new Map<string, { id: string; through: number }>();
-      for (const entry of queued) {
-        if (entry.status === 'acknowledged') {
-          await db.outbox.delete(entry.id);
-          continue;
-        }
-        const orderId = syncOrderId(entry.command);
-        if (entry.status === 'reconciled' && orderId && entry.reconciledThrough !== undefined)
-          orderConflicts.set(orderId, { id: entry.id, through: entry.reconciledThrough });
-        if (entry.status === 'conflict') {
-          const review = result.state.requests.find((r) => r.type === 'sync' && r.id === entry.id);
-          if ((review && review.status !== 'pending') || result.state.resolvedSyncIds?.includes(entry.id)) {
-            const through = queued.at(-1)!.sequence;
-            if (orderId) orderConflicts.set(orderId, { id: entry.id, through });
-            await db.outbox.update(entry.id, { status: 'reconciled', reconciledThrough: through });
-            continue;
-          }
-          if (!review && isFinalRejection(entry)) {
-            await db.outbox.update(entry.id, { status: 'rejected' });
-            continue;
-          }
-          if (!entry.reviewRecorded && (review || result.state.pendingSyncReviewIds?.includes(entry.id))) {
-            await db.outbox.update(entry.id, { reviewRecorded: true });
-            entry.reviewRecorded = true;
-          }
-          if (orderId) orderConflicts.set(orderId, { id: entry.id, through: Infinity });
-        }
-        if (entry.status === 'pending' && orderId) {
-          const conflict = orderConflicts.get(orderId);
-          if (conflict && entry.sequence <= conflict.through && !entry.dependsOnConflict) {
-            await db.outbox.update(entry.id, { dependsOnConflict: conflict.id });
-            entry.dependsOnConflict = conflict.id;
-          }
-        }
-        if (awaitsSync(entry) && (entry.status === 'conflict' || syncBlocker(entry, unresolved))) {
-          unresolved.push(entry);
-          if (orderId) continue;
-        }
-        if (!entry.optimistic || !awaitsSync(entry) || entry.dependsOnConflict) continue;
-        try {
-          state = applyCommand(
-            state,
-            entry.command,
-            { ...result.actor, online: entry.command.payload.offline !== true },
-            new Date().toISOString(),
-            undefined,
-            { employeePreview: true },
-          ).state;
-        } catch {
-          /* The raw operation stays available in the incident queue. */
-        }
-      }
-      await remember({
-        ...result,
-        state: result.actor.role === 'admin' ? state : employeeView(state, result.actor),
-      });
+      const value = await showSettled(
+        () => outboxWrites.current,
+        () => withPendingOperations(result),
+        show,
+      );
+      await persist(value);
       const at = new Date().toISOString();
       setLastSync(at);
       await setMeta('lastSync', at);
@@ -426,7 +384,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       markContact();
       if (!received) resetRetry();
     },
-    [markContact, remember, resetRetry, updatePending],
+    [markContact, persist, resetRetry, show, updatePending],
   );
   const refresh = useCallback(
     async (full: boolean) => {
@@ -805,6 +763,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
                 });
             }
           });
+          // En el mismo paso en que la operación entra a la copia local, sin esperas.
+          outboxWrites.current++;
           committed = true;
           localWrites.current--;
           if (optimistic) {
