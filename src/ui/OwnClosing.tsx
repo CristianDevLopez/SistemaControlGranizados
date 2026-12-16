@@ -1,3 +1,4 @@
+import { shiftOperatorId } from '../domain/access.ts';
 import { pendingSince } from '../domain/requests.ts';
 import { useState } from 'react';
 import { shiftBusinessDate } from '../domain/operating-day.ts';
@@ -43,7 +44,7 @@ export function OwnClosing({ requestsOnly = false, day }: { requestsOnly?: boole
       {state.shifts
         .filter(
           (shift) =>
-            shift.cashierId === actor.id &&
+            shiftOperatorId(shift) === actor.id &&
             (!day || shift.status === 'open' || shiftBusinessDate(state, shift) === day) &&
             (shift.blindOpening?.depth || shift.visibleClosing) &&
             !!shift.blindClosing &&

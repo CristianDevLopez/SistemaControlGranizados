@@ -294,6 +294,8 @@ export interface Shift {
   rejectionNotes?: string;
   /** Un admin anuló el turno antes de que tuviera ventas o movimientos. */
   cancellation?: { at: string; by: ID; notes: string; wasOpen: boolean; countIds: ID[] };
+  /** Un admin tomó el cierre porque el cajero del turno no está. Desde ahí solo ese admin maneja la caja. */
+  absentClosing?: { at: string; by: ID; notes: string; countedBy: string };
   requestedAt: string;
   openedAt?: string;
   authorizedBy?: ID;

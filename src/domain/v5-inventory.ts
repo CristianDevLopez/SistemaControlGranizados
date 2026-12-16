@@ -244,7 +244,7 @@ export function applyInventoryV5(ctx: V4Context) {
   if (p.action === 'register_article') {
     assert(
       actor.role === 'admin' ||
-        (actor.primary &&
+        ((actor.online || actor.primary) &&
           hasPermission(actor, 'expenses') &&
           state.shifts.some((s) => s.status === 'open' && s.cashierId === actor.id)),
       'La compra corresponde al administrador o al responsable de caja.',

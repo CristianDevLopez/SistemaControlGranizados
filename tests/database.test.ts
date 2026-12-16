@@ -391,3 +391,29 @@ it('persiste el arqueo solicitado por admin y permite presentarlo solo a la caja
     expect(access.rows[0].allowed).toBe(false);
   }
 });
+
+it('el cajero del turno cobra con conexión desde otro equipo suyo; sin conexión solo desde el del turno', async () => {
+  const phone = { ...cashier, deviceId: crypto.randomUUID(), primary: false };
+  await db.saveDevice({
+    id: phone.deviceId,
+    userId: cashier.id,
+    name: 'Celular',
+    active: true,
+    primary: false,
+    tokenHash: 'celular',
+  });
+  const loaded = await db.load();
+  const attempt = (actor: typeof cashier, payload: Record<string, unknown>) => {
+    const command = cmd('pay', payload, actor, { configVersion: loaded.state.settings[0].version });
+    return db.commit(loaded.revision, command, loaded.state, {
+      id: command.id,
+      status: 'accepted',
+      message: '',
+    });
+  };
+  await expect(attempt(phone, { offline: true })).rejects.toThrow(/CASHIER_REQUIRED/);
+  await expect(attempt({ ...phone, id: support.id }, {})).rejects.toThrow(
+    /PERMISSION_DENIED|USER_OR_DEVICE_DISABLED|CASHIER_REQUIRED/,
+  );
+  await expect(attempt(phone, {})).resolves.toBeTruthy();
+});

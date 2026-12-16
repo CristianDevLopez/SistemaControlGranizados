@@ -9,6 +9,8 @@ import { businessDay } from '../domain/business-date.ts';
 import { useEffect, useRef, useState } from 'react';
 import { Plus, ClipboardCheck, ShieldCheck, Wallet } from 'lucide-react';
 import { useApp } from '../lib/store.tsx';
+import { CancelShiftButton } from './CancelShift.tsx';
+import { AbsentClosingButton, AbsentClosingNotice } from './AbsentClosing.tsx';
 import { parseMoney } from '../lib/money.ts';
 import { api } from '../lib/api.ts';
 import {
@@ -23,7 +25,6 @@ import {
 } from '../domain/engine.ts';
 import { isSale } from '../domain/payment-methods.ts';
 import { hasPermission, isShiftCashier, shiftBlocksSales } from '../domain/access.ts';
-import { shiftCancelBlocker } from '../domain/cancel-shift.ts';
 import { hasPosteriorClosingReview, inRehearsalPeriod } from '../domain/closing-archive.ts';
 import { transferAccountName } from './payment-labels.ts';
 import type { ClosingCountMode, ClosingPreview, CommandType, Shift } from '../domain/types.ts';
@@ -605,7 +606,8 @@ function EmployeeCash() {
   const { auditId, auditRequest } = state.settings[0];
   const operationalAudit = auditRequest?.scope ? auditRequest : undefined;
   const owns = hasPermission(actor, 'shifts') && isShiftCashier(actor, active);
-  const canStart = actor.primary && actor.role !== 'apoyo' && hasPermission(actor, 'shifts');
+  // Cualquier cajero con permiso pide turno desde su equipo. Con el turno de otro cajero abierto, solo envía a caja.
+  const canStart = actor.role !== 'apoyo' && hasPermission(actor, 'shifts') && !state.sharedShift;
   const sharedRegister = !!actor.registerAuthorizedBy;
   const [count, setCount] = useState<EmployeeCountKind | null>(null);
   const { beforeCount, merchandisePrompt } = useMerchandiseBeforeCount();
@@ -733,6 +735,12 @@ function EmployeeCash() {
                       : stateNames[active.status]}
                 </Badge>
               </div>
+              {active.absentClosing && (
+                <p className="notice warning">
+                  Un administrador está cerrando este turno en tu ausencia. Ya no puedes vender ni cerrar en
+                  él.
+                </p>
+              )}
               {active.status === 'requested' && (
                 <p className="notice info">Apertura pendiente de autorización de un administrador.</p>
               )}
@@ -1076,7 +1084,7 @@ function AdminCash() {
           <h2>Turno y efectivo</h2>
           <p>Una caja, un responsable y cada entrega confirmada.</p>
         </div>
-        {!active && (admin || (actor.primary && actor.role !== 'apoyo')) && (
+        {!active && (admin || actor.role !== 'apoyo') && (
           <button
             className="button primary"
             disabled={
@@ -1157,6 +1165,7 @@ function AdminCash() {
                   </Badge>
                 </div>
               )}
+              {cashTab === 'current' && <AbsentClosingNotice shift={active} profiles={profiles} />}
               <div className="button-row">
                 {cashTab === 'current' && active.status === 'requested' && admin && (
                   <button
@@ -1184,29 +1193,8 @@ function AdminCash() {
                     Autorizar turno
                   </button>
                 )}
-                {cashTab === 'current' && admin && !shiftCancelBlocker(state, active) && (
-                  <button
-                    className="button secondary"
-                    disabled={!app.online}
-                    onClick={() =>
-                      setForm({
-                        title: 'Anular turno',
-                        type: 'v4',
-                        extra: { action: 'cancel_shift', shiftId: active.id },
-                        fields: [
-                          {
-                            name: 'notes',
-                            label: 'Motivo. El turno queda como si nunca se hubiera abierto.',
-                            type: 'textarea',
-                            required: true,
-                          },
-                        ],
-                      })
-                    }
-                  >
-                    Anular turno
-                  </button>
-                )}
+                {cashTab === 'current' && admin && <CancelShiftButton state={state} shift={active} />}
+                {cashTab === 'current' && admin && <AbsentClosingButton state={state} shift={active} />}
                 {active.status === 'requested' && !active.blindOpening?.depth && !app.online && owns && (
                   <OfflineOpening shiftId={active.id} />
                 )}

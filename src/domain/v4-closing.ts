@@ -1,3 +1,4 @@
+import { shiftOperatorId } from './access.ts';
 import {
   assert,
   articles,
@@ -54,7 +55,7 @@ export function closingProposal(ctx: V4Context) {
     shift.status === 'closed',
     'Falta enviar el cierre. El cajero debe confirmar la entrega de efectivo en Turno y caja.',
   );
-  assert(shift.cashierId !== actor.id, 'Otro administrador debe revisar el cierre.', 'FORBIDDEN');
+  assert(shiftOperatorId(shift) !== actor.id, 'Otro administrador debe revisar el cierre.', 'FORBIDDEN');
   assert(
     pendingCashExpenses(state, shift.id).length === 0,
     'Resuelve los gastos en efectivo pendientes antes de aprobar el cierre.',
@@ -683,7 +684,7 @@ export function resolveClosing(ctx: V4Context) {
     'CLOSING_CHANGED',
   );
   assert(proposal.by !== actor.id, 'Otro administrador debe resolver tu propuesta.', 'FORBIDDEN');
-  assert(shift.cashierId !== actor.id, 'No puedes confirmar tu propio cierre.', 'FORBIDDEN');
+  assert(shiftOperatorId(shift) !== actor.id, 'No puedes confirmar tu propio cierre.', 'FORBIDDEN');
   if (p.approve === true) {
     assert(
       !!proposal.posterior === (shift.closingReview?.status === 'approved'),
@@ -923,7 +924,11 @@ export function postClosingReview(ctx: V4Context) {
   const shift = state.shifts.find(
     (s) => s.id === p.shiftId && s.status === 'closed' && s.closingReview?.status === 'approved',
   );
-  assert(shift && shift.cashierId !== actor.id, 'Otro administrador debe revisar el turno.', 'FORBIDDEN');
+  assert(
+    shift && shiftOperatorId(shift) !== actor.id,
+    'Otro administrador debe revisar el turno.',
+    'FORBIDDEN',
+  );
   assert(shift.v4Reviews?.at(-1)?.status !== 'pending', 'Resuelve primero la propuesta pendiente.');
   const original = state.counts.find((c) => c.id === shift.closingCountId);
   assert(original, 'Conteo original no disponible.');

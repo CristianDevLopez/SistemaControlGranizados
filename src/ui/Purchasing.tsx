@@ -4,7 +4,7 @@ import { expenseCategories } from '../domain/v4-catalog.ts';
 import { Plus, Truck, ReceiptText, Check } from 'lucide-react';
 import { useApp } from '../lib/store.tsx';
 import { articles } from '../domain/engine.ts';
-import { canWork, hasPermission, isShiftCashier } from '../domain/access.ts';
+import { canWork, hasPermission, isShiftCashier, shiftOperatorId } from '../domain/access.ts';
 import type { Shipment } from '../domain/types.ts';
 import { EvidenceButton } from './EvidenceButton.tsx';
 import { ExpenseApproval } from './ExpenseApproval.tsx';
@@ -83,7 +83,10 @@ export function Purchasing({ initial }: { initial?: { month: string; origin: str
     /\b(bolsas?|granizados?|vasos?|paquetes?|dulces?|pitillos?)\b/i.test(expenseDescription);
   const modernExpenseForm = state.settings[0].v4Enabled && admin;
   const canPayCash =
-    active?.cashierId === actor.id && !state.settings[0].auditId && !state.settings[0].auditRequest;
+    !!active &&
+    shiftOperatorId(active) === actor.id &&
+    !state.settings[0].auditId &&
+    !state.settings[0].auditRequest;
   const [tab, setTab] = useState<'expenses' | 'logistics'>('expenses');
   const [month, setMonth] = useState(() => initial?.month ?? financialMonth(state));
   const [categoryFilter, setCategoryFilter] = useState('');
@@ -908,7 +911,9 @@ function ShipmentDialog({
                 initialMode: 'unpaid',
                 canPayCash:
                   cashAvailable &&
-                  state.shifts.find((shift) => shift.status === 'open')?.cashierId === actor.id &&
+                  state.shifts.some(
+                    (shift) => shift.status === 'open' && shiftOperatorId(shift) === actor.id,
+                  ) &&
                   !state.settings[0].auditRequest,
               })
             : []),

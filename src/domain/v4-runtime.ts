@@ -22,6 +22,7 @@ import { closingProposal, resolveClosing, postClosingReview } from './v4-closing
 import { processLiquidAlerts, resolveLiquidAlert, resolveLiquidAlertWithReading } from './liquid-alerts.ts';
 import { applyOpeningVoid } from './opening-void.ts';
 import { cancelShift } from './cancel-shift.ts';
+import { startAbsentClosing } from './absent-closing.ts';
 import {
   applyExpenseCorrection,
   compensatePurchaseStock,
@@ -795,6 +796,7 @@ export function applyV4(ctx: V4Context): {
   const p = command.payload as Record<string, any>;
   assert(actor.online, 'Esta operación requiere conexión.', 'ONLINE_REQUIRED');
   if (p.action === 'cancel_shift') return cancelShift(ctx);
+  if (p.action === 'absent_closing') return startAbsentClosing(ctx);
   if (['recipe_matrix', 'inventory_configure'].includes(p.action) && p.effectiveOn) {
     assert(actor.role === 'admin', 'Esta operación requiere un administrador.', 'FORBIDDEN');
     assert(/^\d{4}-\d{2}-\d{2}$/.test(p.effectiveOn), 'Fecha de vigencia inválida.');
@@ -1680,7 +1682,7 @@ function replaySync(ctx: V4Context) {
   assert(request?.originalCommand, 'Operación en conflicto no disponible.');
   assert(
     actor.role === 'admin' ||
-      (actor.primary &&
+      ((actor.online || actor.primary) &&
         request.by === actor.id &&
         request.originalCommand.actorId === actor.id &&
         state.shifts.some(

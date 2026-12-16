@@ -241,26 +241,47 @@ export function createGateway(options: GatewayOptions) {
           };
           await store.saveDevice(device);
         } else {
-          device = (await store.devices()).find(
-            (x) =>
-              x.id === body.deviceId &&
-              x.active &&
-              (x.userId === profile.id || x.primary || x.registerAuthorizedBy),
-          );
-          assert(
-            device &&
-              typeof body.deviceToken === 'string' &&
-              constantEqual(await sha256(body.deviceToken), device.tokenHash),
-            'Este dispositivo debe registrarlo un administrador.',
-            'FORBIDDEN',
-          );
-          if (device.branchId) store = store.forBranch(device.branchId);
+          const provided = (await store.devices()).find((x) => x.id === body.deviceId);
+          const trusted =
+            !!provided &&
+            provided.active &&
+            typeof body.deviceToken === 'string' &&
+            constantEqual(await sha256(body.deviceToken), provided.tokenHash);
+          if (trusted && (provided.registerAuthorizedBy || provided.userId === profile.id)) {
+            device = provided;
+            if (device.branchId) store = store.forBranch(device.branchId);
+          } else {
+            // Cualquier equipo sirve: con su usuario y PIN el equipo queda registrado a su nombre, sin
+            // código de un admin. Desactivar un equipo solo cierra esa sesión; para bloquear a la persona
+            // se desactiva su usuario. Un admin autoriza cada turno, y sin turno autorizado solo se envía a caja.
+            const access: Access = await store.platform(profile.id, 'access');
+            const branch =
+              access.branches.find((b) => b.id === body.branchId) ??
+              access.branches.find((b) => b.id === provided?.branchId) ??
+              access.branches.find((b) => b.id === access.legacyBranchId) ??
+              access.branches[0];
+            assert(branch, 'Sin acceso operativo al local.', 'FORBIDDEN');
+            store = store.forBranch(branch.id);
+            returnedToken = randomToken();
+            device = {
+              id: crypto.randomUUID(),
+              userId: profile.id,
+              name: String(body.deviceName ?? 'Equipo').slice(0, 80) || 'Equipo',
+              active: true,
+              primary: false,
+              tokenHash: await sha256(returnedToken),
+            };
+          }
           const branchProfile = await store.profile(profile.id);
           assert(
             branchProfile?.active && branchProfile.role !== 'admin',
             'Sin acceso operativo al local.',
             'FORBIDDEN',
           );
+          if (returnedToken) {
+            await store.saveDevice(device);
+            await store.securityAudit(profile.id, device.id, 'register_device', device.name);
+          }
           if (device.registerAuthorizedBy) {
             assert(
               branchProfile.role === 'encargado' && hasPermission(branchProfile, 'shifts'),
@@ -299,16 +320,6 @@ export function createGateway(options: GatewayOptions) {
               profile: branchProfile,
               requiresPinChange: secret.requiresPinChange === true,
             });
-          }
-          if (device.primary && device.userId && device.userId !== profile.id) {
-            const previous = await store.profile(device.userId);
-            await store.saveDevice({ ...device, userId: profile.id });
-            await store.securityAudit(
-              profile.id,
-              device.id,
-              'device_handoff',
-              `${previous?.name ?? device.userId} · ${profile.name}`,
-            );
           }
         }
         return json({
@@ -836,10 +847,9 @@ export function createGateway(options: GatewayOptions) {
           share.recipientName = profiles.find((profile) => profile.id === share.recipientId)?.name;
         if (
           actor.role === 'encargado' &&
-          actor.primary &&
           state.shifts.some(
             (shift) =>
-              (shift.deviceId === actor.deviceId && shift.status === 'open') ||
+              (shift.status === 'open' && isShiftCashier(actor, shift)) ||
               (shift.cashierId === actor.id && shift.closingReview?.status === 'returned'),
           )
         ) {
@@ -1257,8 +1267,13 @@ export function createGateway(options: GatewayOptions) {
               );
               if (command.type === 'receive_shipment')
                 assert(
-                  actor.role === 'encargado' && actor.primary,
-                  'La recepción corresponde al responsable del turno y su equipo de caja.',
+                  actor.role === 'encargado' &&
+                    (await store.load()).state.shifts.some(
+                      (shift) =>
+                        shift.status === 'open' &&
+                        isShiftCashier({ ...actor, online: command.payload.offline !== true }, shift),
+                    ),
+                  'La recepción corresponde al responsable del turno.',
                   'FORBIDDEN',
                 );
               if (command.type === 'request_shift')

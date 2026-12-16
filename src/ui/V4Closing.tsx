@@ -1,3 +1,4 @@
+import { shiftOperatorId } from '../domain/access.ts';
 import { purchaseAdjustedCount } from '../domain/expense-correction.ts';
 import { closingHints, closingCupPackageHints, packageHintCorrections } from '../domain/closing-hints.ts';
 import { EvidenceButton } from './EvidenceButton.tsx';
@@ -213,7 +214,7 @@ export function V4Closing({
           Falta enviar el cierre. El cajero debe confirmar la entrega de efectivo en Turno y caja.
         </p>
       ) : (
-        shift.cashierId === actor.id && (
+        shiftOperatorId(shift) === actor.id && (
           <p className="notice warning">Otro administrador debe confirmar tu cierre.</p>
         )
       )}

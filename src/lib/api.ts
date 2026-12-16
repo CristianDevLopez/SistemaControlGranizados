@@ -167,7 +167,6 @@ export async function loginPin(data: Record<string, unknown>) {
   const username = String(data.username ?? '')
     .trim()
     .toLowerCase();
-  const usingRegister = register?.confirmed && !data.enrollmentCode;
   if (
     register?.lastUser &&
     register.lastUser.username !== username &&
@@ -177,10 +176,18 @@ export async function loginPin(data: Record<string, unknown>) {
       'El cajero anterior debe sincronizar los registros pendientes de esta caja antes del relevo.',
     );
   }
-  const device = usingRegister ? register : await getMeta<DeviceCredential>('device');
+  // Cada persona entra con su propio usuario en cualquier equipo, sin código de registro. Una tablet que
+  // venía de Caja del local sigue entrando como Caja del local mientras tenga registros sin subir, para
+  // que esos registros conserven su autor y su equipo; después entra con el equipo propio de cada persona.
+  const usingRegister = !!register?.confirmed && (await registerHasPending(register.id));
+  const device = usingRegister
+    ? register
+    : ((await getMeta<DeviceCredential>(`device-user:${username}`)) ??
+      (await getMeta<DeviceCredential>('device')));
   const result = await api('login-pin', {
     ...data,
     username,
+    deviceName: data.deviceName || deviceLabel(),
     deviceId: device?.id,
     deviceToken: device?.token,
   });
@@ -193,7 +200,7 @@ export async function loginPin(data: Record<string, unknown>) {
   if (result.branchId) await setActiveBranch(result.branchId, result.profile.id);
   if (usingRegister) {
     await setMeta('local-register', { ...register, lastUser: { id: result.profile.id, username } });
-  } else if (register?.lastUser?.id === result.profile.id) {
+  } else if (register?.lastUser) {
     await setMeta('local-register', { ...register, lastUser: undefined });
   }
   if (testGateway) {
@@ -205,8 +212,19 @@ export async function loginPin(data: Record<string, unknown>) {
     const saved = await supabase!.auth.setSession(result.session);
     if (saved.error) throw saved.error;
   }
-  if (result.deviceToken) await saveDeviceCredential({ id: result.deviceId, token: result.deviceToken });
+  if (result.deviceToken) {
+    await saveDeviceCredential({ id: result.deviceId, token: result.deviceToken });
+    await setMeta(`device-user:${username}`, { id: result.deviceId, token: result.deviceToken });
+  }
   return result;
+}
+
+/** Nombre sencillo del equipo para la lista de Dispositivos. */
+function deviceLabel() {
+  const agent = typeof navigator === 'undefined' ? '' : navigator.userAgent;
+  if (/iPad|Tablet/i.test(agent) || (/Android/i.test(agent) && !/Mobile/i.test(agent))) return 'Tablet';
+  if (/iPhone|Android|Mobile/i.test(agent)) return 'Celular';
+  return 'Computador';
 }
 export async function saveDeviceCredential(device: DeviceCredential) {
   const user = (await session())?.user;
