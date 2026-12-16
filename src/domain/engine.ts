@@ -2079,6 +2079,11 @@ function applyCommandCore(
         !state.shifts.some((x) => ['open', 'provisional'].includes(x.status)),
         'Ya existe un turno abierto o pendiente de sincronizar.',
       );
+      if (!directOpening)
+        assert(
+          !state.shifts.some((shift) => shift.status === 'requested'),
+          'Ya hay una solicitud de turno pendiente. Pide a un administrador que la autorice o la anule.',
+        );
       assert(
         !state.shifts.some(
           (shift) =>

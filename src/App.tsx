@@ -50,6 +50,7 @@ import { reviewInbox } from './domain/review-inbox.ts';
 import { Badge, Modal, FieldsForm, date, money } from './ui/components.tsx';
 import { downloadFile } from './lib/export.ts';
 import { outboxBlockers, type OutboxEntry } from './lib/db.ts';
+import { syncOrderId } from './domain/engine.ts';
 import { roleLabels } from './domain/views.ts';
 import { hasPermission, isOrderAssistant } from './domain/access.ts';
 import type { Role } from './domain/types.ts';
@@ -429,14 +430,17 @@ export function App() {
         <div className="page-content">
           {conflicts > 0 && (
             <div className="form-error" role="alert">
-              <strong>Hay {conflicts} operaciones que no se guardaron</strong>
+              <strong>
+                {conflicts === 1 ? 'Hay 1 operación por revisar' : `Hay ${conflicts} operaciones por revisar`}
+              </strong>
               {app.pending
                 .filter((entry) => entry.status === 'conflict')
                 .map((entry) => {
-                  const order = state.orders.find((o) => o.id === entry.command.payload.orderId);
+                  const orderId = syncOrderId(entry.command);
+                  const order = orderId ? state.orders.find((o) => o.id === orderId) : undefined;
                   return (
                     <p key={entry.id}>
-                      Pedido #{order?.number ?? 'sin confirmar'}
+                      {orderId ? `Pedido #${order?.number ?? 'sin confirmar'}` : syncOperationLabel(entry)}
                       {typeof entry.command.payload.expectedTotal === 'number'
                         ? ' · ' + money(entry.command.payload.expectedTotal)
                         : order
@@ -448,7 +452,7 @@ export function App() {
                   );
                 })}
               <button className="button secondary" onClick={() => setSyncOpen(true)}>
-                Volver a registrar
+                Consultar operaciones
               </button>
             </div>
           )}
@@ -815,21 +819,29 @@ export function App() {
   );
 }
 
+function syncOperationLabel(entry: OutboxEntry) {
+  return entry.command.type === 'request_shift' ? 'Solicitud de turno' : `Operación ${entry.sequence}`;
+}
+
 function SyncRow({ entry, blockedBy }: { entry: OutboxEntry; blockedBy?: OutboxEntry }) {
   const rejected = entry.status === 'rejected';
   const waiting = entry.status === 'pending' && blockedBy && blockedBy.sequence < entry.sequence;
+  const message =
+    rejected && entry.command.type === 'request_shift' && entry.result?.code === '23505'
+      ? 'La solicitud se rechazó porque ya había un turno o una solicitud pendiente. Consulta Mi turno.'
+      : entry.message;
   return (
     <div className="list-row">
       <div>
         <strong>
-          Operación {entry.sequence}
+          {syncOperationLabel(entry)}
           {rejected && entry.command.type === 'issue_coupon' ? ' · Código no emitido' : ''}
         </strong>
         <small>
           {date(entry.command.at)} ·{' '}
           {waiting
             ? `Espera la conciliación de la operación ${blockedBy.sequence}.`
-            : (entry.message ?? 'Esperando confirmación del servidor')}
+            : (message ?? 'Esperando confirmación del servidor')}
         </small>
         <small>Referencia: {entry.id}</small>
       </div>

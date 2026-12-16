@@ -417,6 +417,66 @@ test('resuelve los cambios de pago de dos ventas desde Solicitudes', async ({ pa
   }
 });
 
+test('una solicitud de turno previa no deja bloqueada la apertura del otro cajero', async ({
+  page,
+  request,
+}) => {
+  await request.post('http://127.0.0.1:5180/reset', { data: { registerHandoff: true } });
+  const previous = await execute(request, 'request_shift', {}, support);
+  await login(page, 'caja@test.invalid');
+  await nav(page, 'Mi turno');
+
+  const open = page.getByRole('button', { name: 'Abrir turno', exact: true });
+  await expect(open).toBeEnabled();
+  await open.press('Enter');
+  await expect(page.getByRole('alert')).toContainText('Ya hay una solicitud de turno pendiente');
+  await expect(page.getByRole('button', { name: 'Consultar operaciones' })).toHaveCount(0);
+
+  const { branch, state } = await snapshot(request);
+  const options = {
+    branchId: branch.id,
+    configVersion: state.settings[0].version,
+    at: new Date().toISOString(),
+  };
+  const rejected = cmd('request_shift', {}, cashier, { ...options, sequence: 101 });
+  const queued = cmd('request_shift', {}, cashier, { ...options, sequence: 102 });
+  const message = 'El servidor no pudo validar este registro.';
+  await execute(request, 'v4', {
+    action: 'cancel_shift',
+    shiftId: previous.referenceId,
+    notes: 'Solicitud equivocada',
+  });
+  await seedOutbox(page, [
+    {
+      ...pending(rejected),
+      status: 'conflict',
+      message,
+      result: { id: rejected.id, status: 'conflict', code: '23505', message },
+    },
+    pending(queued),
+  ]);
+  await page.reload();
+  await expect(page.getByText('Apertura pendiente de autorización de un administrador.')).toBeVisible();
+  const sync = page.getByRole('button', { name: 'Estado de sincronización' });
+  await sync.press('Enter');
+  const dialog = page.getByRole('dialog', { name: 'Estado de sincronización' });
+  await expect(dialog.getByRole('button', { name: 'Cerrar', exact: true })).toBeFocused();
+  await expect(dialog.getByText('No quedan operaciones pendientes.')).toBeVisible();
+  await dialog.getByText('Operaciones no aplicadas (2)').click();
+  await expect(dialog.getByText('Solicitud de turno', { exact: true })).toHaveCount(2);
+  await expect(dialog.getByText(rejected.id, { exact: false })).toBeVisible();
+  await dialog.getByRole('button', { name: 'Cerrar', exact: true }).press('Enter');
+  await expect(sync).toBeFocused();
+
+  const final = (await snapshot(request)).state;
+  expect(final.shifts.map((shift: { status: string }) => shift.status).sort()).toEqual([
+    'rejected',
+    'requested',
+  ]);
+  expect(final.audit.filter((event: { eventId: string }) => event.eventId === rejected.id)).toHaveLength(0);
+  expect(final.audit.filter((event: { eventId: string }) => event.eventId === queued.id)).toHaveLength(1);
+});
+
 test('recupera una cortesía rechazada en la versión anterior y envía la operación siguiente una sola vez', async ({
   page,
   request,

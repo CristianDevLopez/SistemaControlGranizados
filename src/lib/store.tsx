@@ -659,18 +659,21 @@ export function AppProvider({ children }: { children: ReactNode }) {
             (type === 'expense' && payload.source === 'treasury') ||
             (type === 'create_shipment' && payload.paidWith === 'treasury');
           if (
-            snapshot.actor.registerAuthorizedBy &&
-            ['request_shift', 'submit_blind_count', 'submit_closing'].includes(type) &&
+            (type === 'request_shift' ||
+              (snapshot.actor.registerAuthorizedBy &&
+                ['submit_blind_count', 'submit_closing'].includes(type))) &&
             (await db.outbox.toArray()).some(
               (entry) =>
                 belongsToBranch(entry, snapshot) &&
                 awaitsSync(entry) &&
                 entry.command.type === type &&
-                entry.command.shiftId === shift?.id,
+                (type === 'request_shift' || entry.command.shiftId === shift?.id),
             )
           )
             throw new Error(
-              'Este paso del relevo está pendiente. Sincroniza y espera su confirmación antes de repetirlo.',
+              type === 'request_shift'
+                ? 'La solicitud de turno sigue pendiente. Usa Sincronizar ahora para consultar su estado.'
+                : 'Este paso del relevo está pendiente. Sincroniza y espera su confirmación antes de repetirlo.',
             );
           const command: Command = {
             id: crypto.randomUUID(),
