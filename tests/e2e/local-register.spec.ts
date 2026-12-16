@@ -175,6 +175,12 @@ test('al actualizar con un cierre en cola, la tablet de Caja del local conserva 
     sequence: 9001,
   });
   await page.goto('/');
+  // Espera a que Dexie cree las tablas antes de cargar el cierre pendiente de la tablet.
+  await expect
+    .poll(() =>
+      page.evaluate(async () => (await indexedDB.databases()).some((db) => db.name === 'dexter-v1')),
+    )
+    .toBe(true);
   await page.evaluate(
     async ({ register, branchId, cashierId, username }) => {
       const database = await new Promise<IDBDatabase>((resolve, reject) => {
