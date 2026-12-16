@@ -221,7 +221,10 @@ it.each([0, 1])('el arqueo posterior concilia una sola vez la merma con %s sobra
     },
     other,
   ).state;
-  expect(state.requests.filter((r) => r.merma)).toHaveLength(0);
+  // El faltante de efectivo se registra al confirmar; el del inventario espera la verificación.
+  expect(state.requests.filter((r) => r.merma).map((r) => [r.merma!.article, r.merma!.quantity])).toEqual([
+    ['cash', 1000],
+  ]);
   const before = structuredClone(state);
   const openingId = crypto.randomUUID();
   state.counts.push({
@@ -241,9 +244,9 @@ it.each([0, 1])('el arqueo posterior concilia una sola vez la merma con %s sobra
   const command = cmd('review_blind_opening', {}, admin);
   finishV4(before, state, command, admin, NOW);
   expect(state.requests.filter((r) => r.merma?.article === cup)).toHaveLength(surplus ? 0 : 1);
-  expect(state.requests.find((r) => r.merma?.article === 'cash')?.merma?.quantity).toBe(
-    surplus ? undefined : 1000,
-  );
+  // Si la apertura encontró la plata, el faltante del cierre se recalcula a cero; no se duplica.
+  expect(state.requests.filter((r) => r.merma?.article === 'cash')).toHaveLength(1);
+  expect(state.requests.find((r) => r.merma?.article === 'cash')?.merma?.quantity).toBe(surplus ? 0 : 1000);
   const verified = structuredClone(state);
   finishV4(verified, state, cmd('review_blind_opening', {}, admin), admin, NOW);
   expect(state.requests.filter((r) => r.merma?.article === cup)).toHaveLength(surplus ? 0 : 1);

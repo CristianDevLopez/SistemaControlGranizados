@@ -639,7 +639,8 @@ export function V4Closing({
             )}
           </div>
           <p>
-            Sin ajustar inventario, las diferencias quedan por verificar en el próximo arqueo de apertura.
+            Sin ajustar inventario, las diferencias de inventario quedan por verificar en el próximo arqueo de
+            apertura. El faltante de efectivo se registra de una vez.
           </p>
           {[
             [
@@ -659,7 +660,7 @@ export function V4Closing({
             ],
             [
               'Cambiar medio de pago',
-              'Corrige la cuenta que recibió el cobro y el efectivo esperado. Verifica primero el ingreso.',
+              'Corrige la cuenta que recibió el cobro y el efectivo esperado. Verifica primero el ingreso. Requiere otro administrador.',
             ],
           ].map(([label, text]) => (
             <p key={label}>
