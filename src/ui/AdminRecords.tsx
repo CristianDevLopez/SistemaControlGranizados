@@ -19,8 +19,12 @@ export function AdminRecords({ section = 'all' }: { section?: 'all' | 'export' |
   const [historyPage, setHistoryPage] = useState<HistoryPage>({ audit: [], parameters: [] });
   const [historyLoading, setHistoryLoading] = useState(true);
   const [historyError, setHistoryError] = useState('');
+  const showAudit = actor.role === 'admin' && section !== 'export';
   useEffect(() => {
+    if (!showAudit) return;
     let alive = true;
+    setHistoryLoading(true);
+    setHistoryError('');
     loadHistory()
       .then((page) => alive && setHistoryPage(page))
       .catch((error) => alive && setHistoryError((error as Error).message))
@@ -28,7 +32,7 @@ export function AdminRecords({ section = 'all' }: { section?: 'all' | 'export' |
     return () => {
       alive = false;
     };
-  }, []);
+  }, [showAudit]);
   const loadMoreHistory = async () => {
     if (historyPage.nextBefore === undefined) return;
     setHistoryLoading(true);

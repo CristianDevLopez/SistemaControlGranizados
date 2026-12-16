@@ -119,11 +119,16 @@ export class PgBackend implements Backend {
       [p.id, p.name, p.username ?? null, p.role, p.active, p.permissions ?? {}],
     );
   }
-  async devices() {
+  async devices(filter?: Parameters<Backend['devices']>[0]) {
     return (
       await this.db.query<DeviceSecret>(
-        `select id,branch_id as "branchId",user_id as "userId",to_jsonb(devices)->>'register_authorized_by' as "registerAuthorizedBy",name,active,is_primary as primary,token_hash as "tokenHash" from public.devices where $1::uuid is null or branch_id=$1`,
-        [this.branchId ?? null],
+        `select id,branch_id as "branchId",user_id as "userId",to_jsonb(devices)->>'register_authorized_by' as "registerAuthorizedBy",name,active,is_primary as primary,token_hash as "tokenHash" from public.devices
+         where ($1::uuid is null or branch_id=$1) and ($2::uuid is null or id=$2) and ($3::uuid is null or user_id=$3)`,
+        [
+          this.branchId ?? null,
+          filter && 'id' in filter ? filter.id : null,
+          filter && 'userId' in filter ? filter.userId : null,
+        ],
       )
     ).rows;
   }

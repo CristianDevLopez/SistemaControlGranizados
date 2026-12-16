@@ -480,7 +480,6 @@ export function createGateway(options: GatewayOptions) {
       }
       const deviceId = req.headers.get('x-device-id'),
         deviceToken = req.headers.get('x-device-token');
-      const allDevices = await store.devices();
       let device: DeviceSecret | undefined;
       if (isSuperAdmin) {
         // Use the verified Auth session for auditing, independently of POS hardware.
@@ -491,7 +490,7 @@ export function createGateway(options: GatewayOptions) {
           branch.id === access.legacyBranchId
             ? authSessionId
             : `${hash.slice(0, 8)}-${hash.slice(8, 12)}-4${hash.slice(13, 16)}-a${hash.slice(17, 20)}-${hash.slice(20, 32)}`;
-        device = allDevices.find((x) => x.id === sessionId);
+        [device] = await store.devices({ id: sessionId });
         if (!device) {
           device = {
             id: sessionId,
@@ -515,7 +514,11 @@ export function createGateway(options: GatewayOptions) {
           'FORBIDDEN',
         );
       } else {
-        device = allDevices.find(
+        const matchingDevices =
+          deviceId && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(deviceId)
+            ? await store.devices({ id: deviceId })
+            : [];
+        device = matchingDevices.find(
           (x) =>
             x.id === deviceId &&
             (x.registerAuthorizedBy || x.userId === profile.id || profile.role === 'admin'),
@@ -823,15 +826,13 @@ export function createGateway(options: GatewayOptions) {
             return value;
           });
         }
-        if (since !== null) {
-          const revision = await store.revision();
-          if (since === String(revision))
-            return json({ unchanged: true, revision, actor, branch, access, serverAt: now().toISOString() });
-        }
+        const revision = since === null ? undefined : await store.revision();
+        if (revision !== undefined && since === String(revision))
+          return json({ unchanged: true, revision, actor, branch, access, serverAt: now().toISOString() });
         const incremental = route === 'sync' && since !== null && /^\d+$/.test(since) && !!store.loadSync;
         const staff = actor.role !== 'admin';
         const loaded = incremental
-          ? await store.loadSync!(Number(since), staff)
+          ? await store.loadSync!(Number(since), staff, revision)
           : staff && protocol6Snapshot && store.loadStaffSnapshot
             ? await store.loadStaffSnapshot()
             : await store.load();
@@ -914,7 +915,9 @@ export function createGateway(options: GatewayOptions) {
             .map((p) =>
               profile.role === 'admin' ? p : { id: p.id, name: p.name, role: p.role, active: p.active },
             ),
-          devices: publicDevices(await store.devices()),
+          devices: publicDevices(
+            await store.devices(profile.role === 'admin' ? undefined : { userId: profile.id }),
+          ),
           serverAt: now().toISOString(),
         });
       }

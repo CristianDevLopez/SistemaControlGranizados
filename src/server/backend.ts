@@ -14,6 +14,7 @@ import {
 export interface DeviceSecret extends Device {
   tokenHash: string;
 }
+type DeviceFilter = { id: string } | { userId: string };
 export interface AuthIdentity {
   id: string;
   aal: 'aal1' | 'aal2';
@@ -27,12 +28,13 @@ export interface Backend {
   profile(id: string): Promise<Profile | null>;
   profiles(): Promise<Profile[]>;
   saveProfile(profile: Profile): Promise<void>;
-  devices(): Promise<DeviceSecret[]>;
+  devices(filter?: DeviceFilter): Promise<DeviceSecret[]>;
   saveDevice(device: DeviceSecret): Promise<void>;
   setPrimary(id: string): Promise<void>;
   loadSync?(
     since: number,
     staff?: boolean,
+    observedRevision?: number,
   ): Promise<{ state: State; revision: number; changedIds: Record<string, string[]> }>;
   loadStaffSnapshot?(): Promise<RawSnapshot>;
   loadHistory?(
@@ -140,9 +142,10 @@ export class SupabaseBackend implements Backend {
       }),
     );
   }
-  async devices() {
+  async devices(filter?: DeviceFilter) {
     let query = this.client.from('devices').select('*');
     if (this.branchId) query = query.eq('branch_id', this.branchId);
+    if (filter) query = 'id' in filter ? query.eq('id', filter.id) : query.eq('user_id', filter.userId);
     return checked(await query).map((d: any) => ({
       id: d.id,
       userId: d.user_id ?? undefined,
@@ -204,11 +207,15 @@ export class SupabaseBackend implements Backend {
     const raw = checked(result) as RawSnapshot;
     return { revision: raw.revision, state: counterState(raw.state) };
   }
-  private async rawSnapshot(staff = false): Promise<RawSnapshot> {
+  private async rawSnapshot(
+    staff = false,
+    observedRevision?: number,
+    readDelta = (since: number) => this.readRawDelta(since),
+  ): Promise<RawSnapshot> {
     const scoped = staff && !!this.branchId && !this.hasWarmFullSnapshot();
     const key = scoped ? 'staff:' + this.cacheKey() : this.cacheKey();
     const reload = () => (scoped ? this.readStaffView(false) : this.readRawState());
-    const targetRevision = await this.revision();
+    const targetRevision = observedRevision ?? (await this.revision());
     const entry = this.rawCache.peek(key);
     const usable =
       !!entry?.snapshot &&
@@ -217,7 +224,7 @@ export class SupabaseBackend implements Backend {
     return this.rawCache.resolve(key, async (previous) => {
       if (usable && previous) {
         if (previous.revision === targetRevision) return previous;
-        const delta = await this.readRawDelta(previous.revision);
+        const delta = await readDelta(previous.revision);
         if (delta.revision < previous.revision) return reload();
         return applyRawDelta(previous, delta);
       }
@@ -250,12 +257,20 @@ export class SupabaseBackend implements Backend {
     if (!this.rawCache.peek(key)) await this.rawCache.resolve(key, async () => raw);
     return this.enrich(raw);
   }
-  async loadSync(since: number, staff = false) {
-    let raw = await this.rawSnapshot(staff);
+  async loadSync(since: number, staff = false, observedRevision?: number) {
+    let receivedDelta: RawDelta | undefined;
+    const readDelta = async (from: number) => {
+      const result = await this.readRawDelta(from);
+      // Only reuse a cache refresh when it covers the client's entire revision range.
+      if (from === since) receivedDelta = result;
+      return result;
+    };
+    let raw = await this.rawSnapshot(staff, observedRevision, readDelta);
     let delta: RawDelta = { revision: raw.revision };
     for (let attempt = 0; attempt < 2 && raw.revision > since; attempt++) {
-      delta = await this.readRawDelta(Math.min(raw.revision, since));
+      delta = receivedDelta ?? (await this.readRawDelta(since));
       if (delta.revision < raw.revision) {
+        receivedDelta = undefined;
         raw = await this.rawSnapshot(staff);
         continue;
       }
