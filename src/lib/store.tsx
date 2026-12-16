@@ -67,6 +67,7 @@ import {
 import { decryptPermit, pinHash, randomToken, constantEqual } from '../server/crypto.ts';
 import { compressPhoto } from './photos.ts';
 import { photoBlob } from './db.ts';
+import { SYNC_FAST_MS, syncInterval, syncOnInteraction } from './sync-schedule.ts';
 
 interface AppContext {
   data: Snapshot | null;
@@ -173,7 +174,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
     recentResults = useRef(new Map<string, Result>()),
     localWrites = useRef(0),
     // Huella del local, accesos y persona que el servidor confirmó en la última consulta sin cambios.
-    accessTag = useRef<string | undefined>(undefined);
+    accessTag = useRef<string | undefined>(undefined),
+    // Ritmo de las consultas automáticas (ver sync-schedule.ts). El tiempo desde la última consulta
+    // se cuenta por pulsos del temporizador y no con el reloj, que puede estar detenido o saltar.
+    sinceSync = useRef(0),
+    lastActivity = useRef(Date.now()),
+    lastInteraction = useRef(Date.now()),
+    pendingWork = useRef(false);
   const switchingBranch = useRef(false);
   const installingUpdate = useRef(false);
   const retry = useRef({ failures: 0, after: 0 });
@@ -327,10 +334,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
         .filter((x) => belongsToBranch(x, current.current) && (awaitsSync(x) || x.status === 'rejected'))
         .sort((a, b) => a.sequence - b.sequence),
     );
-    setPhotosPending(
-      (await db.photos.toArray()).filter((p) => belongsToBranch(p, current.current) && p.status === 'pending')
-        .length,
-    );
+    const photos = (await db.photos.toArray()).filter(
+      (p) => belongsToBranch(p, current.current) && p.status === 'pending',
+    ).length;
+    setPhotosPending(photos);
+    pendingWork.current =
+      photos > 0 || all.some((x) => belongsToBranch(x, current.current) && x.status === 'pending');
   }, []);
   const markContact = useCallback(() => {
     if (navigator.onLine) {
@@ -345,6 +354,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
       if ('unchanged' in result) return;
       // La huella describía la información anterior; la próxima consulta sin cambios trae la nueva.
       accessTag.current = undefined;
+      // Datos nuevos: el equipo consulta seguido durante el minuto siguiente.
+      lastActivity.current = Date.now();
       confirmedSnapshot.current = result;
       const entries = (await db.outbox.toArray())
         .filter((x) => belongsToBranch(x, result))
@@ -473,6 +484,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         finishSync = resolve;
       });
       syncLock.current = true;
+      sinceSync.current = 0;
       let hasPendingWork = false;
       try {
         const queued = async () =>
@@ -612,6 +624,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         if (preview.current) throw new Error(previewReadOnlyMessage);
         let committed = false;
         localWrites.current++;
+        lastActivity.current = Date.now();
         try {
           const snapshot = current.current;
           if (!snapshot) throw new Error('Inicia sesión.');
@@ -1040,17 +1053,39 @@ export function AppProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     live.current = true;
     const refreshWhenVisible = () => {
-      if (document.visibilityState === 'visible') void sync();
+      if (document.visibilityState !== 'visible') return;
+      lastInteraction.current = Date.now();
+      void sync();
     };
     const reconnected = () => {
       retry.current.after = 0;
       refreshWhenVisible();
     };
+    const interacted = () => {
+      lastInteraction.current = Date.now();
+      if (document.visibilityState === 'visible' && syncOnInteraction(sinceSync.current)) void sync();
+    };
+    // Cada 5 s se decide si ya toca consultar: cada 5 s con actividad reciente, cada 15 s en uso
+    // normal y cada 30 o 60 s tras diez minutos sin tocar la pantalla.
+    const tick = () => {
+      sinceSync.current += SYNC_FAST_MS;
+      if (document.visibilityState !== 'visible') return;
+      const due = syncInterval({
+        now: Date.now(),
+        lastActivity: lastActivity.current,
+        lastInteraction: lastInteraction.current,
+        pendingWork: pendingWork.current || retry.current.failures > 0,
+        snapshot: current.current,
+      });
+      if (sinceSync.current >= due) void sync();
+    };
     window.addEventListener('online', reconnected);
     window.addEventListener('offline', markOffline);
     window.addEventListener('focus', refreshWhenVisible);
     document.addEventListener('visibilitychange', refreshWhenVisible);
-    const timer = setInterval(refreshWhenVisible, 5000);
+    window.addEventListener('pointerdown', interacted, { capture: true, passive: true });
+    window.addEventListener('keydown', interacted, { capture: true, passive: true });
+    const timer = setInterval(tick, SYNC_FAST_MS);
     return () => {
       live.current = false;
       clearInterval(timer);
@@ -1058,6 +1093,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
       window.removeEventListener('offline', markOffline);
       window.removeEventListener('focus', refreshWhenVisible);
       document.removeEventListener('visibilitychange', refreshWhenVisible);
+      window.removeEventListener('pointerdown', interacted, { capture: true });
+      window.removeEventListener('keydown', interacted, { capture: true });
     };
   }, [sync, markOffline]);
   return (
