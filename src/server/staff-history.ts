@@ -3,6 +3,7 @@ import type { RawDelta, RawSnapshot } from './raw-cache.ts';
 
 type Row = Record<string, unknown>;
 
+const SUMMED = new Set(['shifts', 'orders', 'payments', 'stock', 'sizes', 'settings']);
 const field = (value: unknown, key: string) =>
   value && typeof value === 'object' ? (value as Row)[key] : undefined;
 const list = (value: unknown) => (Array.isArray(value) ? value : []);
@@ -31,7 +32,8 @@ function countRefs(shift: Row): unknown[] {
 export function staffDeltaApplies(snapshot: RawSnapshot, delta: RawDelta): boolean {
   const history = snapshot.state.staffHistory;
   if (!history) return true;
-  if (delta.deleted?.length) return false;
+  // Un borrado de algo que pudo quedar sumado (o que cambia cómo se suma) obliga a releer.
+  if (delta.deleted?.some((row) => SUMMED.has(row.collection))) return false;
   const changes = (delta.changes ?? {}) as Partial<Record<Collection, Row[]>>;
   const settled = new Set(Object.keys(history.shiftPayments));
   const known = (collection: Collection, id: unknown) =>
@@ -66,12 +68,11 @@ export function staffDeltaApplies(snapshot: RawSnapshot, delta: RawDelta): boole
   }
   for (const row of changes.shifts ?? []) {
     if (countRefs(row).some((id) => !known('counts', id))) return false;
-    // Un turno que se abre antes del horizonte necesita conteos anteriores; uno cerrado que se
-    // reabre o cambia su hora de cierre mueve el corte de las recepciones (merchandiseArrivals).
-    if (row.status === 'open' && !(Date.parse(String(row.openedAt)) >= (horizon ?? -Infinity))) return false;
+    // Un turno que se abre cambia qué aperturas, conteos y recepciones viajan; uno cerrado que
+    // cambia su hora de cierre mueve el corte de las recepciones (merchandiseArrivals).
     const before = snapshot.state.shifts.find((item) => item.id === row.id);
-    if (before && before.status !== 'open' && (row.status === 'open' || row.closedAt !== before.closedAt))
-      return false;
+    if (row.status === 'open' && before?.status !== 'open') return false;
+    if (before && before.status !== 'open' && row.closedAt !== before.closedAt) return false;
   }
   for (const row of changes.orders ?? [])
     for (const source of [row.paymentTransferFromId, row.replacesId])

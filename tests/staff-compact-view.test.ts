@@ -302,7 +302,7 @@ function history(base: State, options: Options) {
     exec('request_payment_change', { orderId: orders[2], notes: 'Fue en efectivo.' }, cashier, at(d, 40));
     exec('open_package', { quantities: { [s.sizes[0].id]: 1 } }, cashier, at(d, 50));
   }
-  return { state: () => s, exec, sale, marks };
+  return { state: () => s, exec, sale, openShift, closeShift, marks };
 }
 
 /** Escribe filas tal como quedan en Supabase, en el mismo orden y con la revisión indicada. */
@@ -366,6 +366,27 @@ function expectSettledTotals(bounded: State, full: State, actor: Actor) {
       { name: 'Transferencias', amount: totals.transfer },
     ]);
   }
+}
+
+/** Ordena por id (o shiftId) las listas de registros: su posición depende del caché, no de los datos. */
+function byId(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    const items = value.map(byId);
+    const key = (item: unknown) => {
+      const row = item as { id?: unknown; shiftId?: unknown } | null;
+      return typeof row?.id === 'string'
+        ? row.id
+        : typeof row?.shiftId === 'string'
+          ? row.shiftId
+          : undefined;
+    };
+    return items.every((item) => key(item) !== undefined)
+      ? items.sort((a, b) => key(a)!.localeCompare(key(b)!))
+      : items;
+  }
+  if (value && typeof value === 'object')
+    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, byId(item)]));
+  return value;
 }
 
 describe('vista compacta del empleado', () => {
@@ -553,14 +574,17 @@ describe('vista compacta del empleado', () => {
 
   it('el caché aplica deltas del turno abierto y vuelve a leer si tocan un turno liquidado', async () => {
     const seed = await seeded({ days: 14, final: 'open' });
-    const { db, branch, exec, sale, marks } = seed;
+    const { db, branch, exec, sale, openShift, closeShift, marks } = seed;
     try {
       await write(db, branch, {}, 10);
       const calls: string[] = [];
       let beforeDelta: (() => Promise<void>) | undefined;
-      const client = {
+      // legacy: base de datos sin la función nueva, como el caché de hoy con la vista anterior.
+      const client = (legacy: boolean) => ({
         async rpc(name: string, args: Record<string, unknown>) {
-          calls.push(name);
+          if (legacy && name === 'dexter_branch_read_staff_compact')
+            return { data: null, error: { code: 'PGRST202' } };
+          if (!legacy) calls.push(name);
           if (name === 'dexter_branch_read_delta' && beforeDelta) {
             const run = beforeDelta;
             beforeDelta = undefined;
@@ -577,24 +601,40 @@ describe('vista compacta del empleado', () => {
             return { data: null, error: { code: (error as { code?: string }).code, message: String(error) } };
           }
         },
+      });
+      const backend = (legacy: boolean) => {
+        const rpc = client(legacy);
+        return new SupabaseBackend(rpc as never, (() => rpc) as never, branch);
       };
-      const store = new SupabaseBackend(client as never, (() => client) as never, branch);
+      const store = backend(false);
+      const legacy = backend(true);
       const reads = () => calls.filter((name) => name === 'dexter_branch_read_staff_compact').length;
-      const expectSame = async (loaded: { state: State }) => {
-        const full = (await db.forBranch(branch).load()).state;
-        for (const actor of actors)
-          expect(employeeView(loaded.state, actor, NOW), actor.name).toEqual(employeeView(full, actor, NOW));
+      type Loaded = { state: State; revision: number };
+      // Cada paso se compara con la lectura completa y con el caché de hoy (vista anterior). Un
+      // delta deja las filas en su posición y una lectura completa las ordena por fecha; la
+      // pantalla ordena y busca por id, así que se comparan las listas ordenadas por id.
+      const expectSame = async (loaded: Loaded, old: Loaded) => {
+        const full = await db.forBranch(branch).load();
+        expect(loaded.revision).toBe(full.revision);
+        expect(old.revision).toBe(full.revision);
+        for (const actor of actors) {
+          const view = byId(employeeView(loaded.state, actor, NOW));
+          expect(view, actor.name).toEqual(byId(employeeView(full.state, actor, NOW)));
+          expect(view, actor.name).toEqual(byId(employeeView(old.state, actor, NOW)));
+        }
       };
+      const sync = async (since: number) =>
+        expectSame(await store.loadSync(since, true), await legacy.loadSync(since, true));
       const commit = async (revision: number, change: () => void) => {
         const before = structuredClone(seed.state());
         change();
         await write(db, branch, counterChanges(before, seed.state()), revision);
       };
-      await expectSame(await store.loadStaffSnapshot());
+      await expectSame(await store.loadStaffSnapshot(), await legacy.loadStaffSnapshot());
       expect(reads()).toBe(1);
       // Una venta del turno abierto llega como delta.
       await commit(11, () => sale(cashier, new Date(Date.parse(NOW) - 300_000).toISOString(), 4));
-      await expectSame(await store.loadSync(10, true));
+      await sync(10);
       expect(reads()).toBe(1);
       // La corrección posterior de un turno liquidado obliga a releer la vista compacta.
       const target = seed
@@ -631,14 +671,21 @@ describe('vista compacta del empleado', () => {
           NOW,
         );
       });
-      await expectSame(await store.loadSync(11, true));
+      await sync(11);
       expect(reads()).toBe(2);
       // Un equipo atrasado pide desde antes y otra venta entra mientras tanto: no se suman dos veces.
       beforeDelta = () => commit(13, () => sale(cashier, NOW, 5));
       const late = await store.loadSync(10, true);
       expect(late.revision).toBe(13);
-      await expectSame(late);
+      await expectSame(late, await legacy.loadSync(10, true));
       expect(reads()).toBe(2);
+      // Cerrar el turno abierto llega como delta; abrir otro cambia qué viaja y obliga a releer.
+      await commit(14, () => closeShift(cashier, marks.open, NOW));
+      await sync(13);
+      expect(reads()).toBe(2);
+      await commit(15, () => openShift(cashier2, NOW));
+      await sync(14);
+      expect(reads()).toBe(3);
     } finally {
       await db.db.close();
     }
