@@ -36,6 +36,14 @@ it('ejecuta la migración completa en PostgreSQL y conserva las restricciones', 
     "select count(*)::integer as n from pg_class c join pg_namespace n on n.oid=c.relnamespace where n.nspname='public' and c.relkind='r' and c.relrowsecurity",
   );
   expect(r.rows[0].n).toBe(29);
+  await expect(
+    db.db.query(
+      `insert into public.shifts(id, data, branch_id)
+       select $1, data || jsonb_build_object('id', $1::uuid, 'status', 'provisional'), branch_id
+       from public.shifts where id = $2`,
+      [crypto.randomUUID(), ids.shift],
+    ),
+  ).rejects.toMatchObject({ code: '23505', constraint: 'one_operating_shift' });
 });
 it('impide leer y mutar tablas o invocar comandos desde roles del navegador', async () => {
   for (const role of ['anon', 'authenticated']) {

@@ -828,7 +828,7 @@ function SyncRow({ entry, blockedBy }: { entry: OutboxEntry; blockedBy?: OutboxE
   const waiting = entry.status === 'pending' && blockedBy && blockedBy.sequence < entry.sequence;
   const message =
     rejected && entry.command.type === 'request_shift' && entry.result?.code === '23505'
-      ? 'La solicitud se rechazó porque ya había un turno o una solicitud pendiente. Consulta Mi turno.'
+      ? 'Esta solicitud quedó sin guardar en la versión anterior. Consulta Mi turno para ver el estado actual.'
       : entry.message;
   return (
     <div className="list-row">
