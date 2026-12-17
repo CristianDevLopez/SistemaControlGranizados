@@ -3,7 +3,13 @@ import { useState, useEffect } from 'react';
 import { useApp } from '../lib/store.tsx';
 import { articles } from '../domain/engine.ts';
 import { presentations } from '../domain/v5-inventory.ts';
-import { lossPreview, lossReasons, type ReportedLoss } from '../domain/reported-loss.ts';
+import {
+  lossPreview,
+  lossQuoteInput,
+  lossQuoteReady,
+  lossReasons,
+  type ReportedLoss,
+} from '../domain/reported-loss.ts';
 import { addDays, businessDay } from '../domain/business-date.ts';
 import { date, FieldsForm, Modal, money, type Field } from './components.tsx';
 
@@ -51,27 +57,13 @@ export function ReportLoss({ onClose }: { onClose: () => void }) {
     ReturnType<typeof lossPreview>,
     'estimatedCost' | 'costMissing' | 'photoRequired' | 'description'
   >;
-  const quoteBody = {
-    ...Object.fromEntries(
-      [
-        'sizeId',
-        'flavorIds',
-        'flavorId',
-        'fraction',
-        'quantity',
-        'withCandy',
-        'presentationId',
-        'article',
-        'what',
-      ].map((k) => [k, values[k]]),
-    ),
-    kind,
-    candyMode: mode,
-  };
+  // Solo se consulta el costo cuando la pérdida tiene lo necesario, y no con cada letra de «¿Qué?».
+  const quoteBody = lossQuoteInput(values, kind, mode);
   const quoteKey = JSON.stringify(quoteBody);
+  const quoteReady = lossQuoteReady(quoteBody);
   const [quote, setQuote] = useState<{ key: string; value: CostPreview }>();
   useEffect(() => {
-    if (actor.role === 'admin' || !app.online) return;
+    if (actor.role === 'admin' || !app.online || !quoteReady) return;
     let alive = true;
     const timer = setTimeout(() => {
       void api<CostPreview>('loss-preview', JSON.parse(quoteKey))
@@ -84,7 +76,7 @@ export function ReportLoss({ onClose }: { onClose: () => void }) {
       alive = false;
       clearTimeout(timer);
     };
-  }, [quoteKey, actor.role, app.online]);
+  }, [quoteKey, quoteReady, actor.role, app.online]);
   const costPreview = actor.role === 'admin' ? preview : quote?.key === quoteKey ? quote.value : undefined;
   const fields: Field[] = [
     {

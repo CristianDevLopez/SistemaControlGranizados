@@ -137,7 +137,8 @@ describe('V6 raw backend cache', () => {
     expect(result.revision).toBe(3);
     expect(result.state.flavors[0].name).toBe('latest');
     expect(result.changedIds.flavors).toContain('a-flavor');
-    expect(fake.calls).toEqual(['dexter_branch_read_delta', 'dexter_branch_security']);
+    // Sin fotos ni avisos en el delta no se consulta su estado.
+    expect(fake.calls).toEqual(['dexter_branch_read_delta']);
   });
 
   it('reads the complete client delta when the warm cache starts at another revision', async () => {
