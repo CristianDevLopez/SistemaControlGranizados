@@ -269,7 +269,8 @@ export class SupabaseBackend implements Backend {
     };
     let raw = await this.rawSnapshot(staff, observedRevision, readDelta);
     let delta: RawDelta = { revision: raw.revision };
-    for (let attempt = 0; attempt < 2 && raw.revision > since; attempt++) {
+    const attempts = 2;
+    for (let attempt = 0; attempt < attempts && raw.revision > since; attempt++) {
       delta = receivedDelta ?? (await this.readRawDelta(since));
       if (delta.revision < raw.revision) {
         receivedDelta = undefined;
@@ -281,6 +282,9 @@ export class SupabaseBackend implements Backend {
         if (raw.state.staffHistory) {
           receivedDelta = undefined;
           raw = await this.rawSnapshot(staff);
+          // Si era el último intento, el delta ya no cubre la revisión nueva de la vista: viajan
+          // todas sus filas y el gateway aplica la visibilidad del empleado.
+          if (attempt === attempts - 1) delta = { revision: raw.revision, changes: raw.state };
           continue;
         }
         raw = applyRawDelta(raw, delta);
