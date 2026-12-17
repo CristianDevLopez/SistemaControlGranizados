@@ -52,6 +52,13 @@ function dailySales(state: State, at: string, today: string) {
     entry.amount += order.total;
     entry.tickets++;
   }
+  // Vista compacta del empleado: vasos ya sumados de los pedidos que no viajan. No trae montos;
+  // la vista de admin siempre lee los pedidos completos.
+  for (const { day, hours } of state.staffHistory?.saleCups ?? []) {
+    if (day > today) continue;
+    const entry = onDay(day);
+    hours.forEach((cups, hour) => (entry.hours[hour] += cups));
+  }
   return days;
 }
 

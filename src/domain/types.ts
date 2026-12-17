@@ -947,6 +947,11 @@ export interface State {
   cupBalances?: Record<string, number>;
   cupsNeedingPackage?: string[];
   todayCups?: import('./today.ts').TodayCups;
+  /**
+   * Solo servidor: historial que dexter_branch_read_staff_compact entrega ya sumado en vez de fila por
+   * fila. employeeView lo usa como entrada y nunca lo copia a la vista; los admins no lo reciben.
+   */
+  staffHistory?: StaffHistory;
   settings: Settings[];
   flavors: Flavor[];
   sizes: Size[];
@@ -972,6 +977,17 @@ export interface State {
   bags: Bag[];
   attachments: Attachment[];
   outages: Outage[];
+}
+/** Ver la migración 20261216150000_dexter_staff_compact_view.sql. */
+export interface StaffHistory {
+  /** Vasos de los movimientos que stockBalances suma siempre y que no viajan como filas. */
+  cups: Record<string, number>;
+  /** Vasos vendidos por día operativo y hora (24 posiciones) de los pedidos que no viajan. */
+  saleCups: { day: string; hours: number[] }[];
+  /** Pagos vigentes de cada turno liquidado cuyos pagos no viajan; las cuentas en orden de aparición. */
+  shiftPayments: Record<ID, { cash: number; transfer: number; accounts: [ID, number][] }>;
+  /** Desde un día antes de este instante viajan todos los conteos. */
+  horizon?: string | null;
 }
 export const COLLECTIONS = [
   'settings',

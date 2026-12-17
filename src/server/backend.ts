@@ -11,6 +11,7 @@ import {
   type RawDelta,
   type RawSnapshot,
 } from './raw-cache.ts';
+import { staffDeltaApplies } from './staff-history.ts';
 export interface DeviceSecret extends Device {
   tokenHash: string;
 }
@@ -226,10 +227,11 @@ export class SupabaseBackend implements Backend {
     return !!entry?.snapshot && Date.now() - entry.loadedAt <= RAW_CACHE_TTL_MS;
   }
   private async readStaffView(bootstrap: boolean): Promise<RawSnapshot> {
-    const result = await this.client.rpc('dexter_branch_read_staff_view', {
-      p_branch: this.branchId,
-      p_bootstrap: bootstrap,
-    });
+    const args = { p_branch: this.branchId, p_bootstrap: bootstrap };
+    // La vista compacta no crece con el historial; mientras la migración no exista se usa la anterior.
+    let result = await this.client.rpc('dexter_branch_read_staff_compact', args);
+    if (result.error?.code === 'PGRST202')
+      result = await this.client.rpc('dexter_branch_read_staff_view', args);
     if (result.error?.code === 'PGRST202') return this.readRawState();
     const raw = checked(result) as RawSnapshot;
     return { revision: raw.revision, state: counterState(raw.state) };
@@ -252,7 +254,7 @@ export class SupabaseBackend implements Backend {
       if (usable && previous) {
         if (previous.revision === targetRevision) return previous;
         const delta = await readDelta(previous.revision);
-        if (delta.revision < previous.revision) return reload();
+        if (delta.revision < previous.revision || !staffDeltaApplies(previous, delta)) return reload();
         return applyRawDelta(previous, delta);
       }
       return reload();
@@ -315,14 +317,26 @@ export class SupabaseBackend implements Backend {
     };
     let raw = await this.rawSnapshot(staff, observedRevision, readDelta);
     let delta: RawDelta = { revision: raw.revision };
-    for (let attempt = 0; attempt < 2 && raw.revision > since; attempt++) {
+    const attempts = 2;
+    for (let attempt = 0; attempt < attempts && raw.revision > since; attempt++) {
       delta = receivedDelta ?? (await this.readRawDelta(since));
       if (delta.revision < raw.revision) {
         receivedDelta = undefined;
         raw = await this.rawSnapshot(staff);
         continue;
       }
-      if (delta.revision > raw.revision) raw = applyRawDelta(raw, delta);
+      if (delta.revision > raw.revision) {
+        // Este delta repite filas que una vista compacta ya entregó sumadas: se avanza solo con lo nuevo.
+        if (raw.state.staffHistory) {
+          receivedDelta = undefined;
+          raw = await this.rawSnapshot(staff);
+          // Si era el último intento, el delta ya no cubre la revisión nueva de la vista: viajan
+          // todas sus filas y el gateway aplica la visibilidad del empleado.
+          if (attempt === attempts - 1) delta = { revision: raw.revision, changes: raw.state };
+          continue;
+        }
+        raw = applyRawDelta(raw, delta);
+      }
       break;
     }
     const ids = changedIds(delta);
