@@ -1,4 +1,9 @@
-import { mergeSnapshot, type DeltaSnapshot } from './incremental-sync.ts';
+import {
+  mergeSnapshot,
+  settleUnchanged,
+  type DeltaSnapshot,
+  type UnchangedSnapshot,
+} from './incremental-sync.ts';
 import {
   createContext,
   useCallback,
@@ -62,6 +67,8 @@ import {
 import { decryptPermit, pinHash, randomToken, constantEqual } from '../server/crypto.ts';
 import { compressPhoto } from './photos.ts';
 import { photoBlob } from './db.ts';
+import { showSettled, withPendingOperations } from './local-state.ts';
+import { SYNC_FAST_MS, syncInterval, syncOnInteraction } from './sync-schedule.ts';
 
 interface AppContext {
   data: Snapshot | null;
@@ -166,7 +173,18 @@ export function AppProvider({ children }: { children: ReactNode }) {
     commandLock = useRef<Promise<unknown>>(Promise.resolve()),
     live = useRef(true),
     recentResults = useRef(new Map<string, Result>()),
-    localWrites = useRef(0);
+    localWrites = useRef(0),
+    // Huella del local, accesos y persona que el servidor confirmó en la última consulta sin cambios.
+    accessTag = useRef<string | undefined>(undefined),
+    // Ritmo de las consultas automáticas (ver sync-schedule.ts). El tiempo desde la última consulta
+    // se cuenta por pulsos del temporizador y no con el reloj, que puede estar detenido o saltar.
+    sinceSync = useRef(0),
+    lastActivity = useRef(Date.now()),
+    lastInteraction = useRef(Date.now()),
+    pendingWork = useRef(false),
+    // Operaciones registradas en la cola por este equipo. Una sincronización que calculó su copia
+    // antes de la última no la muestra (ver showSettled).
+    outboxWrites = useRef(0);
   const switchingBranch = useRef(false);
   const installingUpdate = useRef(false);
   const retry = useRef({ failures: 0, after: 0 });
@@ -232,7 +250,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
     [],
   );
   const confirmedSnapshot = useRef<Snapshot | null>(null);
-  const remember = useCallback(async (value: Snapshot) => {
+  // Reemplaza la copia en memoria y en pantalla en un solo paso, sin esperas.
+  const show = useCallback((value: Snapshot) => {
     if (!value.actor.superAdmin) {
       preview.current = null;
       setPreviewRole(null);
@@ -240,16 +259,26 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }
     current.current = value;
     setData(value);
+  }, []);
+  const persist = useCallback(async (value: Snapshot) => {
     const cached = offlineSnapshot(value);
     await setMeta('snapshot', cached);
     if (value.actor.branchId) await setMeta(`snapshot:${value.actor.branchId}:${value.actor.id}`, cached);
   }, []);
+  const remember = useCallback(
+    async (value: Snapshot) => {
+      show(value);
+      await persist(value);
+    },
+    [persist, show],
+  );
   const reset = useCallback(() => {
     preview.current = null;
     setPreviewRole(null);
     setViewRole(null);
     current.current = null;
     confirmedSnapshot.current = null;
+    accessTag.current = undefined;
     setData(null);
     setOutbox([]);
     setPhotosPending(0);
@@ -319,10 +348,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
         .filter((x) => belongsToBranch(x, current.current) && (awaitsSync(x) || x.status === 'rejected'))
         .sort((a, b) => a.sequence - b.sequence),
     );
-    setPhotosPending(
-      (await db.photos.toArray()).filter((p) => belongsToBranch(p, current.current) && p.status === 'pending')
-        .length,
-    );
+    const photos = (await db.photos.toArray()).filter(
+      (p) => belongsToBranch(p, current.current) && p.status === 'pending',
+    ).length;
+    setPhotosPending(photos);
+    pendingWork.current =
+      photos > 0 || all.some((x) => belongsToBranch(x, current.current) && x.status === 'pending');
   }, []);
   const markContact = useCallback(() => {
     if (navigator.onLine) {
@@ -335,69 +366,17 @@ export function AppProvider({ children }: { children: ReactNode }) {
       if (!received) await ensureBranch();
       const result = received ?? (await snapshot());
       if ('unchanged' in result) return;
+      // La huella describía la información anterior; la próxima consulta sin cambios trae la nueva.
+      accessTag.current = undefined;
+      // Datos nuevos: el equipo consulta seguido durante el minuto siguiente.
+      lastActivity.current = Date.now();
       confirmedSnapshot.current = result;
-      const entries = (await db.outbox.toArray())
-        .filter((x) => belongsToBranch(x, result))
-        .sort((a, b) => a.sequence - b.sequence);
-      const queued = await retryLegacyDatabaseConflicts(entries, result.state);
-      let state = result.state;
-      const unresolved: OutboxEntry[] = [];
-      const orderConflicts = new Map<string, { id: string; through: number }>();
-      for (const entry of queued) {
-        if (entry.status === 'acknowledged') {
-          await db.outbox.delete(entry.id);
-          continue;
-        }
-        const orderId = syncOrderId(entry.command);
-        if (entry.status === 'reconciled' && orderId && entry.reconciledThrough !== undefined)
-          orderConflicts.set(orderId, { id: entry.id, through: entry.reconciledThrough });
-        if (entry.status === 'conflict') {
-          const review = result.state.requests.find((r) => r.type === 'sync' && r.id === entry.id);
-          if ((review && review.status !== 'pending') || result.state.resolvedSyncIds?.includes(entry.id)) {
-            const through = queued.at(-1)!.sequence;
-            if (orderId) orderConflicts.set(orderId, { id: entry.id, through });
-            await db.outbox.update(entry.id, { status: 'reconciled', reconciledThrough: through });
-            continue;
-          }
-          if (!review && isFinalRejection(entry)) {
-            await db.outbox.update(entry.id, { status: 'rejected' });
-            continue;
-          }
-          if (!entry.reviewRecorded && (review || result.state.pendingSyncReviewIds?.includes(entry.id))) {
-            await db.outbox.update(entry.id, { reviewRecorded: true });
-            entry.reviewRecorded = true;
-          }
-          if (orderId) orderConflicts.set(orderId, { id: entry.id, through: Infinity });
-        }
-        if (entry.status === 'pending' && orderId) {
-          const conflict = orderConflicts.get(orderId);
-          if (conflict && entry.sequence <= conflict.through && !entry.dependsOnConflict) {
-            await db.outbox.update(entry.id, { dependsOnConflict: conflict.id });
-            entry.dependsOnConflict = conflict.id;
-          }
-        }
-        if (awaitsSync(entry) && (entry.status === 'conflict' || syncBlocker(entry, unresolved))) {
-          unresolved.push(entry);
-          if (orderId) continue;
-        }
-        if (!entry.optimistic || !awaitsSync(entry) || entry.dependsOnConflict) continue;
-        try {
-          state = applyCommand(
-            state,
-            entry.command,
-            { ...result.actor, online: entry.command.payload.offline !== true },
-            new Date().toISOString(),
-            undefined,
-            { employeePreview: true },
-          ).state;
-        } catch {
-          /* The raw operation stays available in the incident queue. */
-        }
-      }
-      await remember({
-        ...result,
-        state: result.actor.role === 'admin' ? state : employeeView(state, result.actor),
-      });
+      const value = await showSettled(
+        () => outboxWrites.current,
+        () => withPendingOperations(result),
+        show,
+      );
+      await persist(value);
       const at = new Date().toISOString();
       setLastSync(at);
       await setMeta('lastSync', at);
@@ -405,24 +384,16 @@ export function AppProvider({ children }: { children: ReactNode }) {
       markContact();
       if (!received) resetRetry();
     },
-    [markContact, remember, resetRetry, updatePending],
+    [markContact, persist, resetRetry, show, updatePending],
   );
   const refresh = useCallback(
     async (full: boolean) => {
       const base = confirmedSnapshot.current;
+      const tag = accessTag.current;
       const response = base
-        ? await api<
-            | DeltaSnapshot
-            | Snapshot
-            | {
-                unchanged: true;
-                actor: Snapshot['actor'];
-                revision: number;
-                serverAt: string;
-                access?: Snapshot['access'];
-                branch?: Snapshot['branch'];
-              }
-          >('sync?since=' + base.revision)
+        ? await api<DeltaSnapshot | Snapshot | UnchangedSnapshot>(
+            'sync?since=' + base.revision + (tag ? '&tag=' + encodeURIComponent(tag) : ''),
+          )
         : await snapshot();
       let result: Awaited<ReturnType<typeof snapshot>>;
       if ('delta' in response) {
@@ -436,18 +407,17 @@ export function AppProvider({ children }: { children: ReactNode }) {
         await load(result);
         return;
       }
-      if (
-        current.current &&
-        (result.actor.id !== current.current.actor.id ||
-          result.actor.role !== current.current.actor.role ||
-          result.actor.branchId !== current.current.actor.branchId)
-      ) {
-        await load();
-        return;
-      }
-      if (result.access && current.current) {
-        current.current = { ...current.current, access: result.access, branch: result.branch };
-        setData(current.current);
+      if (current.current) {
+        const settled = settleUnchanged(current.current, result, accessTag.current);
+        if (settled.reload) {
+          await load();
+          return;
+        }
+        if (settled.snapshot !== current.current) {
+          current.current = settled.snapshot;
+          setData(current.current);
+        }
+        accessTag.current = settled.tag;
       }
       setLastSync(result.serverAt);
       markContact();
@@ -472,6 +442,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         finishSync = resolve;
       });
       syncLock.current = true;
+      sinceSync.current = 0;
       let hasPendingWork = false;
       try {
         const queued = async () =>
@@ -611,6 +582,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         if (preview.current) throw new Error(previewReadOnlyMessage);
         let committed = false;
         localWrites.current++;
+        lastActivity.current = Date.now();
         try {
           const snapshot = current.current;
           if (!snapshot) throw new Error('Inicia sesión.');
@@ -791,6 +763,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
                 });
             }
           });
+          // En el mismo paso en que la operación entra a la copia local, sin esperas.
+          outboxWrites.current++;
           committed = true;
           localWrites.current--;
           if (optimistic) {
@@ -1039,17 +1013,39 @@ export function AppProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     live.current = true;
     const refreshWhenVisible = () => {
-      if (document.visibilityState === 'visible') void sync();
+      if (document.visibilityState !== 'visible') return;
+      lastInteraction.current = Date.now();
+      void sync();
     };
     const reconnected = () => {
       retry.current.after = 0;
       refreshWhenVisible();
     };
+    const interacted = () => {
+      lastInteraction.current = Date.now();
+      if (document.visibilityState === 'visible' && syncOnInteraction(sinceSync.current)) void sync();
+    };
+    // Cada 5 s se decide si ya toca consultar: cada 5 s con actividad reciente, cada 15 s en uso
+    // normal y cada 30 o 60 s tras diez minutos sin tocar la pantalla.
+    const tick = () => {
+      sinceSync.current += SYNC_FAST_MS;
+      if (document.visibilityState !== 'visible') return;
+      const due = syncInterval({
+        now: Date.now(),
+        lastActivity: lastActivity.current,
+        lastInteraction: lastInteraction.current,
+        pendingWork: pendingWork.current || retry.current.failures > 0,
+        snapshot: current.current,
+      });
+      if (sinceSync.current >= due) void sync();
+    };
     window.addEventListener('online', reconnected);
     window.addEventListener('offline', markOffline);
     window.addEventListener('focus', refreshWhenVisible);
     document.addEventListener('visibilitychange', refreshWhenVisible);
-    const timer = setInterval(refreshWhenVisible, 5000);
+    window.addEventListener('pointerdown', interacted, { capture: true, passive: true });
+    window.addEventListener('keydown', interacted, { capture: true, passive: true });
+    const timer = setInterval(tick, SYNC_FAST_MS);
     return () => {
       live.current = false;
       clearInterval(timer);
@@ -1057,6 +1053,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
       window.removeEventListener('offline', markOffline);
       window.removeEventListener('focus', refreshWhenVisible);
       document.removeEventListener('visibilitychange', refreshWhenVisible);
+      window.removeEventListener('pointerdown', interacted, { capture: true });
+      window.removeEventListener('keydown', interacted, { capture: true });
     };
   }, [sync, markOffline]);
   return (
