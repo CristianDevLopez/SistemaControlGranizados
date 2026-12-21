@@ -34,6 +34,7 @@ import {
   captureMorningReadings,
   openCandyPackage,
   inventoryReferenceInSettings,
+  withoutRetiredCandyPacks,
 } from './v5-inventory.ts';
 import { isConsumableSupply, supplies } from './supplies.ts';
 import {
@@ -314,8 +315,9 @@ export function physicalArticles(state: State) {
 }
 
 export function blindCountArticles(state: State) {
-  return physicalArticles(state).filter(
-    (item) => item.id !== 'nevera' && !isConsumableSupply(state, item.id),
+  return withoutRetiredCandyPacks(
+    state,
+    physicalArticles(state).filter((item) => item.id !== 'nevera' && !isConsumableSupply(state, item.id)),
   );
 }
 
@@ -337,9 +339,10 @@ export function compensatedInventory(state: State, count: Count, article: string
 
 export function shiftCountArticles(state: State, shift: Shift, kind: 'opening' | 'closing') {
   const depth = shift.blindOpening?.depth;
-  const list = physicalArticles(state).filter((item) => !isConsumableSupply(state, item.id));
+  const physical = withoutRetiredCandyPacks(state, physicalArticles(state));
+  const list = physical.filter((item) => !isConsumableSupply(state, item.id));
   if (kind === 'opening' && shift.blindOpening?.selection)
-    return physicalArticles(state).filter((a) => shift.blindOpening!.selection!.items.includes(a.id));
+    return physical.filter((a) => shift.blindOpening!.selection!.items.includes(a.id));
   if (kind === 'closing') {
     if (shift.closingCountMode === 'cash') return [];
     if (shift.closingCountMode === 'full') return list;
@@ -363,7 +366,7 @@ const countOutcomes = {
 type CountOutcome = keyof typeof countOutcomes;
 
 export function countArticles(state: State, kind: Count['kind'], shift?: Shift) {
-  const list = physicalArticles(state);
+  const list = withoutRetiredCandyPacks(state, physicalArticles(state));
   const request = state.settings[0].auditRequest;
   if (kind === 'audit' && request) return list.filter((x) => request.items.includes(x.id));
   if (kind === 'closing' && shift?.closingCountMode) return shiftCountArticles(state, shift, kind);
@@ -565,6 +568,10 @@ export function closingSupplyOptions(state: State) {
 }
 
 export function visibleClosingArticles(state: State, shift: Shift) {
+  return withoutRetiredCandyPacks(state, visibleClosingCandidates(state, shift));
+}
+
+function visibleClosingCandidates(state: State, shift: Shift) {
   return articles(state).filter(
     ({ id }) =>
       !id.startsWith('liquid:') &&
@@ -2776,14 +2783,15 @@ function applyCommandCore(
         const attributed: Record<string, number> = {};
         const uncovered: Record<string, { difference: number; lastFullCountAt?: string }> = {};
         const inventoryAdjustments: Record<string, number> = {};
+        const fullCountArticles = withoutRetiredCandyPacks(state, physicalArticles(state)).filter(
+          ({ id }) => !id.startsWith('supply:'),
+        );
         const lastFullCount = state.counts
           .filter(
             (item) =>
               (item.cutoffAt ?? item.at) < count.at &&
               (item.kind === 'audit' || item.kind === 'opening') &&
-              physicalArticles(state)
-                .filter(({ id }) => !id.startsWith('supply:'))
-                .every(({ id }) => Object.hasOwn(item.items, id)),
+              fullCountArticles.every(({ id }) => Object.hasOwn(item.items, id)),
           )
           .sort((a, b) => (b.cutoffAt ?? b.at).localeCompare(a.cutoffAt ?? a.at))[0];
         const inventoryUpdated = approvedInventoryUpdatesSince(state, count);
@@ -3074,7 +3082,9 @@ function applyCommandCore(
         'El arqueo cambió. Actualiza el turno.',
       );
       const audit = opening.audit!;
-      const list = physicalArticles(state).filter((x) => x.id !== 'nevera' && audit.items.includes(x.id));
+      const list = withoutRetiredCandyPacks(state, physicalArticles(state)).filter(
+        (x) => x.id !== 'nevera' && audit.items.includes(x.id),
+      );
       const count = recordBlindCount(
         shift,
         'audit',

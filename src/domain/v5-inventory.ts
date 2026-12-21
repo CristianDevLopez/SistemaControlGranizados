@@ -120,15 +120,28 @@ export const openBagVolumeOunces = (state: State, flavorId: string, fraction: nu
   Math.round(state.settings[0].bagOunces * fraction * 100) / 100;
 export const netBagOunces = (state: State) =>
   state.settings[0].bagOunces - (state.settings[0].v5?.bagLossOunces ?? 2.9);
+/**
+ * Paquete de un dulce que ya no se vende (presentación o dulce inactivo) y que no tiene saldo.
+ * No se pide contar: si queda alguno en la tienda (saldo mayor que 0) se sigue contando.
+ */
+export function isRetiredCandyPack(state: State, id: string, balances: () => Record<string, number>) {
+  if (!id.startsWith('candy_pack:')) return false;
+  const presentation = presentations(state).find((p) => packageArticle(p.id) === id);
+  if (!presentation) return false;
+  const candy = candies(state).find((c) => c.id === presentation.candyId);
+  return (!presentation.active || candy?.active === false) && (balances()[id] ?? 0) <= 0;
+}
+/** Quita de una lista de conteo los paquetes de dulces retirados y sin saldo. */
+export function withoutRetiredCandyPacks<T extends { id: string }>(state: State, list: T[]): T[] {
+  let cached: Record<string, number> | undefined;
+  const balances = () => (cached ??= stockBalances(state));
+  return list.filter(({ id }) => !isRetiredCandyPack(state, id, balances));
+}
 export function globalArticles(state: State) {
   const candyIds = new Set(candies(state).map((c) => c.id));
-  return articles(state).filter(
-    (a) =>
-      !candyIds.has(a.id) &&
-      (!a.id.startsWith('candy_pack:') ||
-        presentations(state).some(
-          (p) => packageArticle(p.id) === a.id && (p.active || (stockBalances(state)[a.id] ?? 0) > 0),
-        )),
+  return withoutRetiredCandyPacks(
+    state,
+    articles(state).filter((a) => !candyIds.has(a.id)),
   );
 }
 export function applyInventoryV5(ctx: V4Context) {
