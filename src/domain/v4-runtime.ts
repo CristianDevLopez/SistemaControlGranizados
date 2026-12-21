@@ -1,6 +1,7 @@
 import { canLinkLogistics, expenseParts } from './expense-parts.ts';
 import { configurePurchases, logSupplierDownload } from './purchase-commands.ts';
-import { applyInventoryV5, openCandyPackage } from './v5-inventory.ts';
+import { applyInventoryV5, openCandyPackage, presentations } from './v5-inventory.ts';
+import { assertRenamedArticleName } from './article-names.ts';
 import { compareRecordedOrder, matchingSyncRequests, markSyncMatched } from './sync-reconciliation.ts';
 import {
   assert,
@@ -1021,6 +1022,13 @@ export function applyV4(ctx: V4Context): {
       };
       assert(['unidades', 'oz', 'g'].includes(candy.unit), 'Unidad inválida.');
       const index = list.findIndex((c) => c.id === id);
+      // El dulce puede llamarse como sus presentaciones, no como otro artículo.
+      assertRenamedArticleName(state, candy.name, list[index]?.name, [
+        id,
+        ...presentations(state)
+          .filter((item) => item.candyId === id)
+          .map((item) => item.id),
+      ]);
       if (index < 0) list.push(candy);
       else list[index] = candy;
       config.candies = list;

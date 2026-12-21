@@ -1,9 +1,17 @@
 import { expect, it } from 'vitest';
-import { articleNameKey, duplicateSupplyIds, existingArticleName } from '../src/domain/article-names.ts';
+import {
+  articleNameKey,
+  duplicateSupplyIds,
+  existingArticleName,
+  purchaseLabel,
+} from '../src/domain/article-names.ts';
 import { COOLER_SIZE_ID } from '../src/domain/initial.ts';
 import { purchaseArticles } from '../src/domain/purchase-plan.ts';
 import { purchaseChoices, purchaseGroup } from '../src/ui/purchase-choices.ts';
-import { admin, approveChange, cashier, fixture, run } from './support/fixture.ts';
+import { articles } from '../src/domain/engine.ts';
+import { presentations } from '../src/domain/v5-inventory.ts';
+import type { State } from '../src/domain/types.ts';
+import { admin, approveChange, cashier, fixture, ids, run } from './support/fixture.ts';
 
 function withCooler() {
   const s = fixture();
@@ -116,7 +124,7 @@ it('en el formulario de compra las neveras salen en Vasos, debajo del de 24 oz, 
   expect(groups.get('Otros artículos')!.some((a) => a.id === 'nevera')).toBe(false);
   expect(available.some((a) => a.id === repeated)).toBe(false);
   // Al corregir una compra que ya lo usa, se sigue mostrando como valor actual de la línea.
-  const editing = purchaseChoices(s, { current: [repeated] });
+  const editing = purchaseChoices(s, { current: [repeated], line: repeated });
   expect(editing.groups.get('Insumos')!.map((a) => a.id)).toContain(repeated);
 });
 
@@ -130,4 +138,158 @@ it('un insumo por activar con nombre propio sigue disponible para la compra que 
   );
   const id = created.result.referenceId as string;
   expect(purchaseChoices(created.state, {}).available.some((a) => a.id === id)).toBe(true);
+});
+
+// Revisión de Cristian al PR #60.
+
+it('caso 1: el nombre que muestra la compra («Neveras de 3 litros») también cuenta como ocupado', () => {
+  const s = withCooler();
+  expect(articleNameKey('Neveras de 3 litros')).toBe(articleNameKey('Nevera 3 litros'));
+  expect(articleNameKey('Bolsa para la basura')).toBe(articleNameKey('Bolsas basura'));
+  // Cada nombre que la compra muestra para un artículo de la app queda bloqueado para un insumo nuevo.
+  const labels = articles(s)
+    .map(({ id }) => purchaseLabel(s, id))
+    .filter((label) => label !== undefined);
+  expect(labels).toContain('Neveras de 3 litros');
+  for (const name of [...labels, 'neveras de 3 LITROS', 'Nevera de 3 litros'])
+    expect(() =>
+      run(
+        s,
+        'v4',
+        { action: 'register_article', category: 'Insumos', name, contents: 1, cost: 11000 },
+        admin,
+      ),
+    ).toThrow(/Ya existe un artículo llamado .+\. Usa ese\./);
+  // Un insumo que ya quedó con ese nombre se trata como repetido.
+  s.settings[0].v5 = {
+    ...s.settings[0].v5,
+    supplyCatalog: [{ id: repeated, name: 'Neveras de 3 litros', contents: 1, cost: 11000, active: true }],
+  };
+  expect([...duplicateSupplyIds(s)]).toEqual([repeated]);
+});
+
+it('caso 1: tampoco se puede crear ni renombrar un dulce o una presentación con el nombre de otro artículo', () => {
+  const s = withCooler();
+  const candy = (name: string, id?: string) =>
+    run(s, 'v4', { action: 'candy', id, name, unit: 'unidades', perBag: 10, cost: 1000 }, admin);
+  for (const name of ['Neveras de 3 litros', 'Coronitas', s.flavors[0].name])
+    expect(() => candy(name)).toThrow(/Ya existe un artículo llamado .+\. Usa ese\./);
+  // Conservar su propio nombre sigue funcionando.
+  expect(() => candy('Bombones', 'supply:bombones')).not.toThrow();
+  const presentation = (name: string) =>
+    run(
+      s,
+      'v4',
+      { action: 'presentation', candyId: 'supply:bombones', name, contents: 50, cost: 1000, active: true },
+      admin,
+    );
+  expect(() => presentation('Neveras')).toThrow('Ya existe un artículo llamado Neveras. Usa ese.');
+  expect(() => presentation('Bombones')).not.toThrow();
+  expect(presentations(s).some((p) => p.candyId === 'supply:bombones')).toBe(true);
+});
+
+function purchaseWithRepeated() {
+  // Así quedó la compra del 20-dic: 4 unidades en un insumo que se llama igual que el artículo Neveras.
+  let s = withCooler();
+  s.settings[0].v5 = {
+    ...s.settings[0].v5,
+    supplyCatalog: [{ id: repeated, name: 'Servilletas', contents: 1, cost: 11000, active: false }],
+  };
+  s = run(
+    s,
+    'create_shipment',
+    {
+      from: 'Medellín',
+      paidWith: 'treasury',
+      locationId: ids.location,
+      supplier: 'Surtiplásticos ficticio',
+      items: [{ article: repeated, quantity: 4, unitCost: 11000 }],
+    },
+    admin,
+  ).state;
+  s.settings[0].v5!.supplyCatalog![0].name = 'Neveras';
+  return s;
+}
+
+function correct(s: State, items: { article: string; quantity: number; unitCost: number }[]) {
+  const expense = s.expenses.at(-1)!;
+  return run(
+    s,
+    'v4',
+    {
+      action: 'correct_expense',
+      operation: 'edit',
+      expenseId: expense.id,
+      version: expense.correctionVersion ?? 0,
+      reason: 'Corrección de prueba con soporte',
+      items,
+    },
+    admin,
+  );
+}
+
+it('caso 3: en la corrección, el insumo repetido solo sale en la línea que lo tiene y mientras lo conserve', () => {
+  const s = purchaseWithRepeated();
+  const { forLine, groups } = purchaseChoices(s, { current: [repeated] });
+  const has = (choices: ReturnType<typeof forLine>) => choices.available.some((a) => a.id === repeated);
+  expect(has(forLine(repeated))).toBe(true);
+  // La línea original pasó a la nevera correcta: ya no lo ofrece.
+  expect(has(forLine('nevera'))).toBe(false);
+  // Línea nueva, vacía.
+  expect(has(forLine(''))).toBe(false);
+  expect([...groups.values()].flat().some((a) => a.id === repeated)).toBe(false);
+});
+
+it('caso 3: una compra nueva no acepta el insumo repetido; la corrección solo lo conserva sin subirlo', () => {
+  const s = purchaseWithRepeated();
+  expect(() =>
+    run(
+      s,
+      'create_shipment',
+      {
+        from: 'Medellín',
+        paidWith: 'treasury',
+        locationId: ids.location,
+        supplier: 'Surtiplásticos ficticio',
+        items: [{ article: repeated, quantity: 1, unitCost: 11000 }],
+      },
+      admin,
+    ),
+  ).toThrow('Ya existe un artículo llamado Neveras. Usa ese.');
+  // Cambiar la línea a la nevera correcta funciona.
+  expect(() => correct(s, [{ article: 'nevera', quantity: 4, unitCost: 11000 }])).not.toThrow();
+  // Conservarlo igual o con menos unidades también.
+  expect(() => correct(s, [{ article: repeated, quantity: 4, unitCost: 11000 }])).not.toThrow();
+  expect(() =>
+    correct(s, [
+      { article: 'nevera', quantity: 3, unitCost: 11000 },
+      { article: repeated, quantity: 1, unitCost: 11000 },
+    ]),
+  ).not.toThrow();
+  // Subirle unidades no.
+  expect(() =>
+    correct(s, [
+      { article: 'nevera', quantity: 1, unitCost: 11000 },
+      { article: repeated, quantity: 5, unitCost: 11000 },
+    ]),
+  ).toThrow('Ya existe un artículo llamado Neveras. Usa ese.');
+  // Y agregarlo a una compra que no lo tenía, tampoco.
+  const plain = run(
+    s,
+    'create_shipment',
+    {
+      from: 'Medellín',
+      paidWith: 'treasury',
+      locationId: ids.location,
+      supplier: 'Surtiplásticos ficticio',
+      items: [{ article: 'nevera', quantity: 2, unitCost: 11000 }],
+    },
+    admin,
+  ).state;
+  expect(() =>
+    correct(plain, [
+      { article: 'nevera', quantity: 1, unitCost: 11000 },
+      { article: repeated, quantity: 1, unitCost: 11000 },
+    ]),
+  ).toThrow('Ya existe un artículo llamado Neveras. Usa ese.');
 });

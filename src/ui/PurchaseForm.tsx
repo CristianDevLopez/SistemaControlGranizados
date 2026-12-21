@@ -3,7 +3,7 @@ import { Plus, Trash2 } from 'lucide-react';
 import { articles } from '../domain/engine.ts';
 import type { ShipmentLine, State } from '../domain/types.ts';
 import { expenseCategories } from '../domain/v4-catalog.ts';
-import { duplicateSupplyIds } from '../domain/article-names.ts';
+import { duplicateSupplyIds, purchaseLabel } from '../domain/article-names.ts';
 import { purchaseChoices, purchaseGroup } from './purchase-choices.ts';
 import { useApp } from '../lib/store.tsx';
 import { FieldsForm, MoneyInput, money, type Field } from './components.tsx';
@@ -53,10 +53,8 @@ const suggestedPurchaseGroups: Record<string, string> = {
 };
 
 function purchaseArticleName(state: State, id: string, fallback: string) {
-  const size = state.sizes.find((item) => item.id === id.split(':')[1]);
-  if (size && id.startsWith('package:')) return 'Paquetes de vasos de ' + size.name;
-  if (size && id.startsWith('cup:')) return 'Vasos sueltos de ' + size.name;
-  if (id === 'nevera') return 'Neveras de 3 litros';
+  const label = purchaseLabel(state, id);
+  if (label) return label;
   if (duplicateSupplyIds(state).has(id)) return fallback + ' · insumo repetido, no usar';
   return fallback;
 }
@@ -103,7 +101,7 @@ export function PurchaseForm({
   );
   const nextId = useRef(rows.length);
   const isConversion = paidAmount !== undefined;
-  const { available, groups } = purchaseChoices(state, {
+  const { groups, forLine } = purchaseChoices(state, {
     current: initialItems?.map((item) => item.article),
     cashierPurchase,
     isConversion,
@@ -131,6 +129,8 @@ export function PurchaseForm({
           {rows.map((row) => {
             const liquid = row.article.startsWith('liquid:');
             const group = row.group ?? preferredGroup;
+            // Cada línea tiene sus opciones: un insumo repetido solo sale en la línea que ya lo tiene.
+            const { available, groups: lineGroups } = forLine(row.article);
             return (
               <div className="edit-line" key={row.id}>
                 {categorized && (
@@ -176,7 +176,7 @@ export function PurchaseForm({
                     {row.article && !available.some(({ id }) => id === row.article) && (
                       <option value={row.article}>Artículo archivado</option>
                     )}
-                    {[...groups]
+                    {[...lineGroups]
                       .filter(([label, items]) => items.length && (!group || label === group))
                       .map(([label, items]) => (
                         <optgroup

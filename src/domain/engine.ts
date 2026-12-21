@@ -34,9 +34,11 @@ import {
   captureMorningReadings,
   openCandyPackage,
   inventoryReferenceInSettings,
-  withoutRetiredCandyPacks,
+  withoutRetiredArticles,
+  retiredArticleIds,
 } from './v5-inventory.ts';
 import { isConsumableSupply, supplies } from './supplies.ts';
+import { assertNotDuplicateSupply, duplicateSupplyIds } from './article-names.ts';
 import {
   addMerma,
   applyV4,
@@ -315,7 +317,7 @@ export function physicalArticles(state: State) {
 }
 
 export function blindCountArticles(state: State) {
-  return withoutRetiredCandyPacks(
+  return withoutRetiredArticles(
     state,
     physicalArticles(state).filter((item) => item.id !== 'nevera' && !isConsumableSupply(state, item.id)),
   );
@@ -339,7 +341,7 @@ export function compensatedInventory(state: State, count: Count, article: string
 
 export function shiftCountArticles(state: State, shift: Shift, kind: 'opening' | 'closing') {
   const depth = shift.blindOpening?.depth;
-  const physical = withoutRetiredCandyPacks(state, physicalArticles(state));
+  const physical = withoutRetiredArticles(state, physicalArticles(state));
   const list = physical.filter((item) => !isConsumableSupply(state, item.id));
   if (kind === 'opening' && shift.blindOpening?.selection)
     return physical.filter((a) => shift.blindOpening!.selection!.items.includes(a.id));
@@ -366,7 +368,7 @@ const countOutcomes = {
 type CountOutcome = keyof typeof countOutcomes;
 
 export function countArticles(state: State, kind: Count['kind'], shift?: Shift) {
-  const list = withoutRetiredCandyPacks(state, physicalArticles(state));
+  const list = withoutRetiredArticles(state, physicalArticles(state));
   const request = state.settings[0].auditRequest;
   if (kind === 'audit' && request) return list.filter((x) => request.items.includes(x.id));
   if (kind === 'closing' && shift?.closingCountMode) return shiftCountArticles(state, shift, kind);
@@ -556,7 +558,7 @@ export function closingPreview(state: State, shiftId: ID, original?: Count): Clo
 const isAutomaticClosingArticle = (id: string) => id.startsWith('cup:') || id.startsWith('package:');
 
 export function closingSupplyOptions(state: State) {
-  return articles(state).filter(
+  return withoutRetiredArticles(state, articles(state)).filter(
     ({ id }) =>
       !id.startsWith('liquid:') &&
       !isConsumableSupply(state, id) &&
@@ -568,7 +570,7 @@ export function closingSupplyOptions(state: State) {
 }
 
 export function visibleClosingArticles(state: State, shift: Shift) {
-  return withoutRetiredCandyPacks(state, visibleClosingCandidates(state, shift));
+  return withoutRetiredArticles(state, visibleClosingCandidates(state, shift));
 }
 
 function visibleClosingCandidates(state: State, shift: Shift) {
@@ -1312,6 +1314,9 @@ function applyCommandCore(
   if (command.type !== 'start_audit' || p.activateScheduled !== true)
     activateScheduledCatalog({ state, command, actor, at: receivedAt });
   const startAudit = (shift: Shift, selection: AuditSelection, by: ID, opening = false) => {
+    // Una selección guardada no obliga a contar un artículo retirado (dulce sin uso o insumo repetido, sin saldo).
+    const retired = retiredArticleIds(state, selection.items);
+    if (retired.size) selection = { ...selection, items: selection.items.filter((id) => !retired.has(id)) };
     settings.auditId = makeId('audit-cut');
     const balances = stockBalances(state);
     const totals = opening ? {} : paymentsByMethod(state, shift.id).byAccount;
@@ -1394,7 +1399,7 @@ function applyCommandCore(
       return;
     }
 
-    const items = physicalArticles(state)
+    const items = withoutRetiredArticles(state, physicalArticles(state))
       .map((x) => x.id)
       .filter((key) => key !== 'copita' && scheduled.items.includes(key));
     const payments = blind
@@ -2367,7 +2372,7 @@ function applyCommandCore(
           !settings.scheduledSurpriseAudit || settings.scheduledSurpriseAudit.id === p.scheduleId,
           'Ya hay un arqueo sorpresa programado.',
         );
-        const items = physicalArticles(state)
+        const items = withoutRetiredArticles(state, physicalArticles(state))
           .filter((a) => !isConsumableSupply(state, a.id))
           .map((a) => a.id);
         settings.scheduledSurpriseAudit = {
@@ -2783,7 +2788,7 @@ function applyCommandCore(
         const attributed: Record<string, number> = {};
         const uncovered: Record<string, { difference: number; lastFullCountAt?: string }> = {};
         const inventoryAdjustments: Record<string, number> = {};
-        const fullCountArticles = withoutRetiredCandyPacks(state, physicalArticles(state)).filter(
+        const fullCountArticles = withoutRetiredArticles(state, physicalArticles(state)).filter(
           ({ id }) => !id.startsWith('supply:'),
         );
         const lastFullCount = state.counts
@@ -3082,7 +3087,7 @@ function applyCommandCore(
         'El arqueo cambió. Actualiza el turno.',
       );
       const audit = opening.audit!;
-      const list = withoutRetiredCandyPacks(state, physicalArticles(state)).filter(
+      const list = withoutRetiredArticles(state, physicalArticles(state)).filter(
         (x) => x.id !== 'nevera' && audit.items.includes(x.id),
       );
       const count = recordBlindCount(
@@ -4998,6 +5003,7 @@ function applyCommandCore(
       }
       assert(['Medellín', 'Tarazá'].includes(p.from), 'Origen inválido.');
       assert(Array.isArray(p.items) && p.items.length > 0 && p.items.length <= 100, 'Agrega mercancía.');
+      const duplicates = duplicateSupplyIds(state);
       const items: ShipmentLine[] = p.items.map((v: Record<string, unknown>) => {
         const article = text(v.article, 'Artículo', 100);
         assert(
@@ -5008,6 +5014,7 @@ function applyCommandCore(
           articles(state).some((x) => x.id === article),
           'Artículo desconocido.',
         );
+        assertNotDuplicateSupply(state, article, duplicates);
         assert(
           !settings.v4Enabled || !candies(state).some((c) => c.id === article),
           'La compra de dulces debe registrarse por paquetes cerrados.',

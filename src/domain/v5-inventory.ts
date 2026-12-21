@@ -16,7 +16,7 @@ import {
 import { tankReading, legacyTankReading } from './tank-levels.ts';
 import { assert, articles, eventId, quantity, stockBalances, cashExpected } from './engine.ts';
 import { candies, componentCost } from './v4-catalog.ts';
-import { assertNewArticleName } from './article-names.ts';
+import { assertNewArticleName, assertRenamedArticleName, duplicateSupplyIds } from './article-names.ts';
 import { hasPermission } from './access.ts';
 import {
   effectiveSupplyObservations,
@@ -131,15 +131,36 @@ export function isRetiredCandyPack(state: State, id: string, balances: () => Rec
   const candy = candies(state).find((c) => c.id === presentation.candyId);
   return (!presentation.active || candy?.active === false) && (balances()[id] ?? 0) <= 0;
 }
-/** Quita de una lista de conteo los paquetes de dulces retirados y sin saldo. */
-export function withoutRetiredCandyPacks<T extends { id: string }>(state: State, list: T[]): T[] {
-  let cached: Record<string, number> | undefined;
-  const balances = () => (cached ??= stockBalances(state));
-  return list.filter(({ id }) => !isRetiredCandyPack(state, id, balances));
+/**
+ * Artículos que ya no se cuentan: paquetes de dulces retirados e insumos repetidos (con el nombre de
+ * un artículo que ya existe), siempre que no tengan saldo. Si queda alguno en la tienda, se cuenta.
+ */
+export function retiredArticleIds(state: State, ids: Iterable<string>) {
+  let balances: Record<string, number> | undefined;
+  let duplicates: Set<string> | undefined;
+  const balance = () => (balances ??= stockBalances(state));
+  const retired = new Set<string>();
+  for (const id of ids)
+    if (
+      isRetiredCandyPack(state, id, balance) ||
+      (id.startsWith('supply:') &&
+        (duplicates ??= duplicateSupplyIds(state)).has(id) &&
+        (balance()[id] ?? 0) <= 0)
+    )
+      retired.add(id);
+  return retired;
+}
+/** Quita de una lista de conteo los artículos retirados y sin saldo. */
+export function withoutRetiredArticles<T extends { id: string }>(state: State, list: T[]): T[] {
+  const retired = retiredArticleIds(
+    state,
+    list.map(({ id }) => id),
+  );
+  return retired.size ? list.filter(({ id }) => !retired.has(id)) : list;
 }
 export function globalArticles(state: State) {
   const candyIds = new Set(candies(state).map((c) => c.id));
-  return withoutRetiredCandyPacks(
+  return withoutRetiredArticles(
     state,
     articles(state).filter((a) => !candyIds.has(a.id)),
   );
@@ -508,7 +529,7 @@ export function applyInventoryV5(ctx: V4Context) {
     const entry = config.supplyCatalog?.find((c) => c.id === p.id);
     assert(entry, 'Insumo desconocido.');
     const name = v4Note(p.name);
-    assertNewArticleName(state, name, entry.id);
+    assertRenamedArticleName(state, name, entry.name, entry.id);
     entry.name = name;
     entry.contents = quantity(p.contents, 'Contenido del paquete', 1000000);
     entry.cost = quantity(p.cost, 'Costo', 1000000000, true);
@@ -520,10 +541,17 @@ export function applyInventoryV5(ctx: V4Context) {
     assert(candy, 'Dulce desconocido.');
     const list = structuredClone(presentations(state)),
       id = String(p.id ?? 'presentation:' + eventId(command, 'presentation'));
+    const name = v4Note(p.name);
+    // Una presentación puede llamarse como su dulce o sus otras presentaciones, no como otro artículo.
+    assertRenamedArticleName(state, name, list.find((item) => item.id === id)?.name, [
+      candy.id,
+      ...list.filter((item) => item.candyId === candy.id).map((item) => item.id),
+      id,
+    ]);
     const next = {
       id,
       candyId: candy.id,
-      name: v4Note(p.name),
+      name,
       contents: quantity(p.contents, 'Contenido del paquete', 1000000),
       cost: quantity(p.cost, 'Costo del paquete', 1000000000, true),
       active: p.active !== false,

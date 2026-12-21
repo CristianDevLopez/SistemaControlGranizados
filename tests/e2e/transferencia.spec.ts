@@ -6,11 +6,14 @@ import { expect, test, type Page } from '@playwright/test';
 
 async function nav(page: Page, name: string) {
   const menu = page.getByRole('button', { name: 'Abrir menú', exact: true });
-  if (await menu.isVisible()) {
+  const mobile = await menu.isVisible();
+  if (mobile) {
     await menu.click();
     await expect(page.locator('.sidebar')).toHaveClass(/mobile-open/);
   }
   await page.getByRole('navigation').getByRole('button', { name, exact: true }).click();
+  // En celular el menú tarda 0,2 s en salir; un toque antes de que termine puede quedarse en él.
+  if (mobile) await expect(page.locator('.sidebar')).not.toBeInViewport();
 }
 
 const pesos = (value: number) => value.toLocaleString('es-CO');

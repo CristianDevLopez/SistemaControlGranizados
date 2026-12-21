@@ -301,6 +301,10 @@ function AuditSetupDialog({
     },
   ];
   const duplicates = duplicateSupplyIds(state);
+  // Sin artículos retirados: un dulce sin uso o un insumo repetido sin saldo ya no se ofrece.
+  const customOptions = customAuditArticles(state)
+    .filter(({ id }) => !duplicates.has(id) || schedule?.items?.includes(id))
+    .map(({ id, name }) => ({ value: id, label: name }));
   if (scope === 'custom')
     fields.push(
       { name: 'cash', label: 'Contar efectivo', type: 'checkbox', value: schedule?.cash ?? true },
@@ -309,10 +313,8 @@ function AuditSetupDialog({
         label: 'Artículos para contar',
         hint: 'Niveles de tanques: lee con la máquina apagada. Lo mejor es pedirlos para la próxima apertura.',
         type: 'multiselect',
-        value: schedule?.items,
-        options: customAuditArticles(state)
-          .filter(({ id }) => !duplicates.has(id) || schedule?.items?.includes(id))
-          .map(({ id, name }) => ({ value: id, label: name })),
+        value: schedule?.items?.filter((id) => customOptions.some(({ value }) => value === id)),
+        options: customOptions,
       },
     );
   if (moment === 'surprise')

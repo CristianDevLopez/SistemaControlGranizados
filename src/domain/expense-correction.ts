@@ -15,6 +15,7 @@ import {
 import { operatingDay, recordBusinessDate } from './operating-day.ts';
 import type { Count, Expense, Request, Shipment, ShipmentLine, State, StockMovement } from './types.ts';
 import { candies, expenseCategories } from './v4-catalog.ts';
+import { assertNotDuplicateSupply, duplicateSupplyIds } from './article-names.ts';
 import { canLinkLogistics, expenseParts } from './expense-parts.ts';
 import { correctPayrollDays, isPayrollCategory, payrollLineTotal } from './payroll.ts';
 import { remainingShipmentQuantity, v4Move, v4Note, type V4Context } from './v4-runtime.ts';
@@ -568,6 +569,14 @@ function linesForPurchase(state: State, value: unknown, total: number, previous:
     };
   });
   assert(new Set(lines.map((line) => line.article)).size === lines.length, 'No repitas artículos.');
+  // Un insumo repetido solo se conserva en la compra que ya lo tenía, sin subir su cantidad.
+  const duplicates = duplicateSupplyIds(state);
+  for (const line of lines.filter((row) => duplicates.has(row.article))) {
+    const kept = previous
+      .filter((old) => old.article === line.article)
+      .reduce((sum, old) => sum + old.quantity, 0);
+    if (line.quantity > kept) assertNotDuplicateSupply(state, line.article, duplicates);
+  }
   if (
     previous.length &&
     (lines.some((line) => line.fixedAmount !== undefined) ||
