@@ -21,6 +21,10 @@ export interface AuthIdentity {
   aal: 'aal1' | 'aal2';
   sessionId?: string;
 }
+type SyncRead = RawSnapshot & {
+  changedIds: Record<string, string[]>;
+  deleted?: RawDelta['deleted'];
+};
 /** Identificador tal como lo guarda Postgres: un valor distinto no puede coincidir con ninguna fila. */
 const STORED_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 export const isStoredId = (value: unknown): value is string =>
@@ -39,11 +43,10 @@ export interface Backend {
   devices(filter?: DeviceFilter): Promise<DeviceSecret[]>;
   saveDevice(device: DeviceSecret): Promise<void>;
   setPrimary(id: string): Promise<void>;
-  loadSync?(
-    since: number,
-    staff?: boolean,
-    observedRevision?: number,
-  ): Promise<{ state: State; revision: number; changedIds: Record<string, string[]> }>;
+  loadSync?(since: number, staff?: boolean, observedRevision?: number): Promise<SyncRead>;
+  /** Solo para la respuesta incremental de un administrador. No es una copia completa del local. */
+  loadAdminDelta?(since: number, observedRevision: number): Promise<SyncRead | undefined>;
+  loadQuote?(orderId: string, codes: string[]): Promise<RawSnapshot>;
   loadStaffSnapshot?(): Promise<RawSnapshot>;
   loadHistory?(
     before?: number,
@@ -262,12 +265,14 @@ export class SupabaseBackend implements Backend {
   }
   private async enrich(raw: RawSnapshot) {
     const state = JSON.parse(JSON.stringify(raw.state)) as State;
-    const uploads = await this.security('media_list');
+    const [uploads, dispatch] = await Promise.all([
+      state.attachments.length ? this.security('media_list') : [],
+      state.notifications.length ? this.security('notification_status') : [],
+    ]);
     state.attachments = state.attachments.map((a: any) => ({
       ...a,
       ...uploads.find((u: any) => u.id === a.id),
     }));
-    const dispatch = state.notifications.length ? await this.security('notification_status') : [];
     state.notifications = state.notifications.map((n: any) => ({
       ...n,
       ...dispatch.find((d: any) => d.id === n.id),
@@ -307,9 +312,23 @@ export class SupabaseBackend implements Backend {
     if (!this.rawCache.peek(key)) await this.rawCache.resolve(key, async () => raw);
     return this.enrich(raw);
   }
-  async loadSync(since: number, staff = false, observedRevision?: number) {
-    let receivedDelta: RawDelta | undefined;
+  async loadAdminDelta(since: number, observedRevision: number): Promise<SyncRead | undefined> {
+    if (!this.branchId || since >= observedRevision) return;
+    const delta = await this.readRawDelta(since);
+    if (delta.revision < observedRevision || !delta.changes) return;
+    // redactState oculta la remesa al destinatario de un traslado en tránsito. Un cierre puede
+    // referirse a un traslado sin cambios, por lo que se necesita la lectura habitual en ese caso.
+    const state = counterState(delta.changes as StateChanges);
+    if (state.shifts.some((shift) => shift.closingFlow?.versions.some((version) => version.transferId)))
+      return this.loadSync(since, false, observedRevision, delta);
+    const ids = changedIds(delta);
+    const raw = { revision: delta.revision, state };
+    // Nunca insertar esta respuesta parcial en la caché que utilizan los comandos o los empleados.
+    return { ...(await this.enrichChanged(raw, ids)), changedIds: ids, deleted: delta.deleted ?? [] };
+  }
+  async loadSync(since: number, staff = false, observedRevision?: number, receivedDelta?: RawDelta) {
     const readDelta = async (from: number) => {
+      if (receivedDelta && from === since) return receivedDelta;
       const result = await this.readRawDelta(from);
       // Only reuse a cache refresh when it covers the client's entire revision range.
       if (from === since) receivedDelta = result;
@@ -388,6 +407,24 @@ export class SupabaseBackend implements Backend {
   }
   async revision() {
     return (await this.security('revision')).revision as number;
+  }
+  async loadQuote(orderId: string, codes: string[]) {
+    if (!this.branchId || this.hasWarmFullSnapshot()) return this.load({ enrich: false });
+    const result = await this.client.rpc('dexter_branch_read_counter', {
+      p_branch: this.branchId,
+      p_scope: { orderId, codes: codes.map((code) => code.trim().toUpperCase()), checkout: false },
+    });
+    if (result.error?.code === 'PGRST202') return this.load({ enrich: false });
+    const raw = checked(result) as CounterSnapshot;
+    const state = counterState(raw.state);
+    // Una corrección puede necesitar el ticket anulado, su aprobación y los cupones originales.
+    if (
+      state.orders.some(
+        (order) => order.carriedCouponFromId || order.replacesId || order.paymentCredit != null,
+      )
+    )
+      return this.load({ enrich: false });
+    return { state, revision: raw.revision };
   }
   async loadCounter(scope: CounterScope) {
     const cached = scope.checkout && this.rawCache.peek(this.cacheKey());

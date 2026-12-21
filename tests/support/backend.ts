@@ -13,6 +13,7 @@ import {
 } from '../../src/domain/types.ts';
 import { sha256, pinHash } from '../../src/server/crypto.ts';
 import { admin, other, cashier, support, owner, ids, fixture } from './fixture.ts';
+import { PgliteSupabase } from './supabase-pglite.ts';
 export class PgBackend implements Backend {
   async deletePhoto(path: string) {
     this.files.delete(path);
@@ -167,6 +168,17 @@ export class PgBackend implements Backend {
   }
   async setPrimary(id: string) {
     await this.security('device_primary', { id });
+  }
+  // Las pruebas de navegador ejercitan las mismas lecturas acotadas que la función publicada.
+  private reader() {
+    const backend = new PgliteSupabase(this.db).backend();
+    return this.branchId ? backend.forBranch(this.branchId) : backend;
+  }
+  async loadAdminDelta(since: number, revision: number) {
+    return this.reader().loadAdminDelta!(since, revision);
+  }
+  async loadQuote(orderId: string, codes: string[]) {
+    return this.reader().loadQuote!(orderId, codes);
   }
   async loadSync(since: number) {
     return (
