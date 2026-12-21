@@ -13,6 +13,7 @@ import type { AuditMoment, AuditRequest, AuditScope, AuditSelection, State } fro
 import { useApp } from '../lib/store.tsx';
 import { FieldsForm, Modal, date, type Field } from './components.tsx';
 import { GlobalCountDialog, globalLevelFields, globalLevelValues } from './V5Inventory.tsx';
+import { duplicateSupplyIds } from '../domain/article-names.ts';
 
 type PlannedMoment = 'surprise' | 'next_closing' | 'next_opening';
 type Schedule = AuditSelection & {
@@ -299,6 +300,7 @@ function AuditSetupDialog({
       options: moments.map((value) => ({ value, label: auditMomentLabels[value] })),
     },
   ];
+  const duplicates = duplicateSupplyIds(state);
   if (scope === 'custom')
     fields.push(
       { name: 'cash', label: 'Contar efectivo', type: 'checkbox', value: schedule?.cash ?? true },
@@ -308,7 +310,9 @@ function AuditSetupDialog({
         hint: 'Niveles de tanques: lee con la máquina apagada. Lo mejor es pedirlos para la próxima apertura.',
         type: 'multiselect',
         value: schedule?.items,
-        options: customAuditArticles(state).map(({ id, name }) => ({ value: id, label: name })),
+        options: customAuditArticles(state)
+          .filter(({ id }) => !duplicates.has(id) || schedule?.items?.includes(id))
+          .map(({ id, name }) => ({ value: id, label: name })),
       },
     );
   if (moment === 'surprise')

@@ -2,7 +2,9 @@ import { useRef, useState, type ComponentProps } from 'react';
 import { Plus, Trash2 } from 'lucide-react';
 import { articles } from '../domain/engine.ts';
 import type { ShipmentLine, State } from '../domain/types.ts';
-import { candies, expenseCategories } from '../domain/v4-catalog.ts';
+import { expenseCategories } from '../domain/v4-catalog.ts';
+import { duplicateSupplyIds } from '../domain/article-names.ts';
+import { purchaseChoices, purchaseGroup } from './purchase-choices.ts';
 import { useApp } from '../lib/store.tsx';
 import { FieldsForm, MoneyInput, money, type Field } from './components.tsx';
 import { RegisterArticle } from './V5InventorySettings.tsx';
@@ -34,14 +36,6 @@ type PurchaseRow = {
 };
 
 const newRow = (id: number): PurchaseRow => ({ id, article: '', quantity: 1, unitCost: null });
-const purchaseGroups = [
-  'Líquidos',
-  'Paquetes de vasos',
-  'Vasos sueltos',
-  'Dulces',
-  'Insumos',
-  'Otros artículos',
-];
 const formPurchaseGroups = [
   { value: 'Paquetes de vasos', label: 'Vasos' },
   { value: 'Líquidos', label: 'Bolsas selladas' },
@@ -58,18 +52,12 @@ const suggestedPurchaseGroups: Record<string, string> = {
   Coronitas: 'Otros artículos',
 };
 
-function purchaseGroup(id: string) {
-  if (id.startsWith('sealed_bag:') || id.startsWith('liquid:')) return 'Líquidos';
-  if (id.startsWith('package:')) return 'Paquetes de vasos';
-  if (id.startsWith('cup:')) return 'Vasos sueltos';
-  if (id.startsWith('candy_pack:')) return 'Dulces';
-  return id.startsWith('supply:') ? 'Insumos' : 'Otros artículos';
-}
-
 function purchaseArticleName(state: State, id: string, fallback: string) {
   const size = state.sizes.find((item) => item.id === id.split(':')[1]);
   if (size && id.startsWith('package:')) return 'Paquetes de vasos de ' + size.name;
   if (size && id.startsWith('cup:')) return 'Vasos sueltos de ' + size.name;
+  if (id === 'nevera') return 'Neveras de 3 litros';
+  if (duplicateSupplyIds(state).has(id)) return fallback + ' · insumo repetido, no usar';
   return fallback;
 }
 
@@ -115,16 +103,11 @@ export function PurchaseForm({
   );
   const nextId = useRef(rows.length);
   const isConversion = paidAmount !== undefined;
-  const looseCandies = new Set(candies(state).map((candy) => candy.id));
-  const available = articles(state).filter(
-    ({ id }) =>
-      initialItems?.some((item) => item.article === id) ||
-      (!looseCandies.has(id) &&
-        (!cashierPurchase || /^(sealed_bag|package|candy_pack|supply):/.test(id)) &&
-        (isConversion || (!id.startsWith('liquid:') && !id.startsWith('cup:')))),
-  );
-  const groups = new Map(purchaseGroups.map((label) => [label, [] as typeof available]));
-  for (const article of available) groups.get(purchaseGroup(article.id))!.push(article);
+  const { available, groups } = purchaseChoices(state, {
+    current: initialItems?.map((item) => item.article),
+    cashierPurchase,
+    isConversion,
+  });
   const suggestedGroup = suggestedPurchaseGroups[purchaseCategory ?? ''];
   const preferredGroup = groups.get(suggestedGroup)?.length ? suggestedGroup : '';
   const total = rows.reduce((sum, row) => sum + Number(row.quantity) * (row.unitCost ?? 0), 0);
@@ -196,7 +179,10 @@ export function PurchaseForm({
                     {[...groups]
                       .filter(([label, items]) => items.length && (!group || label === group))
                       .map(([label, items]) => (
-                        <optgroup key={label} label={label}>
+                        <optgroup
+                          key={label}
+                          label={formPurchaseGroups.find(({ value }) => value === label)?.label ?? label}
+                        >
                           {items.map(({ id, name }) => (
                             <option key={id} value={id}>
                               {purchaseArticleName(state, id, name)}

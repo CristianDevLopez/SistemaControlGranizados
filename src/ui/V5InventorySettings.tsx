@@ -3,6 +3,7 @@ import { TankSettings } from './TankSettings.tsx';
 import { useState } from 'react';
 import { useApp } from '../lib/store.tsx';
 import { candies } from '../domain/v4-catalog.ts';
+import { duplicateSupplyIds } from '../domain/article-names.ts';
 import {
   machines,
   presentations,
@@ -304,6 +305,7 @@ export function V5InventorySettings({
           <div className="list-row" key={c.id}>
             <span>
               {c.name} · {c.contents} por paquete · {c.active ? 'Activo' : 'Por activar'}
+              {duplicateSupplyIds(state).has(c.id) && ' · Repetido: ya existe un artículo con ese nombre'}
             </span>
             <button
               className="button secondary"

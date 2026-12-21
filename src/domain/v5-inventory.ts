@@ -16,6 +16,7 @@ import {
 import { tankReading, legacyTankReading } from './tank-levels.ts';
 import { assert, articles, eventId, quantity, stockBalances, cashExpected } from './engine.ts';
 import { candies, componentCost } from './v4-catalog.ts';
+import { assertNewArticleName } from './article-names.ts';
 import { hasPermission } from './access.ts';
 import {
   effectiveSupplyObservations,
@@ -252,6 +253,7 @@ export function applyInventoryV5(ctx: V4Context) {
     );
     const id = 'supply:' + eventId(command, 'new-article'),
       name = v4Note(p.name);
+    assertNewArticleName(state, name);
     const contents = quantity(p.contents, 'Contenido del paquete', 1000000),
       cost = quantity(p.cost, 'Costo', 1000000000, true);
     if (p.category === 'Dulces') {
@@ -492,7 +494,9 @@ export function applyInventoryV5(ctx: V4Context) {
   if (p.action === 'supply_catalog') {
     const entry = config.supplyCatalog?.find((c) => c.id === p.id);
     assert(entry, 'Insumo desconocido.');
-    entry.name = v4Note(p.name);
+    const name = v4Note(p.name);
+    assertNewArticleName(state, name, entry.id);
+    entry.name = name;
     entry.contents = quantity(p.contents, 'Contenido del paquete', 1000000);
     entry.cost = quantity(p.cost, 'Costo', 1000000000, true);
     entry.active = p.active === true;
