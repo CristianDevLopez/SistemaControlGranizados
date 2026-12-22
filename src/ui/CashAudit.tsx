@@ -1,5 +1,7 @@
 import { reconciledCount } from '../domain/turn-review.ts';
 import { purchaseAdjustedCount } from '../domain/expense-correction.ts';
+import { duplicateSupplyIds } from '../domain/article-names.ts';
+import { withoutRetiredArticles } from '../domain/v5-inventory.ts';
 import { useState } from 'react';
 import {
   adjustableCountArticles,
@@ -16,12 +18,13 @@ import { FieldsForm, Modal, date, money, type Field } from './components.tsx';
 import { transferAccountName } from './payment-labels.ts';
 
 export function openingItemsField(state: State): Field {
+  const duplicates = duplicateSupplyIds(state);
   return {
     name: 'openingItems',
     label: 'Artículos adicionales para contar al abrir',
     type: 'multiselect',
-    options: physicalArticles(state)
-      .filter(({ id }) => !id.startsWith('cup:'))
+    options: withoutRetiredArticles(state, physicalArticles(state))
+      .filter(({ id }) => !id.startsWith('cup:') && !duplicates.has(id))
       .map(({ id, name }) => ({ value: id, label: name })),
   };
 }

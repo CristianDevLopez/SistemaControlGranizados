@@ -7,6 +7,7 @@ import { hasAlcohol, liquidPortions, orderedFlavors } from './flavors.ts';
 import { machines, packageArticle, presentations } from './v5-inventory.ts';
 import { candyPerformance } from './performance-report.ts';
 import { supplies } from './supplies.ts';
+import { duplicateSupplyIds } from './article-names.ts';
 import { COOLER_SIZE_ID } from './initial.ts';
 
 import { orderLogistics, type LogisticsRules } from './purchase-logistics.ts';
@@ -112,17 +113,20 @@ export function purchaseArticles(state: State): Article[] {
     add('sealed_bag:' + f.id, f.name, 'bolsas', 'liquid', 'frolix', 4);
   for (const s of state.sizes.filter((s) => s.active && usesCupPackages(s)))
     add('package:' + s.id, 'Vasos ' + s.name, 'paquetes de ' + pieces, 'cups', 'vasos');
+  // Las neveras van con los vasos, después del más grande, para no confundirlas con un insumo.
+  if (state.sizes.some((s) => s.id === COOLER_SIZE_ID && s.active))
+    add('nevera', 'Neveras', 'unidades', 'other');
   for (const p of presentations(state).filter(
     (p) => p.active && candies(state).some((c) => c.id === p.candyId && c.active !== false),
   ))
     add(packageArticle(p.id), p.name, 'paquetes', 'candy', 'qap');
-  if (state.sizes.some((s) => s.id === COOLER_SIZE_ID && s.active))
-    add('nevera', 'Neveras', 'unidades', 'other');
   add('coronita', 'Coronitas', 'unidades', 'other');
+  const duplicates = duplicateSupplyIds(state);
   for (const s of supplies(state).filter(
     (s) =>
       s.initialized &&
       !candyIds.has(s.id) &&
+      !duplicates.has(s.id) &&
       !setting.v5?.supplyCatalog?.some((c) => c.id === s.id && !c.active),
   ))
     add(s.id, s.name, s.unit, 'other');

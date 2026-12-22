@@ -37,6 +37,8 @@ import {
   openBagFractions,
   reconcileSealedBags,
   inventoryReferenceInSettings,
+  retiredArticleIds,
+  withoutRetiredArticles,
 } from './v5-inventory.ts';
 import { v4Move, v4Note, type V4Context } from './v4-runtime.ts';
 import { isConsumableSupply } from './supplies.ts';
@@ -60,7 +62,7 @@ export function defaultAuditArticles(state: State) {
 }
 
 export function customAuditArticles(state: State) {
-  return [
+  return withoutRetiredArticles(state, [
     ...new Map(
       [
         ...physicalArticles(state),
@@ -77,7 +79,7 @@ export function customAuditArticles(state: State) {
           })),
       ].map((article) => [article.id, article]),
     ).values(),
-  ];
+  ]);
 }
 
 export function operationalAuditSelection(
@@ -160,6 +162,9 @@ export function startOperationalAudit(
 ) {
   const settings = state.settings[0];
   assert(!settings.auditId, 'Ya existe un arqueo en curso.');
+  // Una selección guardada antes de retirar un artículo (dulce sin uso o insumo repetido, sin saldo) no obliga a contarlo.
+  const retired = retiredArticleIds(state, plan.items);
+  if (retired.size) plan = { ...plan, items: plan.items.filter((id) => !retired.has(id)) };
   const prior =
     !shift || moment === 'next_opening'
       ? state.shifts

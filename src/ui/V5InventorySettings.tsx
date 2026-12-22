@@ -3,6 +3,7 @@ import { TankSettings } from './TankSettings.tsx';
 import { useState } from 'react';
 import { useApp } from '../lib/store.tsx';
 import { candies } from '../domain/v4-catalog.ts';
+import { duplicateSupplyIds } from '../domain/article-names.ts';
 import {
   machines,
   presentations,
@@ -18,6 +19,8 @@ export function V5InventorySettings({
   const app = useApp(),
     { state } = app.data!,
     config = state.settings[0].v5 ?? {};
+  // Se calcula una vez por render, no una vez por insumo de la lista.
+  const duplicates = duplicateSupplyIds(state);
   const [form, setForm] = useState<{
     title: string;
     fields: Field[];
@@ -304,6 +307,7 @@ export function V5InventorySettings({
           <div className="list-row" key={c.id}>
             <span>
               {c.name} · {c.contents} por paquete · {c.active ? 'Activo' : 'Por activar'}
+              {duplicates.has(c.id) && ' · Repetido: ya existe un artículo con ese nombre'}
             </span>
             <button
               className="button secondary"

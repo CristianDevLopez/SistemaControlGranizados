@@ -16,6 +16,7 @@ import {
 import { tankReading, legacyTankReading } from './tank-levels.ts';
 import { assert, articles, eventId, quantity, stockBalances, cashExpected } from './engine.ts';
 import { candies, componentCost } from './v4-catalog.ts';
+import { assertNewArticleName, assertRenamedArticleName, duplicateSupplyIds } from './article-names.ts';
 import { hasPermission } from './access.ts';
 import {
   effectiveSupplyObservations,
@@ -119,15 +120,49 @@ export const openBagVolumeOunces = (state: State, flavorId: string, fraction: nu
   Math.round(state.settings[0].bagOunces * fraction * 100) / 100;
 export const netBagOunces = (state: State) =>
   state.settings[0].bagOunces - (state.settings[0].v5?.bagLossOunces ?? 2.9);
+/**
+ * Paquete de un dulce que ya no se vende (presentación o dulce inactivo) y que no tiene saldo.
+ * No se pide contar: si queda alguno en la tienda (saldo mayor que 0) se sigue contando.
+ */
+export function isRetiredCandyPack(state: State, id: string, balances: () => Record<string, number>) {
+  if (!id.startsWith('candy_pack:')) return false;
+  const presentation = presentations(state).find((p) => packageArticle(p.id) === id);
+  if (!presentation) return false;
+  const candy = candies(state).find((c) => c.id === presentation.candyId);
+  return (!presentation.active || candy?.active === false) && (balances()[id] ?? 0) <= 0;
+}
+/**
+ * Artículos que ya no se cuentan: paquetes de dulces retirados e insumos repetidos (con el nombre de
+ * un artículo que ya existe), siempre que no tengan saldo. Si queda alguno en la tienda, se cuenta.
+ */
+export function retiredArticleIds(state: State, ids: Iterable<string>) {
+  let balances: Record<string, number> | undefined;
+  let duplicates: Set<string> | undefined;
+  const balance = () => (balances ??= stockBalances(state));
+  const retired = new Set<string>();
+  for (const id of ids)
+    if (
+      isRetiredCandyPack(state, id, balance) ||
+      (id.startsWith('supply:') &&
+        (duplicates ??= duplicateSupplyIds(state)).has(id) &&
+        (balance()[id] ?? 0) <= 0)
+    )
+      retired.add(id);
+  return retired;
+}
+/** Quita de una lista de conteo los artículos retirados y sin saldo. */
+export function withoutRetiredArticles<T extends { id: string }>(state: State, list: T[]): T[] {
+  const retired = retiredArticleIds(
+    state,
+    list.map(({ id }) => id),
+  );
+  return retired.size ? list.filter(({ id }) => !retired.has(id)) : list;
+}
 export function globalArticles(state: State) {
   const candyIds = new Set(candies(state).map((c) => c.id));
-  return articles(state).filter(
-    (a) =>
-      !candyIds.has(a.id) &&
-      (!a.id.startsWith('candy_pack:') ||
-        presentations(state).some(
-          (p) => packageArticle(p.id) === a.id && (p.active || (stockBalances(state)[a.id] ?? 0) > 0),
-        )),
+  return withoutRetiredArticles(
+    state,
+    articles(state).filter((a) => !candyIds.has(a.id)),
   );
 }
 export function applyInventoryV5(ctx: V4Context) {
@@ -252,6 +287,7 @@ export function applyInventoryV5(ctx: V4Context) {
     );
     const id = 'supply:' + eventId(command, 'new-article'),
       name = v4Note(p.name);
+    assertNewArticleName(state, name);
     const contents = quantity(p.contents, 'Contenido del paquete', 1000000),
       cost = quantity(p.cost, 'Costo', 1000000000, true);
     if (p.category === 'Dulces') {
@@ -492,7 +528,9 @@ export function applyInventoryV5(ctx: V4Context) {
   if (p.action === 'supply_catalog') {
     const entry = config.supplyCatalog?.find((c) => c.id === p.id);
     assert(entry, 'Insumo desconocido.');
-    entry.name = v4Note(p.name);
+    const name = v4Note(p.name);
+    assertRenamedArticleName(state, name, entry.name, entry.id);
+    entry.name = name;
     entry.contents = quantity(p.contents, 'Contenido del paquete', 1000000);
     entry.cost = quantity(p.cost, 'Costo', 1000000000, true);
     entry.active = p.active === true;
@@ -503,10 +541,17 @@ export function applyInventoryV5(ctx: V4Context) {
     assert(candy, 'Dulce desconocido.');
     const list = structuredClone(presentations(state)),
       id = String(p.id ?? 'presentation:' + eventId(command, 'presentation'));
+    const name = v4Note(p.name);
+    // Una presentación puede llamarse como su dulce o sus otras presentaciones, no como otro artículo.
+    assertRenamedArticleName(state, name, list.find((item) => item.id === id)?.name, [
+      candy.id,
+      ...list.filter((item) => item.candyId === candy.id).map((item) => item.id),
+      id,
+    ]);
     const next = {
       id,
       candyId: candy.id,
-      name: v4Note(p.name),
+      name,
       contents: quantity(p.contents, 'Contenido del paquete', 1000000),
       cost: quantity(p.cost, 'Costo del paquete', 1000000000, true),
       active: p.active !== false,

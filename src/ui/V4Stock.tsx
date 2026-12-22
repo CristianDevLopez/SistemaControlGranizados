@@ -3,6 +3,7 @@ import { articles, stockBalances } from '../domain/engine.ts';
 import { candies } from '../domain/v4-catalog.ts';
 import { approvedSupplyCounts, supplyCoverage } from '../domain/supply-consumption.ts';
 import { isConsumableSupply } from '../domain/supplies.ts';
+import { duplicateSupplyIds } from '../domain/article-names.ts';
 import { effectiveCounts } from '../domain/effective-counts.ts';
 import { useApp } from '../lib/store.tsx';
 import { FieldsForm, Modal, Panel, date } from './components.tsx';
@@ -29,9 +30,11 @@ export function V4Stock({ onCorrect, group }: { onCorrect: () => void; group?: s
     .replace(/[\u0300-\u036f]/g, '')
     .trim()
     .toLowerCase();
+  const duplicates = duplicateSupplyIds(state);
   const rows = articles(state).filter(
     (a) =>
       matches(a.id) &&
+      (!duplicates.has(a.id) || Math.abs(balances[a.id] ?? 0) > 1e-9) &&
       (state.settings[0].v5?.activatedAt ? !candyIds.has(a.id) : !a.id.startsWith('candy_pack:')) &&
       a.name
         .normalize('NFD')
@@ -102,7 +105,10 @@ export function V4Stock({ onCorrect, group }: { onCorrect: () => void; group?: s
               const counted = lastCount?.supplyObservations?.[a.id]?.corrected ?? lastCount?.items[a.id];
               return (
                 <tr key={a.id}>
-                  <th>{a.name}</th>
+                  <th>
+                    {a.name}
+                    {duplicates.has(a.id) && <small>Insumo repetido, no usar</small>}
+                  </th>
                   <td
                     className={
                       (balances[a.id] ?? 0) < 0 &&

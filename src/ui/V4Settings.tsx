@@ -10,6 +10,7 @@ import {
   defaultCategories,
 } from '../domain/v4-catalog.ts';
 import { candyAdditions } from '../domain/additions.ts';
+import { duplicateSupplyIds } from '../domain/article-names.ts';
 import type { V4Settings as Config } from '../domain/v4-types.ts';
 import { useApp } from '../lib/store.tsx';
 import { FieldsForm, Modal, Panel, date, money, type Field } from './components.tsx';
@@ -55,6 +56,8 @@ export function V4Settings({
   const app = useApp(),
     { state, profiles } = app.data!,
     settings = state.settings[0];
+  // Se calcula una vez por render, no una vez por insumo de la lista.
+  const duplicates = duplicateSupplyIds(state);
   const [form, setForm] = useState<{
     title: string;
     fields: Field[];
@@ -319,6 +322,7 @@ export function V4Settings({
                 <div className="list-row" key={item.id}>
                   <span>
                     {item.name} · {item.contents} por paquete · {item.active ? 'Activo' : 'Por activar'}
+                    {duplicates.has(item.id) && ' · Repetido: ya existe un artículo con ese nombre'}
                   </span>
                   <small>La edición completa está en Inventario.</small>
                 </div>

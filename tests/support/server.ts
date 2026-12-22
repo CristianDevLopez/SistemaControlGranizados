@@ -275,6 +275,18 @@ createServer(async (req, res) => {
       res.end('ok');
       return;
     }
+    if (path === '/test/supply-name' && req.method === 'POST') {
+      // Datos antiguos: un insumo que quedó con el nombre de un artículo que ya existe (compra del 20-dic).
+      // La app ya no deja registrarlo así, por eso se escribe directo.
+      const { id, name } = JSON.parse(body.toString());
+      const settings = (await backend.load()).state.settings[0];
+      const entry = settings.v5?.supplyCatalog?.find((item) => item.id === id);
+      if (entry) entry.name = name;
+      await backend.db.query('update public.settings set data=$1', [settings]);
+      res.writeHead(entry ? 200 : 404, cors);
+      res.end(entry ? 'ok' : 'insumo desconocido');
+      return;
+    }
     if (path === '/test/time' && req.method === 'POST') {
       testNow = JSON.parse(body.toString()).at;
       res.writeHead(200, cors);
