@@ -26,7 +26,7 @@ import {
 import { commandPermission, hasPermission, isShiftCashier, shiftBlocksSales } from '../domain/access.ts';
 import type { ApprovalAccess } from '../domain/change-approval.ts';
 import type { Access } from '../domain/platform.ts';
-import type { Backend, DeviceSecret } from './backend.ts';
+import { isStoredId, type Backend, type DeviceSecret } from './backend.ts';
 import { isRetryableDatabaseCode } from '../domain/sync-errors.ts';
 import { compareRecordedOrder } from '../domain/sync-reconciliation.ts';
 import { counterChanges, counterNeedsFullState, counterScope, counterState } from './counter-state.ts';
@@ -336,9 +336,12 @@ export function createGateway(options: GatewayOptions) {
       assert(identity, 'Inicia sesión para continuar.', 'UNAUTHORIZED');
       let profile = await store.profile(identity.id);
       assert(profile?.active, 'El usuario está desactivado o no tiene acceso.', 'USER_REVOKED');
-      const ownerId = (await store.superAdmin('owner'))?.userId;
+      const [owner, access]: [{ userId?: string } | null, Access] = await Promise.all([
+        store.superAdmin('owner'),
+        store.platform(profile.id, 'access'),
+      ]);
+      const ownerId = owner?.userId;
       const isSuperAdmin = profile.role === 'admin' && profile.id === ownerId;
-      const access: Access = await store.platform(profile.id, 'access');
       access.branches = access.branches.map((branch) =>
         branch.role === 'admin'
           ? branch
@@ -847,11 +850,18 @@ export function createGateway(options: GatewayOptions) {
         }
         const incremental = route === 'sync' && since !== null && /^\d+$/.test(since) && !!store.loadSync;
         const staff = actor.role !== 'admin';
-        const loaded = incremental
-          ? await store.loadSync!(Number(since), staff, revision)
-          : staff && protocol6Snapshot && store.loadStaffSnapshot
+        const adminDelta =
+          incremental && !staff && revision !== undefined
+            ? await store.loadAdminDelta?.(Number(since), revision)
+            : undefined;
+        const syncRead = incremental
+          ? (adminDelta ?? (await store.loadSync!(Number(since), staff, revision)))
+          : undefined;
+        const loaded =
+          syncRead ??
+          (staff && protocol6Snapshot && store.loadStaffSnapshot
             ? await store.loadStaffSnapshot()
-            : await store.load();
+            : await store.load());
         const state = redactState(
           protocol6Snapshot
             ? operationalHistory(loaded.state, pendingCommandIds, pendingConfigVersions)
@@ -859,7 +869,10 @@ export function createGateway(options: GatewayOptions) {
           actor,
           now().toISOString(),
         );
-        const profiles = await store.profiles();
+        const [profiles, devices] = await Promise.all([
+          store.profiles(),
+          store.devices(profile.role === 'admin' ? undefined : { userId: profile.id }),
+        ]);
         for (const share of state.cashProfitShares ?? [])
           share.recipientName = profiles.find((profile) => profile.id === share.recipientId)?.name;
         if (
@@ -896,22 +909,18 @@ export function createGateway(options: GatewayOptions) {
         return json({
           branch,
           access,
-          ...(incremental && 'changedIds' in loaded && Number(since) <= loaded.revision
+          ...(syncRead && Number(since) <= syncRead.revision
             ? {
                 delta: true,
                 changes: Object.fromEntries(
                   COLLECTIONS.map((key) => [
                     key,
-                    state[key].filter((item) =>
-                      (loaded.changedIds as Record<string, string[]>)[key]?.includes(item.id),
-                    ),
+                    state[key].filter((item) => syncRead.changedIds[key]?.includes(item.id)),
                   ]),
                 ),
                 ...(actor.role === 'admin'
                   ? {
-                      removed:
-                        (loaded as unknown as { deleted?: { collection: string; id: string }[] }).deleted ??
-                        [],
+                      removed: syncRead.deleted ?? [],
                     }
                   : {
                       visibleIds: Object.fromEntries(
@@ -931,9 +940,7 @@ export function createGateway(options: GatewayOptions) {
             .map((p) =>
               profile.role === 'admin' ? p : { id: p.id, name: p.name, role: p.role, active: p.active },
             ),
-          devices: publicDevices(
-            await store.devices(profile.role === 'admin' ? undefined : { userId: profile.id }),
-          ),
+          devices: publicDevices(devices),
           serverAt: now().toISOString(),
         });
       }
@@ -1037,7 +1044,18 @@ export function createGateway(options: GatewayOptions) {
       }
       if (route === 'quote') {
         await rate(`coupon-quote:${profile.id}`, 20, 60);
-        const loaded = await store.load();
+        assert(isStoredId(body.orderId), 'Pedido no disponible.');
+        assert(
+          Array.isArray(body.codes) &&
+            body.codes.length <= 10 &&
+            body.codes.every(
+              (code: unknown) => typeof code === 'string' && code.trim().length > 0 && code.length <= 80,
+            ),
+          'Cupones inválidos.',
+        );
+        const loaded = store.loadQuote
+          ? await store.loadQuote(body.orderId, body.codes)
+          : await store.load({ enrich: false });
         const order = loaded.state.orders.find((o) => o.id === body.orderId && o.status === 'open');
         assert(order, 'Pedido no disponible.');
         const shift = loaded.state.shifts.find((x) => x.id === order.shiftId);
@@ -1050,14 +1068,6 @@ export function createGateway(options: GatewayOptions) {
           !shiftBlocksSales(shift) && !loaded.state.settings[0].auditId,
           'Completa el conteo pendiente antes de validar el cobro.',
           'SHIFT_COUNT',
-        );
-        assert(
-          Array.isArray(body.codes) &&
-            body.codes.length <= 10 &&
-            body.codes.every(
-              (code: unknown) => typeof code === 'string' && code.trim().length > 0 && code.length <= 80,
-            ),
-          'Cupones inválidos.',
         );
         const selectedPromotions = promotionSelection(body.promotionIds, body.counterPromotionId);
         const quote = quotePayment(
