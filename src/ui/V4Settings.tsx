@@ -56,6 +56,8 @@ export function V4Settings({
   const app = useApp(),
     { state, profiles } = app.data!,
     settings = state.settings[0];
+  // Se calcula una vez por render, no una vez por insumo de la lista.
+  const duplicates = duplicateSupplyIds(state);
   const [form, setForm] = useState<{
     title: string;
     fields: Field[];
@@ -320,8 +322,7 @@ export function V4Settings({
                 <div className="list-row" key={item.id}>
                   <span>
                     {item.name} · {item.contents} por paquete · {item.active ? 'Activo' : 'Por activar'}
-                    {duplicateSupplyIds(state).has(item.id) &&
-                      ' · Repetido: ya existe un artículo con ese nombre'}
+                    {duplicates.has(item.id) && ' · Repetido: ya existe un artículo con ese nombre'}
                   </span>
                   <small>La edición completa está en Inventario.</small>
                 </div>
