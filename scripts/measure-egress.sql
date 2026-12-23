@@ -1,9 +1,13 @@
--- Aggregate diagnostics only. Compare counters only while stats_reset is unchanged.
+-- Comparar solo con estadísticas continuas y el mismo arranque de PostgreSQL.
+-- packed_reads ya forma parte de full_reads, que conserva la serie histórica.
 select jsonb_build_object(
   'at',now(),
+  'server_started_at',pg_postmaster_start_time(),
   'stats_reset',(select stats_reset from pg_stat_statements_info),
   'full_reads',(select coalesce(sum(calls),0) from extensions.pg_stat_statements
     where query like 'WITH pgrst_source%' and query like '%dexter_branch_read_state%'),
+  'packed_reads',(select coalesce(sum(calls),0) from extensions.pg_stat_statements
+    where query like 'WITH pgrst_source%' and query like '%dexter_branch_read_state_packed%'),
   'counter_reads',(select coalesce(sum(calls),0) from extensions.pg_stat_statements
     where query like 'WITH pgrst_source%' and query like '%dexter_branch_read_counter%'),
   'checkout_reads',(select coalesce(sum(calls),0) from extensions.pg_stat_statements

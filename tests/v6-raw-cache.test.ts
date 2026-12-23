@@ -34,7 +34,8 @@ class FakeSupabase {
         return { data: [], error: null };
     }
     // Base de datos anterior a la vista compacta: PostgREST no encuentra la función.
-    if (name === 'dexter_branch_read_staff_compact') return { data: null, error: { code: 'PGRST202' } };
+    if (name === 'dexter_branch_read_staff_compact' || name === 'dexter_branch_read_state_packed')
+      return { data: null, error: { code: 'PGRST202' } };
     if (name === 'dexter_branch_read_staff_view')
       return { data: { state: { flavors: [] }, revision: this.revisions.get(branch) }, error: null };
     if (name === 'dexter_branch_read_state') {

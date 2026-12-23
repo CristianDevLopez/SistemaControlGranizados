@@ -49,6 +49,8 @@ export interface Backend {
   loadQuote?(orderId: string, codes: string[]): Promise<RawSnapshot>;
   loadShiftPreview?(shiftId: unknown, closing: boolean): Promise<State>;
   loadStaffSnapshot?(): Promise<RawSnapshot>;
+  /** Inicio administrativo v6. Su historial parcial solo sirve para la respuesta de lectura. */
+  loadAdminSnapshot?(ids: string[], versions: number[]): Promise<RawSnapshot>;
   loadHistory?(
     before?: number,
     limit?: number,
@@ -87,6 +89,23 @@ export interface Backend {
 function checked<T>(result: { data: T; error: any }): NonNullable<T> {
   if (result.error) throw result.error;
   return result.data as NonNullable<T>;
+}
+type HistoryScope = { ids: string[]; versions: number[] };
+type PackedOrder = Omit<State['orders'][number], 'componentCosts'> & { componentCosts?: number };
+type PackedSnapshot = {
+  revision: number;
+  state: Omit<State, 'orders'> & { orders: PackedOrder[] };
+  costs: NonNullable<State['orders'][number]['componentCosts']>[];
+};
+
+function unpackSnapshot({ revision, state, costs }: PackedSnapshot): RawSnapshot {
+  const orders = state.orders.map(({ componentCosts: index, ...order }) => {
+    if (index === undefined) return order;
+    if (!Number.isSafeInteger(index) || index < 0 || index >= costs.length)
+      throw new Error('Índice de costos inválido en el estado de pedidos.');
+    return { ...order, componentCosts: costs[index] };
+  });
+  return { revision, state: { ...state, orders } };
 }
 export class SupabaseBackend implements Backend {
   constructor(
@@ -210,7 +229,15 @@ export class SupabaseBackend implements Backend {
   private cacheKey() {
     return this.branchId ?? 'legacy';
   }
-  private async readRawState(): Promise<RawSnapshot> {
+  private async readRawState(history: HistoryScope | null = null): Promise<RawSnapshot> {
+    if (this.branchId) {
+      const result = await this.client.rpc('dexter_branch_read_state_packed', {
+        p_branch: this.branchId,
+        p_history: history,
+      });
+      // Solo una base anterior a la migración permite volver a la lectura original.
+      if (result.error?.code !== 'PGRST202') return unpackSnapshot(checked(result) as PackedSnapshot);
+    }
     return checked(
       await this.client.rpc(
         this.branchId ? 'dexter_branch_read_state' : 'dexter_read_state',
@@ -303,6 +330,22 @@ export class SupabaseBackend implements Backend {
       attachment: state.attachments.find((a) => a.id === id),
       flavorImage: state.flavors.some((f) => f.imageId === id),
     };
+  }
+  async loadAdminSnapshot(ids: string[], versions: number[]) {
+    if (!this.branchId || this.hasWarmFullSnapshot()) return this.load();
+    const read = () => this.readRawState({ ids, versions });
+    // Las colas son propias de cada equipo. Solo compartimos arranques sin pendientes
+    // del mismo local y revisión, nunca bajo la clave completa ni la del personal.
+    if (ids.length || versions.length) return this.enrich(await read());
+    const key = 'admin-start:' + this.cacheKey();
+    const observed = await this.revision();
+    const entry = this.rawCache.peek(key);
+    const fresh = entry && Date.now() - entry.loadedAt <= RAW_CACHE_TTL_MS;
+    const raw = await this.rawCache.resolve(key, async (previous) =>
+      fresh && previous?.revision === observed ? previous : read(),
+    );
+    // Una lectura simultánea puede haber empezado antes de la revisión observada.
+    return this.enrich(raw.revision < observed ? await read() : raw);
   }
   async loadStaffSnapshot() {
     if (!this.branchId || this.hasWarmFullSnapshot()) return this.load();

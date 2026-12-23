@@ -859,9 +859,11 @@ export function createGateway(options: GatewayOptions) {
           : undefined;
         const loaded =
           syncRead ??
-          (staff && protocol6Snapshot && store.loadStaffSnapshot
+          (protocol6Snapshot && staff && store.loadStaffSnapshot
             ? await store.loadStaffSnapshot()
-            : await store.load());
+            : protocol6Snapshot && !staff && store.loadAdminSnapshot
+              ? await store.loadAdminSnapshot(pendingCommandIds, pendingConfigVersions)
+              : await store.load());
         const state = redactState(
           protocol6Snapshot
             ? operationalHistory(loaded.state, pendingCommandIds, pendingConfigVersions)
