@@ -14,7 +14,11 @@ async function read(actor: typeof admin, path: string, body?: unknown, reference
   if (reference) {
     const scope = backend.forBranch.bind(backend);
     backend.forBranch = (key) =>
-      Object.assign(scope(key), { loadAdminDelta: undefined, loadQuote: undefined });
+      Object.assign(scope(key), {
+        loadAdminDelta: undefined,
+        loadQuote: undefined,
+        loadShiftPreview: undefined,
+      });
   }
   const gateway = createGateway({ backend, allowedOrigins: [], now: () => new Date(NOW) });
   const response = await gateway(
@@ -71,6 +75,121 @@ function compare(
   expect(next.names).not.toContain('dexter_branch_read_state');
   expect(next.bytes).toBeLessThan(prior.bytes / 10);
 }
+
+it('consulta apertura, cierre ciego y recuento sin descargar el historial del local', async () => {
+  await db.db.exec('begin');
+  try {
+    const countId = crypto.randomUUID();
+    const priorId = crypto.randomUUID();
+    const previousShift = crypto.randomUUID();
+    const insert = async (table: string, data: Record<string, unknown>) =>
+      db.db.query(`insert into public.${table}(id,branch_id,data) values($1,$2,$3)`, [data.id, branch, data]);
+    await insert('counts', { id: countId, at: NOW, cash: 21000, items: { nevera: 1 } });
+    await insert('orders', { id: priorId, shiftId: previousShift, status: 'voided' });
+    const paymentId = crypto.randomUUID();
+    await insert('payments', {
+      id: paymentId,
+      orderId: priorId,
+      shiftId: previousShift,
+      amount: 4500,
+      method: 'transfer',
+      accountId: ids.location,
+    });
+    await insert('transfers', {
+      id: crypto.randomUUID(),
+      to: 'cash:' + ids.shift,
+      amount: 7000,
+      status: 'confirmed',
+      confirmedAt: NOW,
+    });
+    await insert('expenses', {
+      id: crypto.randomUUID(),
+      shiftId: ids.shift,
+      source: 'cash',
+      status: 'approved',
+      amount: 1000,
+      at: NOW,
+    });
+    await insert('stock', {
+      id: crypto.randomUUID(),
+      article: 'cup:00000000-0000-4000-8000-000000000016',
+      quantity: 30,
+      at: NOW,
+      reason: 'open_package',
+    });
+    await db.db.query('update public.orders set data=data || $2::jsonb where id=$1', [
+      orderId,
+      { paidAt: NOW, status: 'paid', paymentTransferFromId: priorId },
+    ]);
+    const shift = async (values: object) =>
+      db.db.query('update public.shifts set data=data || $2::jsonb where id=$1', [ids.shift, values]);
+    const preview = async (path: string, values: object = {}) => {
+      const body = { shiftId: ids.shift, ...values };
+      const next = await read(cashier, path, body);
+      compare(path, next, await read(cashier, path, body, true));
+      expect(next.names).toContain('dexter_branch_shift_preview');
+      return next.result.data;
+    };
+    await shift({ blindOpening: { status: 'recount', countIds: [countId] } });
+    expect((await preview('opening-preview')).cash).toBe(20000);
+    await shift({ blindOpening: null, blindClosing: { status: 'recount', countIds: [countId] } });
+    const blind = await preview('closing-preview', { visible: true, blind: true });
+    expect(blind.recount.cash).toBe(21000);
+    expect(blind.accounts[0].amount).toBe(4500);
+    const visible = await preview('closing-preview', { visible: true });
+    expect(visible.expectedCash).toBe(26000);
+    expect(visible.expectedItems['cup:00000000-0000-4000-8000-000000000016']).toBe(30);
+    await insert('payments', {
+      id: crypto.randomUUID(),
+      orderId: crypto.randomUUID(),
+      shiftId: previousShift,
+      reversesId: paymentId,
+      amount: -4500,
+      method: 'transfer',
+      accountId: ids.location,
+    });
+    expect((await preview('closing-preview', { visible: true, blind: true })).accounts[0].amount).toBe(0);
+    expect(
+      (await read(support, 'closing-preview', { shiftId: ids.shift, visible: true })).result.status,
+    ).toBe(403);
+    await shift({ cashierId: admin.id, deviceId: admin.deviceId });
+    const body = { shiftId: ids.shift };
+    compare(
+      'cierre admin',
+      await read(admin, 'closing-preview', body),
+      await read(admin, 'closing-preview', body, true),
+    );
+  } finally {
+    await db.db.exec('rollback');
+  }
+});
+
+it('limita la vista previa al servidor y conserva la lectura anterior si falta la migración', async () => {
+  const schema = 'public.dexter_branch_shift_preview(uuid,uuid,boolean)';
+  const roles = await db.db.query(
+    `select has_function_privilege('anon',$1,'execute') as anon,
+    has_function_privilege('authenticated',$1,'execute') as logged,
+    has_function_privilege('service_role',$1,'execute') as server`,
+    [schema],
+  );
+  expect(roles.rows).toEqual([{ anon: false, logged: false, server: true }]);
+  const reader = new PgliteSupabase(db.db).backend();
+  expect((await reader.forBranch(crypto.randomUUID()).loadShiftPreview!(ids.shift, true)).shifts).toEqual([]);
+  // Cada petición de PostgREST tiene su propia transacción. El error de función ausente
+  // no debe abortar la lectura de compatibilidad que se hace a continuación.
+  await db.db.exec('alter function ' + schema + ' rename to preview_pendiente');
+  try {
+    const body = { shiftId: ids.shift, visible: true };
+    const fallback = await read(cashier, 'closing-preview', body);
+    expect(fallback.result.status).toBe(200);
+    expect(fallback.result).toEqual((await read(cashier, 'closing-preview', body, true)).result);
+    expect(fallback.names).toContain('dexter_branch_read_state');
+  } finally {
+    await db.db.exec(
+      'alter function public.preview_pendiente(uuid,uuid,boolean) rename to dexter_branch_shift_preview',
+    );
+  }
+});
 
 it('sincroniza al admin en frío con cambios y borrados sin descargar el historial', async () => {
   const base = (await read(admin, 'snapshot')).result.data;

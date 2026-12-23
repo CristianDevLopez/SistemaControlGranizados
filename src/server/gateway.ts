@@ -987,32 +987,32 @@ export function createGateway(options: GatewayOptions) {
           description: preview.description,
         });
       }
-      if (route === 'opening-preview') {
-        const { state } = await store.load();
+      if (route === 'opening-preview' || route === 'closing-preview') {
+        const state = store.loadShiftPreview
+          ? await store.loadShiftPreview(body.shiftId, route === 'closing-preview')
+          : (await store.load({ enrich: false })).state;
         const shift = state.shifts.find((s) => s.id === body.shiftId);
-        assert(
-          shift &&
-            shift.status === 'open' &&
-            isShiftCashier(actor, shift) &&
-            hasPermission(actor, 'shifts') &&
-            shift.blindOpening?.status === 'recount' &&
-            shift.blindOpening.countIds?.length === 1,
-          'Primero presenta el conteo de apertura a ciegas.',
-          'FORBIDDEN',
-        );
-        assert(!shift.blindOpening?.selection, 'Este arqueo se cuenta a ciegas.', 'FORBIDDEN');
-        const balances = stockBalances(state);
-        return json({
-          cash: shift.base,
-          items: Object.fromEntries(
-            shiftCountArticles(state, shift, 'opening').map((a) => [a.id, balances[a.id] ?? 0]),
-          ),
-        });
-      }
-      if (route === 'closing-preview') {
-        const loaded = await store.load();
-        const shift = loaded.state.shifts.find((s) => s.id === body.shiftId);
-        assert(shift && !loaded.state.settings[0].auditId, 'Turno no disponible o arqueo en curso.');
+        if (route === 'opening-preview') {
+          assert(
+            shift &&
+              shift.status === 'open' &&
+              isShiftCashier(actor, shift) &&
+              hasPermission(actor, 'shifts') &&
+              shift.blindOpening?.status === 'recount' &&
+              shift.blindOpening.countIds?.length === 1,
+            'Primero presenta el conteo de apertura a ciegas.',
+            'FORBIDDEN',
+          );
+          assert(!shift.blindOpening?.selection, 'Este arqueo se cuenta a ciegas.', 'FORBIDDEN');
+          const balances = stockBalances(state);
+          return json({
+            cash: shift.base,
+            items: Object.fromEntries(
+              shiftCountArticles(state, shift, 'opening').map((a) => [a.id, balances[a.id] ?? 0]),
+            ),
+          });
+        }
+        assert(shift && !state.settings[0].auditId, 'Turno no disponible o arqueo en curso.');
         assert(
           shift.status === 'open' && hasPermission(actor, 'shifts') && isShiftCashier(actor, shift),
           'Solo el responsable de la caja puede revisar su cierre abierto.',
@@ -1034,13 +1034,11 @@ export function createGateway(options: GatewayOptions) {
             'Completa el conteo de apertura.',
           );
           return json(
-            body.blind === true
-              ? blindClosingPreview(loaded.state, shift)
-              : visibleClosingPreview(loaded.state, shift),
+            body.blind === true ? blindClosingPreview(state, shift) : visibleClosingPreview(state, shift),
           );
         }
         admin();
-        return json(closingPreview(loaded.state, shift.id));
+        return json(closingPreview(state, shift.id));
       }
       if (route === 'quote') {
         await rate(`coupon-quote:${profile.id}`, 20, 60);

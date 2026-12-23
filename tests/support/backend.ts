@@ -180,6 +180,9 @@ export class PgBackend implements Backend {
   async loadQuote(orderId: string, codes: string[]) {
     return this.reader().loadQuote!(orderId, codes);
   }
+  async loadShiftPreview(shiftId: unknown, closing: boolean) {
+    return this.reader().loadShiftPreview!(shiftId, closing);
+  }
   async loadSync(since: number) {
     return (
       await this.db.query<any>('select public.dexter_branch_read_sync($1,$2) as value', [
