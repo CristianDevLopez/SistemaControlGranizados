@@ -107,6 +107,24 @@ describe('V6 raw backend cache', () => {
     expect(fake.calls.filter((call) => call === 'dexter_branch_read_delta')).toHaveLength(1);
   });
 
+  it('aísla lecturas simultáneas, deltas y filas del llamador después de confirmar', async () => {
+    const fake = new FakeSupabase(['a']);
+    const store = backend(fake, 'a');
+    const [first, second] = await Promise.all([store.load(), store.load({ enrich: false })]);
+    first.state.flavors[0].name = 'editado';
+    expect(second.state.flavors[0].name).toBe('a');
+    second.state.settings[0].version = 999;
+    const changes = structuredClone(first.state.flavors);
+    await store.commit(1, { type: 'v4' } as never, { flavors: changes }, { ok: true } as never);
+    changes[0].name = 'posterior';
+    const next = await store.loadSync(1);
+    expect(next.state.flavors[0].name).toBe('editado');
+    expect(next.state.settings[0].version).not.toBe(999);
+    next.state.flavors[0].name = 'otro';
+    expect((await store.load()).state.flavors[0].name).toBe('editado');
+    expect(fake.calls.filter((rpc) => rpc === 'dexter_branch_read_state')).toHaveLength(1);
+  });
+
   it('shares only the same local cache across forBranch wrappers', async () => {
     const fake = new FakeSupabase(['a', 'b']);
     const root = new SupabaseBackend(fake as never, (() => fake) as never);

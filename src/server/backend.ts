@@ -47,6 +47,7 @@ export interface Backend {
   /** Solo para la respuesta incremental de un administrador. No es una copia completa del local. */
   loadAdminDelta?(since: number, observedRevision: number): Promise<SyncRead | undefined>;
   loadQuote?(orderId: string, codes: string[]): Promise<RawSnapshot>;
+  loadShiftPreview?(shiftId: unknown, closing: boolean): Promise<State>;
   loadStaffSnapshot?(): Promise<RawSnapshot>;
   loadHistory?(
     before?: number,
@@ -407,6 +408,18 @@ export class SupabaseBackend implements Backend {
   }
   async revision() {
     return (await this.security('revision')).revision as number;
+  }
+  async loadShiftPreview(shiftId: unknown, closing: boolean) {
+    if (!isStoredId(shiftId)) return counterState({});
+    if (this.branchId && !this.hasWarmFullSnapshot()) {
+      const result = await this.client.rpc('dexter_branch_shift_preview', {
+        p_branch: this.branchId,
+        p_shift: shiftId,
+        p_closing: closing,
+      });
+      if (result.error?.code !== 'PGRST202') return counterState(checked(result) as StateChanges);
+    }
+    return (await this.load({ enrich: false })).state;
   }
   async loadQuote(orderId: string, codes: string[]) {
     if (!this.branchId || this.hasWarmFullSnapshot()) return this.load({ enrich: false });

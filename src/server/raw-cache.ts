@@ -13,9 +13,9 @@ export const RAW_CACHE_TTL_MS = 60_000;
 
 const copy = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
 
-/** Applies only persisted collection rows. Media/status projections stay outside this cache. */
+/** Las filas internas son de solo lectura. Las colecciones intactas se comparten entre revisiones. */
 export function applyRawDelta(snapshot: RawSnapshot, delta: RawDelta): RawSnapshot {
-  const state = copy(snapshot.state);
+  const state = { ...snapshot.state };
   for (const collection of COLLECTIONS) {
     const incoming = delta.changes?.[collection] ?? [];
     const deleted = new Set(
@@ -24,7 +24,8 @@ export function applyRawDelta(snapshot: RawSnapshot, delta: RawDelta): RawSnapsh
     if (!incoming.length && !deleted.size) continue;
     const rows = new Map((state[collection] ?? []).map((row) => [row.id, row]));
     for (const id of deleted) rows.delete(id);
-    for (const row of incoming) {
+    // Un commit puede reutilizar objetos del llamador. Aislar solo las filas que ingresan.
+    for (const row of copy(incoming)) {
       if (!row || typeof row !== 'object' || typeof (row as { id?: unknown }).id !== 'string') continue;
       rows.set((row as { id: string }).id, row as never);
     }
@@ -61,7 +62,11 @@ export type RawCacheEntry = {
   inflight?: Promise<RawSnapshot>;
 };
 
-/** Process-local, branch-keyed cache. It never caches profiles, permissions or projections. */
+/**
+ * Caché privada por proceso y local. Nunca guarda perfiles, permisos ni proyecciones.
+ * El backend le entrega las respuestas de la base y copia el estado al exponerlo en
+ * load, enrich o enrichChanged. No modificar los resultados de peek ni de resolve.
+ */
 export class RawCacheStore {
   private readonly entries = new Map<string, RawCacheEntry>();
   private readonly generations = new Map<string, number>();
@@ -85,7 +90,7 @@ export class RawCacheStore {
     }
     const now = Date.now();
     this.entries.set(key, {
-      snapshot: copy(snapshot),
+      snapshot,
       loadedAt: now,
       touchedAt: now,
       generation: this.generations.get(key) ?? current.generation,
@@ -101,10 +106,10 @@ export class RawCacheStore {
     const promise = loader(current?.snapshot).then((snapshot) => {
       if ((this.generations.get(key) ?? 0) === generation) {
         const now = Date.now();
-        this.entries.set(key, { snapshot: copy(snapshot), loadedAt: now, touchedAt: now, generation });
+        this.entries.set(key, { snapshot, loadedAt: now, touchedAt: now, generation });
         this.evict(key);
       }
-      return copy(snapshot);
+      return snapshot;
     });
     this.entries.set(key, {
       ...(current ?? { loadedAt: 0, touchedAt: Date.now(), generation }),
