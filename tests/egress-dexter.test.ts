@@ -71,8 +71,9 @@ function compare(
   expect(next.result.status).toBe(200);
   expect(next.result).toEqual(prior.result);
   if (process.env.DEXTER_MEASURE) console.log(label, { before: prior.bytes, after: next.bytes });
-  expect(prior.names).toContain('dexter_branch_read_state');
+  expect(prior.names).toContain('dexter_branch_read_state_packed');
   expect(next.names).not.toContain('dexter_branch_read_state');
+  expect(next.names).not.toContain('dexter_branch_read_state_packed');
   expect(next.bytes).toBeLessThan(prior.bytes / 10);
 }
 
@@ -183,7 +184,7 @@ it('limita la vista previa al servidor y conserva la lectura anterior si falta l
     const fallback = await read(cashier, 'closing-preview', body);
     expect(fallback.result.status).toBe(200);
     expect(fallback.result).toEqual((await read(cashier, 'closing-preview', body, true)).result);
-    expect(fallback.names).toContain('dexter_branch_read_state');
+    expect(fallback.names).toContain('dexter_branch_read_state_packed');
   } finally {
     await db.db.exec(
       'alter function public.preview_pendiente(uuid,uuid,boolean) rename to dexter_branch_shift_preview',
@@ -303,7 +304,7 @@ it('oculta el borrador ajeno y mantiene el historial completo fuera del delta', 
     expect(delta?.state.orders[0].id).toBe(orderId);
     expect(delta?.state.audit).toHaveLength(0);
     expect((await reader.load()).state.audit.length).toBeGreaterThanOrEqual(1000);
-    expect(client.reads().names).toContain('dexter_branch_read_state');
+    expect(client.reads().names).toContain('dexter_branch_read_state_packed');
   } finally {
     await db.db.exec('rollback');
   }
@@ -319,7 +320,7 @@ it('una corrección con crédito conserva el contexto del pago anterior', async 
     const request = { orderId, codes: [] };
     const next = await read(cashier, 'quote', request);
     expect(next.result).toEqual((await read(cashier, 'quote', request, true)).result);
-    expect(next.names).toContain('dexter_branch_read_state');
+    expect(next.names).toContain('dexter_branch_read_state_packed');
   } finally {
     await db.db.exec('rollback');
   }

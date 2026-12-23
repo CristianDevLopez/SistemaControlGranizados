@@ -13,6 +13,7 @@ const db = await PgBackend.create();
 const bytes = (data: unknown) => Buffer.byteLength(JSON.stringify(data));
 const queries: Record<string, string[]> = {
   dexter_branch_read_state: ['p_branch'],
+  dexter_branch_read_state_packed: ['p_branch', 'p_history'],
   dexter_branch_read_staff_view: ['p_branch', 'p_bootstrap'],
   dexter_branch_read_counter: ['p_branch', 'p_scope'],
   dexter_branch_read_checkout: ['p_branch', 'p_scope'],

@@ -431,7 +431,11 @@ describe('las reglas de acceso no cambian', () => {
 
 describe('fotos y costo de mermas', () => {
   it('las rutas de fotos leen solo la foto pedida y conservan sus permisos', async () => {
-    const heavy = ['dexter_branch_read_state', 'dexter_branch_security:media_list'];
+    const heavy = [
+      'dexter_branch_read_state',
+      'dexter_branch_read_state_packed',
+      'dexter_branch_security:media_list',
+    ];
     const photo = crypto.randomUUID();
     await call(cashier, 'commands', {
       body: {
@@ -577,7 +581,8 @@ it('sin las funciones nuevas el gateway vuelve a las lecturas anteriores', async
   try {
     await legacy.db.exec(
       `drop function public.dexter_branch_profile(uuid,uuid); drop function public.dexter_branch_media(uuid,uuid[]);
-       drop function public.dexter_branch_attachment(uuid,uuid);`,
+       drop function public.dexter_branch_attachment(uuid,uuid);
+       drop function public.dexter_branch_read_state_packed(uuid,jsonb);`,
     );
     const fallback = new PgliteSupabase(legacy.db);
     const legacyBranch = (await legacy.platform(admin.id, 'access')).legacyBranchId;
