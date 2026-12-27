@@ -282,10 +282,16 @@ function orderCandy(state: State, order?: Order) {
   }
   return result;
 }
-export function applyV4OrderCandy(before: State, ctx: V4Context) {
+function indexOrders(state: State) {
+  const orders = new Map<string, Order>();
+  for (const order of state.orders) if (!orders.has(order.id)) orders.set(order.id, order);
+  return orders;
+}
+
+export function applyV4OrderCandy(before: State, ctx: V4Context, previousOrders = indexOrders(before)) {
   const { state, command, at } = ctx;
   for (const order of state.orders) {
-    const old = before.orders.find((o) => o.id === order.id);
+    const old = previousOrders.get(order.id);
     if (JSON.stringify(old) === JSON.stringify(order)) continue;
     for (const line of order.lines)
       if (line.delivered || order.status === 'paid')
@@ -364,7 +370,8 @@ export function finishV4(before: State, state: State, command: Command, actor: A
       };
     }
   }
-  if (!staged?.turnCorrection) applyV4OrderCandy(before, ctx);
+  const previousOrders = indexOrders(before);
+  if (!staged?.turnCorrection) applyV4OrderCandy(before, ctx, previousOrders);
   if (
     JSON.stringify(before.shipments) !== JSON.stringify(state.shipments) ||
     JSON.stringify(before.expenses.map((expense) => expense.status)) !==
@@ -400,10 +407,7 @@ export function finishV4(before: State, state: State, command: Command, actor: A
       );
   }
   for (const order of state.orders.filter(
-    (o) =>
-      o.status === 'voided' &&
-      o.resolvedAt === at &&
-      before.orders.find((old) => old.id === o.id)?.status !== 'voided',
+    (o) => o.status === 'voided' && o.resolvedAt === at && previousOrders.get(o.id)?.status !== 'voided',
   )) {
     const shift = state.shifts.find((s) => s.id === order.shiftId && s.status === 'closed');
     const count = state.counts.find((c) => c.id === (shift?.closingReview?.countId ?? shift?.closingCountId));
@@ -590,9 +594,7 @@ export function finishV4(before: State, state: State, command: Command, actor: A
       );
   }
   for (const order of state.orders.filter(
-    (o) =>
-      o.status === 'unpaid_incident' &&
-      before.orders.find((old) => old.id === o.id)?.status !== 'unpaid_incident',
+    (o) => o.status === 'unpaid_incident' && previousOrders.get(o.id)?.status !== 'unpaid_incident',
   ))
     addMerma(ctx, {
       type: 'Cierre',
