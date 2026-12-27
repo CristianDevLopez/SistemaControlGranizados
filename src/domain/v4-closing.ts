@@ -38,8 +38,25 @@ import { isConsumableSupply } from './supplies.ts';
 import { currentPayments, paymentMethod } from './payment-methods.ts';
 import { coverTurnShortage, resolvePackageLoss } from './mermas.ts';
 
-function restoreState(target: State, snapshot: State) {
-  Object.assign(target, structuredClone(snapshot));
+function applyLateDamage(state: State, shiftId: string, cutoff: string, expected: Record<string, number>) {
+  const damageIds = new Set(
+    state.requests.filter((r) => r.type === 'damage' && r.referenceId === shiftId).map((r) => r.id),
+  );
+  if (!damageIds.size) return;
+  // Una referencia repetida conserva la primera recepción, igual que la búsqueda original.
+  const received = new Map<string, string>();
+  for (const { eventId, receivedAt } of state.audit)
+    if (!received.has(eventId)) received.set(eventId, receivedAt);
+  for (const movement of state.stock) {
+    if (
+      movement.reason !== 'approved_damage' ||
+      !damageIds.has(movement.referenceId) ||
+      !Object.hasOwn(expected, movement.article)
+    )
+      continue;
+    const receivedAt = received.get(movement.eventId);
+    if (receivedAt && receivedAt > cutoff) expected[movement.article] += movement.quantity;
+  }
 }
 
 export function closingProposal(ctx: V4Context) {
@@ -94,21 +111,7 @@ export function closingProposal(ctx: V4Context) {
     adjust: p.adjust !== false,
     ...(staged?.stagedCommand ? { stagedCommand: structuredClone(staged.stagedCommand) } : {}),
   };
-  const cutoff = employee.receivedAt ?? employee.at;
-  for (const movement of state.stock) {
-    const audit = state.audit.find((a) => a.eventId === movement.eventId);
-    const damage = state.requests.find(
-      (r) => r.id === movement.referenceId && r.type === 'damage' && r.referenceId === shift.id,
-    );
-    if (
-      damage &&
-      movement.reason === 'approved_damage' &&
-      audit &&
-      audit.receivedAt > cutoff &&
-      Object.hasOwn(proposal.expected.items, movement.article)
-    )
-      proposal.expected.items[movement.article] += movement.quantity;
-  }
+  applyLateDamage(state, shift.id, employee.receivedAt ?? employee.at, proposal.expected.items);
   const oldStock = new Set(state.stock.map((m) => m.id)),
     oldOrders = new Set(state.orders.map((o) => o.id)),
     oldPayments = new Set(state.payments.map((x) => x.id));
@@ -192,7 +195,8 @@ export function closingProposal(ctx: V4Context) {
   if (mustStage) {
     proposal.stagedCommand = structuredClone(command);
     assert(originalState, 'No se pudo preparar la propuesta de cierre.');
-    restoreState(state, originalState);
+    // La copia es privada de esta propuesta y solo se restaura una vez.
+    Object.assign(state, originalState);
     const restoredShift = state.shifts.find((s) => s.id === p.shiftId);
     assert(restoredShift, 'Turno no disponible.');
     restoredShift.v4Reviews = [...(restoredShift.v4Reviews ?? []), proposal];

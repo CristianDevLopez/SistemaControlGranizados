@@ -4,7 +4,7 @@ import { createGateway } from '../src/server/gateway.ts';
 import { closingPreview, visibleClosingArticles, visibleClosingPreview } from '../src/domain/engine.ts';
 import { currentPayments } from '../src/domain/payment-methods.ts';
 import { admin, cashier, cmd, ids, NOW, other } from './support/fixture.ts';
-import type { Actor, CommandType } from '../src/domain/types.ts';
+import type { Actor, Command, CommandType } from '../src/domain/types.ts';
 
 // Hueco 1 por API y PostgreSQL: cambiar efectivo a transferencia en la revisión del cierre queda pendiente,
 // otro admin lo aprueba y se guarda sin modificar el pago original (los pagos son inmutables).
@@ -20,8 +20,7 @@ afterAll(async () => {
   await db?.db.close();
 });
 
-async function send(type: CommandType, payload: Record<string, unknown>, actor: Actor = cashier) {
-  const command = { ...cmd(type, payload, actor, { shiftId: ids.shift }), branchId };
+async function send(command: Command, actor: Actor) {
   const response = await gateway(
     new Request('http://localhost/dexter/commands', {
       method: 'POST',
@@ -32,7 +31,7 @@ async function send(type: CommandType, payload: Record<string, unknown>, actor: 
         'x-device-token': 'test-device-token',
         'x-branch-id': branchId,
       },
-      body: JSON.stringify({ commands: [command] }),
+      body: JSON.stringify({ commands: [{ ...command, branchId }] }),
     }),
   );
   expect(response.status).toBe(200);
@@ -40,7 +39,7 @@ async function send(type: CommandType, payload: Record<string, unknown>, actor: 
 }
 
 async function accepted(type: CommandType, payload: Record<string, unknown>, actor: Actor = cashier) {
-  const result = await send(type, payload, actor);
+  const result = await send(cmd(type, payload, actor), actor);
   expect(result, JSON.stringify(result)).toMatchObject({ status: 'accepted' });
   return result;
 }
@@ -87,7 +86,7 @@ it('cambiar efectivo a transferencia en la revisión del cierre se aprueba y se 
   expect(state.shifts[0]).toMatchObject({ status: 'closed', closingReview: { status: 'pending' } });
 
   // Un admin propone el cambio; queda pendiente y nada se guarda todavía.
-  const proposal = await accepted(
+  const command = cmd(
     'v4',
     {
       action: 'closing_proposal',
@@ -107,8 +106,13 @@ it('cambiar efectivo a transferencia en la revisión del cierre se aprueba y se 
     },
     other,
   );
+  const proposal = await send(command, other);
+  expect(proposal.status).toBe('accepted');
   expect(proposal.message).toBe('Enviado a otro admin. El cierre se confirma cuando lo apruebe.');
+  // Si el equipo pierde la respuesta, la cola reenvía el mismo comando.
+  expect(await send(command, other)).toEqual(proposal);
   state = (await db.load()).state;
+  expect(state.shifts[0].v4Reviews).toHaveLength(1);
   expect(state.payments.filter((payment) => payment.orderId === orderId)).toEqual([original]);
 
   // Otro admin lo aprueba y PostgreSQL lo guarda.

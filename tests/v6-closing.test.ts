@@ -1,5 +1,6 @@
-import { order } from './support/fixture.ts';
+import { cmd, order } from './support/fixture.ts';
 import { cashExpected } from '../src/domain/engine.ts';
+import { closingProposal } from '../src/domain/v4-closing.ts';
 import { expect, it } from 'vitest';
 import { fixture, ids, run, admin, other, cashier, NOW } from './support/fixture.ts';
 
@@ -42,6 +43,115 @@ function closedWithCount(items: number, expected: number) {
   state.shifts[0].closingCountId = countId;
   return state;
 }
+
+it('solo descuenta daños del turno recibidos después del conteo y conserva la primera auditoría', () => {
+  const state = closedWithCount(7, 10);
+  const cutoff = '2026-10-23T16:01:00.000Z';
+  const later = '2026-10-23T16:02:00.000Z';
+  state.counts[0].receivedAt = cutoff;
+  const damage = {
+    id: 'damage',
+    type: 'damage' as const,
+    status: 'approved' as const,
+    by: cashier.id,
+    at: NOW,
+    referenceId: ids.shift,
+    notes: 'Daño',
+  };
+  state.requests = [
+    damage,
+    { ...damage, id: 'other', referenceId: 'other-shift' },
+    { ...damage, id: 'void', type: 'void' },
+  ];
+  const audit = {
+    id: 'a',
+    eventId: 'late',
+    receivedAt: later,
+    at: NOW,
+    by: admin.id,
+    deviceId: ids.device,
+    action: 'review',
+    detail: '',
+  };
+  state.audit = [
+    audit,
+    { ...audit, id: 'b', eventId: 'at-cutoff', receivedAt: cutoff },
+    { ...audit, id: 'c', eventId: 'at-cutoff' },
+    { ...audit, id: 'd', eventId: 'early', receivedAt: NOW },
+  ];
+  const move = {
+    ...state.stock[0],
+    reason: 'approved_damage',
+    referenceId: damage.id,
+    eventId: 'late',
+    quantity: -1,
+  };
+  state.stock.push(
+    ...[
+      {},
+      { quantity: -2 },
+      { article: 'unknown' },
+      { reason: 'sale' },
+      { referenceId: 'other' },
+      { referenceId: 'void' },
+      { eventId: 'missing' },
+      { eventId: 'early' },
+      { eventId: 'at-cutoff' },
+    ].map((changes, i) => ({ ...move, ...changes, id: 'movement-' + i })),
+  );
+  const payload = { action: 'closing_proposal', shiftId: ids.shift, notes: 'Revisión de daños' };
+  const review = run(state, 'v4', payload, admin).state.shifts[0].v4Reviews![0];
+  expect(review.expected.items).toEqual({ [sealed]: 7 });
+  expect(review.count.differences).toEqual({ [sealed]: 0 });
+  expect(state.counts[0].expectedItems).toEqual({ [sealed]: 10 });
+  const expectedPreview = { ...review.expected, items: { [sealed]: 10 } };
+  expect(() => run(state, 'v4', { ...payload, expectedPreview }, admin)).toThrow(/El cierre cambió/);
+});
+
+it('revisa los daños sin volver a recorrer la auditoría por cada movimiento', () => {
+  const state = closedWithCount(10, 10);
+  let reads = 0;
+  state.audit = Array.from({ length: 200 }, (_, i) => ({
+    id: 'audit-' + i,
+    get eventId() {
+      reads++;
+      return 'event-' + i;
+    },
+    by: admin.id,
+    deviceId: ids.device,
+    at: NOW,
+    receivedAt: NOW,
+    action: 'review',
+    detail: '',
+  }));
+  state.requests = [
+    {
+      id: 'damage',
+      type: 'damage',
+      status: 'approved',
+      by: cashier.id,
+      at: NOW,
+      referenceId: ids.shift,
+      notes: 'Daño',
+    },
+  ];
+  state.stock = state.audit.map((_, i) => ({
+    ...state.stock[0],
+    id: 'stock-' + i,
+    reason: 'approved_damage',
+    referenceId: 'damage',
+    quantity: -1,
+    eventId: 'event-' + i,
+  }));
+  const command = cmd(
+    'v4',
+    { action: 'closing_proposal', shiftId: ids.shift, notes: 'Cierre del turno' },
+    admin,
+  );
+  closingProposal({ state, command, actor: admin, at: NOW });
+  expect(state.shifts[0].v4Reviews![0].expected.items[sealed]).toBe(10);
+  expect(reads).toBeLessThanOrEqual(4 * state.audit.length);
+});
 
 it.each(['open', 'provisional'] as const)(
   'distingue el cierre sin enviar (%s) de la revisión propia',
