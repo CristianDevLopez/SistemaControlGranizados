@@ -48,6 +48,7 @@ import {
   servedCupLoss,
   unmeasuredServedComponents,
   v4Move,
+  countMermas,
 } from './v4-runtime.ts';
 import { candies, componentCost, expenseCategories, verificationText } from './v4-catalog.ts';
 import { COOLER_SIZE_ID, initialState } from './initial.ts';
@@ -339,6 +340,37 @@ export function compensatedInventory(state: State, count: Count, article: string
   );
 }
 
+/** Lo que un daño saca del inventario: el detalle del reporte, o el artículo del formulario anterior. */
+export function damageComponents(request: Request): Record<string, number> {
+  if (request.reportedLoss) return request.reportedLoss.components;
+  return request.article && request.quantity ? { [request.article]: request.quantity } : {};
+}
+
+/**
+ * Principio 3: lo pendiente explica, nunca bloquea. Los daños que siguen pendientes se descuentan
+ * de lo esperado al contar. Si se aprueban no cambia nada (el inventario baja al aprobar); si se
+ * rechazan, lo que falta pasa a merma del turno que los reportó.
+ */
+export function pendingDamage(state: State, articles: Iterable<string>) {
+  const keys = new Set(articles);
+  const result: Record<ID, Record<string, number>> = {};
+  for (const request of state.requests) {
+    if (request.type !== 'damage' || request.status !== 'pending') continue;
+    const parts = Object.fromEntries(
+      Object.entries(damageComponents(request)).filter(([article, n]) => keys.has(article) && n > 0),
+    );
+    if (Object.keys(parts).length) result[request.id] = parts;
+  }
+  return result;
+}
+
+export function damageTotals(damages: Record<ID, Record<string, number>>) {
+  const result: Record<string, number> = {};
+  for (const parts of Object.values(damages))
+    for (const [article, n] of Object.entries(parts)) result[article] = (result[article] ?? 0) + n;
+  return result;
+}
+
 export function shiftCountArticles(state: State, shift: Shift, kind: 'opening' | 'closing') {
   const depth = shift.blindOpening?.depth;
   const physical = withoutRetiredArticles(state, physicalArticles(state));
@@ -475,7 +507,9 @@ export function closingPreview(state: State, shiftId: ID, original?: Count): Clo
       )
     : Object.fromEntries(countArticles(state, 'closing', shift).map((a) => [a.id, balances[a.id] ?? 0]));
   if (liveInventory) {
-    for (const key of Object.keys(expectedItems)) expectedItems[key] = balances[key] ?? 0;
+    const pending = damageTotals(pendingDamage(state, Object.keys(expectedItems)));
+    for (const key of Object.keys(expectedItems))
+      expectedItems[key] = (balances[key] ?? 0) - (pending[key] ?? 0);
   } else if (original) {
     const included = new Set(original.stockEventIds ?? []);
     const eventTimes = new Map(state.audit.map((a) => [a.eventId, a.receivedAt]));
@@ -510,8 +544,10 @@ export function closingPreview(state: State, shiftId: ID, original?: Count): Clo
         priorShift &&
         priorShift.id !== shiftId &&
         previousShifts.has(priorShift.id);
+      // Un daño que el conteo ya dio por explicado no se descuenta otra vez al aprobarlo.
       const damage =
-        movement.reason === 'approved_damage' &&
+        ['approved_damage', 'reported_loss'].includes(movement.reason) &&
+        !original.explainedDamage?.[movement.referenceId] &&
         state.requests.some((r) => r.id === movement.referenceId && r.at <= original.at);
       const openingCorrection =
         ['open_package', 'opening_correction'].includes(movement.reason) &&
@@ -622,7 +658,22 @@ export function visibleClosingPreview(state: State, shift: Shift): VisibleClosin
   const expectedCash = cashExpected(state, shift.id) - pending;
   const methods = closingPaymentMethods(state, shift.id);
   const list = visibleClosingArticles(state, shift);
-  const expectedItems = Object.fromEntries(list.map(({ id }) => [id, balances[id] ?? 0]));
+  const pendingByRequest = pendingDamage(
+    state,
+    list.map(({ id }) => id),
+  );
+  const pendingDamaged = damageTotals(pendingByRequest);
+  // Los pendientes de este turno se ven como daño; los de turnos anteriores ya faltaban al abrir.
+  const ownPending = damageTotals(
+    Object.fromEntries(
+      Object.entries(pendingByRequest).filter(
+        ([requestId]) => state.requests.find((r) => r.id === requestId)?.referenceId === shift.id,
+      ),
+    ),
+  );
+  const expectedItems = Object.fromEntries(
+    list.map(({ id }) => [id, (balances[id] ?? 0) - (pendingDamaged[id] ?? 0)]),
+  );
   const moneyLabel = (amount: number) => '$' + amount.toLocaleString('es-CO');
   return {
     expectedCash,
@@ -641,7 +692,8 @@ export function visibleClosingPreview(state: State, shift: Shift): VisibleClosin
       list
         .filter(({ id }) => id.startsWith('cup:'))
         .map(({ id }) => {
-          const initial = stockBalances(state, cutoff)[id] ?? 0;
+          const initial =
+            (stockBalances(state, cutoff)[id] ?? 0) - (pendingDamaged[id] ?? 0) + (ownPending[id] ?? 0);
           const added = packages
             .filter((item) => item.sizeId === id.slice(4))
             .reduce((sum, item) => sum + item.units, 0);
@@ -649,9 +701,13 @@ export function visibleClosingPreview(state: State, shift: Shift): VisibleClosin
           const sold = -entries
             .filter((item) => orders.has(item.referenceId))
             .reduce((sum, item) => sum + item.quantity, 0);
-          const damage = -entries
-            .filter((item) => item.at >= cutoff && item.reason === 'approved_damage')
-            .reduce((sum, item) => sum + item.quantity, 0);
+          // Los daños pendientes del turno también son daño: el conteo ya los da por explicados.
+          const damage =
+            -entries
+              .filter(
+                (item) => item.at >= cutoff && ['approved_damage', 'reported_loss'].includes(item.reason),
+              )
+              .reduce((sum, item) => sum + item.quantity, 0) + (ownPending[id] ?? 0);
           return [
             id,
             {
@@ -1473,6 +1529,14 @@ function applyCommandCore(
     cutoffAt?: string,
   ) => {
     const balances = stockBalances(state, cutoffAt);
+    const explainedDamage =
+      kind === 'opening' || kind === 'closing'
+        ? pendingDamage(
+            state,
+            list.map((x) => x.id),
+          )
+        : {};
+    const explained = damageTotals(explainedDamage);
     const items: Record<string, number> = {};
     const expectedItems: Record<string, number> = {};
     const differences: Record<string, number> = {};
@@ -1483,7 +1547,7 @@ function applyCommandCore(
         'Los conteos físicos deben ser enteros.',
       );
       items[key] = counted;
-      expectedItems[key] = balances[key] ?? 0;
+      expectedItems[key] = (balances[key] ?? 0) - (explained[key] ?? 0);
       differences[key] = counted - expectedItems[key];
     }
     const cash = expectedCash === undefined ? undefined : money(p.cash, 'Efectivo contado', true);
@@ -1503,6 +1567,7 @@ function applyCommandCore(
       items,
       expectedItems,
       differences,
+      ...(Object.keys(explainedDamage).length && { explainedDamage }),
       itemLabels: Object.fromEntries(list.map((x) => [x.id, x.name])),
       notes: '',
     };
@@ -3161,9 +3226,21 @@ function applyCommandCore(
       );
       const skipped = kind === 'opening' && p.skip === true;
       assert(!skipped || settings.skipOpeningCount, 'El conteo de apertura no se puede omitir.');
-      const balances = (!openingAudit && auditRequest?.expectedItems) || stockBalances(state),
+      const rawBalances = (!openingAudit && auditRequest?.expectedItems) || stockBalances(state),
         items: Record<string, number> = {},
         list = countArticles(state, kind, shift);
+      // Principio 3: los daños pendientes cuentan como explicados (ver pendingDamage).
+      const explainedDamage =
+        recordedKind === 'opening' || recordedKind === 'closing'
+          ? pendingDamage(
+              state,
+              list.map((x) => x.id),
+            )
+          : {};
+      const explained = damageTotals(explainedDamage);
+      const balances = Object.fromEntries(
+        Object.entries(rawBalances).map(([key, n]) => [key, n - (explained[key] ?? 0)]),
+      );
       for (const article of list) {
         if (skipped) continue;
         const value = (p.items ?? {})[article.id];
@@ -3223,6 +3300,7 @@ function applyCommandCore(
         expectedItems: Object.fromEntries(Object.keys(items).map((k) => [k, balances[k] ?? 0])),
         difference: counted === undefined || expected === undefined ? undefined : counted - expected,
         differences: Object.fromEntries(Object.keys(items).map((k) => [k, items[k] - (balances[k] ?? 0)])),
+        ...(Object.keys(explainedDamage).length && { explainedDamage }),
         notes: String(p.notes ?? '').slice(0, 1500),
         checklist,
       };
@@ -4823,6 +4901,29 @@ function applyCommandCore(
             movement(article, -n, 'reported_loss', request.id, article, receivedAt);
       } else if (request.type === 'damage' && p.approve === true)
         movement(request.article!, -request.quantity!, 'approved_damage', request.id);
+      if (request.type === 'damage' && p.approve !== true) {
+        // Un conteo ya lo dio por explicado: al rechazarlo, lo que falta sale del inventario y pasa
+        // a merma del turno que lo reportó, una sola vez y aquí mismo.
+        const explaining = state.counts.filter((c) => !c.revisesId && c.explainedDamage?.[request.id]);
+        const count =
+          explaining.find((c) => c.kind === 'closing' && c.shiftId === request.referenceId) ?? explaining[0];
+        if (count) {
+          const parts = count.explainedDamage![request.id];
+          for (const [article, n] of Object.entries(parts))
+            movement(article, -n, 'rejected_damage', request.id, article, receivedAt);
+          countMermas(
+            { state, command, actor, at: receivedAt },
+            {
+              ...count,
+              shiftId: request.referenceId ?? count.shiftId,
+              cash: undefined,
+              difference: undefined,
+              differences: Object.fromEntries(Object.entries(parts).map(([article, n]) => [article, -n])),
+            },
+            request.id,
+          );
+        }
+      }
       if (request.type === 'courtesy_excess')
         assert(request.by !== actor.id, 'Otra persona debe autorizar el exceso de cortesías.');
       if (request.type === 'sync') {
