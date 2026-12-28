@@ -14,12 +14,14 @@ import {
   publishedWeek,
   rangeLabel,
   reasonLimit,
+  shiftAmounts,
   shiftSpan,
   shiftTemplate,
   templateSlot,
   timeLabel,
   weekDates,
   weekdayIndex,
+  weekNeighbors,
   type DraftDay,
   type ShiftKind,
 } from '../domain/payroll-plan.ts';
@@ -142,7 +144,9 @@ export function PayrollPlanner() {
   const dirty =
     JSON.stringify(days) !== JSON.stringify(base) ||
     (!published && days.some((day) => day.shifts.length || day.closed));
-  const stale = !!draft && draft.baseVersion !== (published?.version ?? 0);
+  /** Versión publicada sobre la que se empezó el borrador: si otro admin publica después, no se pisa. */
+  const baseVersion = draft?.baseVersion ?? published?.version ?? 0;
+  const stale = !!draft && baseVersion !== (published?.version ?? 0);
   const changedDays = published
     ? days.filter((day, index) => JSON.stringify(day) !== JSON.stringify(base[index])).length
     : 0;
@@ -150,7 +154,16 @@ export function PayrollPlanner() {
     payroll.colors ?? {},
     days.flatMap((day) => day.shifts.map((shift) => shift.personId)).filter(Boolean),
   );
-  const warnings = planWarnings(days, names);
+  const warnings = planWarnings(days, names, weekNeighbors(payroll, week));
+  const priced = (day: DraftDay) =>
+    day.closed
+      ? []
+      : shiftAmounts(
+          day.date,
+          day.shifts,
+          template,
+          published?.days.find((item) => item.date === day.date),
+        );
   const blocked = warnings.some((warning) => warning.blocking);
 
   function legacyDraft(): DraftDay[] {
@@ -171,7 +184,7 @@ export function PayrollPlanner() {
     const next = structuredClone(days);
     change(next);
     if (label) setUndo({ week, draft, text: label });
-    setDrafts((current) => ({ ...current, [week]: { days: next, baseVersion: published?.version ?? 0 } }));
+    setDrafts((current) => ({ ...current, [week]: { days: next, baseVersion } }));
   }
   function discard() {
     setUndo({ week, draft, text: 'Se descartaron los cambios.' });
@@ -257,7 +270,7 @@ export function PayrollPlanner() {
       const input = {
         action: 'publish_week',
         week,
-        version: published?.version ?? 0,
+        version: baseVersion,
         days: days.map((day) => ({
           ...day,
           reason: day.reason.trim(),
@@ -288,13 +301,15 @@ export function PayrollPlanner() {
     .map((person) => {
       let count = 0;
       let amount = 0;
-      for (const day of days)
+      for (const day of days) {
+        const amounts = priced(day);
         if (!day.closed)
-          for (const shift of day.shifts)
-            if (shift.personId === person.id) {
-              count++;
-              amount += templateSlot(template, shift.kind, day.date).amount;
-            }
+          day.shifts.forEach((shift, index) => {
+            if (shift.personId !== person.id) return;
+            count++;
+            amount += amounts[index];
+          });
+      }
       return { ...person, count, amount };
     })
     .filter((person) => person.active || person.count);
@@ -364,8 +379,11 @@ export function PayrollPlanner() {
         )}
         {stale && (
           <p className="notice warning">
-            Otro administrador publicó esta semana mientras tenías cambios sin publicar. Descártalos para ver
-            lo publicado.
+            Otro administrador publicó esta semana mientras tenías cambios sin publicar. Para no borrar lo que
+            publicó, descarta tus cambios y vuelve a hacerlos sobre lo publicado.{' '}
+            <button className="text-button strong" onClick={discard}>
+              Descartar mis cambios
+            </button>
           </p>
         )}
         {undo?.week === week && (
@@ -607,7 +625,7 @@ export function PayrollPlanner() {
                     ))}
                     <div className="plan-shift-end">
                       <span>
-                        Vale <strong>{money(templateSlot(template, shift.kind, editing.date).amount)}</strong>
+                        Vale <strong>{money(priced(editing)[index] ?? 0)}</strong>
                       </span>
                       <button
                         className="button secondary small"

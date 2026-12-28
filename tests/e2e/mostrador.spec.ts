@@ -257,12 +257,7 @@ test('la caja avisa cuando se acaban los vasos y registra un paquete en un toque
   expect(after.state.stock).toEqual([]);
 });
 
-test('Nómina publica la semana por turnos y Mi horario muestra solo lo propio, sin valores', async ({
-  page,
-  browser,
-}) => {
-  await enter(page, true);
-  await nav(page, 'Nómina');
+async function publishMonday(page: Page) {
   const days = page.locator('.plan-day');
   await expect(days).toHaveCount(7);
   await days.first().click();
@@ -280,9 +275,28 @@ test('Nómina publica la semana por turnos y Mi horario muestra solo lo propio, 
   await expect(page.locator('.plan-total')).toContainText(/90[.\s]000/);
   await page.getByRole('button', { name: 'Publicar semana' }).click();
   await expect(page.locator('.plan-week-title')).toContainText('Publicada');
+}
+
+test('Nómina publica la semana por turnos y Mi horario muestra solo lo propio, sin valores', async ({
+  page,
+  browser,
+}) => {
+  await enter(page, true);
+  await nav(page, 'Nómina');
+  await publishMonday(page);
   await page.getByRole('button', { name: 'Cartel para el grupo' }).click();
   await expect(page.getByRole('img', { name: 'Cartel con los turnos de la semana' })).toBeVisible();
   await page.getByRole('dialog').getByRole('button', { name: 'Cerrar', exact: true }).click();
+
+  // Subir la tarifa no cambia lo que ya se publicó.
+  await page.getByRole('main').getByRole('button', { name: 'Configuración', exact: true }).click();
+  await page.getByLabel('Valor · Mañana del lunes').fill('45000');
+  await page.getByRole('button', { name: 'Guardar horarios y valores' }).click();
+  await expect(page.getByText('Horarios y valores guardados.')).toBeVisible();
+  await page.getByRole('main').getByRole('button', { name: 'Programación', exact: true }).click();
+  await page.getByRole('button', { name: 'Semana anterior', exact: true }).click();
+  await expect(page.locator('.plan-week-title')).toContainText('Publicada');
+  await expect(page.locator('.plan-total')).toContainText(/90[.\s]000/);
 
   const staff = await browser.newPage({ viewport: page.viewportSize() ?? undefined });
   try {
@@ -296,6 +310,47 @@ test('Nómina publica la semana por turnos y Mi horario muestra solo lo propio, 
   } finally {
     await staff.close();
   }
+});
+
+test('Nómina no deja que un borrador viejo pise lo que publicó otro administrador', async ({
+  page,
+  browser,
+}) => {
+  await enter(page, true);
+  await nav(page, 'Nómina');
+  await publishMonday(page);
+  const days = page.locator('.plan-day');
+  const editor = page.locator('.plan-editor');
+  const reason = editor.getByLabel('Motivo en el cartel (opcional)');
+  await days.first().click();
+  await reason.fill('Cumpleaños');
+  await expect(page.locator('.plan-week-title')).toContainText('1 día con cambios');
+
+  const second = await browser.newPage({ viewport: page.viewportSize() ?? undefined });
+  try {
+    await enter(second, true);
+    await nav(second, 'Nómina');
+    await second.getByRole('button', { name: 'Semana anterior', exact: true }).click();
+    await second.locator('.plan-day').first().click();
+    await second.locator('.plan-editor').getByLabel('Motivo en el cartel (opcional)').fill('Fiesta');
+    await second.getByRole('button', { name: 'Publicar semana' }).click();
+    await expect(second.getByText('Semana publicada. Cada persona ya ve su horario.')).toBeVisible();
+  } finally {
+    await second.close();
+  }
+
+  await page.reload();
+  await nav(page, 'Nómina');
+  await page.getByRole('button', { name: 'Semana anterior', exact: true }).click();
+  const notice = page.getByText('Otro administrador publicó esta semana');
+  await expect(notice).toBeVisible();
+  await days.nth(2).click();
+  await reason.fill('Reunión');
+  await expect(notice).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Publicar semana' })).toBeDisabled();
+  await page.getByRole('button', { name: 'Descartar mis cambios' }).click();
+  await expect(notice).toBeHidden();
+  await expect(days.first()).toContainText('Fiesta');
 });
 
 test('el encargado registra aperturas y solo ve las del turno, sin saldos ni diferencias', async ({

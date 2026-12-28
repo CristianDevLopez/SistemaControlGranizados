@@ -9,6 +9,7 @@ import {
   readWeek,
   shiftTemplate,
   weekChanges,
+  weekNeighbors,
   type OwnWeek,
   type PayrollWeek,
   type ShiftTemplate,
@@ -363,7 +364,14 @@ export function applyPayroll(
       p.version === (previous?.version ?? 0),
       'Otro administrador publicó esta semana. Recarga para ver sus cambios.',
     );
-    const days = readWeek(p.days, week, people, shiftTemplate(payroll), previous);
+    const days = readWeek(
+      p.days,
+      week,
+      people,
+      shiftTemplate(payroll),
+      previous,
+      weekNeighbors(payroll, week),
+    );
     const entry: PayrollWeek = {
       week,
       days,

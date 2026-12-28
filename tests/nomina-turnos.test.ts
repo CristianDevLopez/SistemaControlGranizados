@@ -2,7 +2,16 @@ import { expect, test } from 'vitest';
 import { addDays } from '../src/domain/business-date.ts';
 import { applyCommand, redactState } from '../src/domain/engine.ts';
 import { payrollData, payrollProposal, scheduledPayrollLines } from '../src/domain/payroll.ts';
-import { planWarnings, publishedWeek, weekDates, type DraftDay } from '../src/domain/payroll-plan.ts';
+import {
+  draftFromWeek,
+  planWarnings,
+  publishedWeek,
+  shiftAmounts,
+  shiftTemplate,
+  weekDates,
+  weekNeighbors,
+  type DraftDay,
+} from '../src/domain/payroll-plan.ts';
 import type { State } from '../src/domain/types.ts';
 import { admin, cashier, cmd, fixture, other, support } from './support/fixture.ts';
 
@@ -85,7 +94,9 @@ test('publica la semana entera con los valores de la configuración y avisa lo q
 });
 
 test('el empleado ve las semanas publicadas sin valores y el aviso de lo que le cambió', () => {
-  let state = publish(fixture(), plan()).state;
+  const before = addDays(week, -7);
+  let state = publish(fixture(), plan(before), 0, before).state;
+  state = publish(state, plan()).state;
   const next = addDays(week, 7);
   state = publish(state, plan(next), 0, next).state;
   state = publish(
@@ -102,13 +113,13 @@ test('el empleado ve las semanas publicadas sin valores y el aviso de lo que le 
   expect(own.weeks?.map((item) => item.week)).toEqual([week, next]);
   expect(JSON.stringify(own.weeks)).not.toMatch(/amount|60000|80000|30000/);
   expect(own.weeks![0].days[0].shifts.map((shift) => shift.name)).toEqual([support.name, cashier.name]);
-  expect(payrollData(state).weeks![0].changed).toEqual(
+  expect(publishedWeek(payrollData(state), week)!.changed).toEqual(
     expect.arrayContaining([
       { personId: cashier.id, date: '2027-01-07' },
       { personId: support.id, date: '2027-01-07' },
     ]),
   );
-  expect(payrollData(state).weeks![0].changed).toHaveLength(2);
+  expect(publishedWeek(payrollData(state), week)!.changed).toHaveLength(2);
   expect(own.weeks![0].changed).toEqual(['2027-01-07']);
   expect(own.weeks![1].changed).toEqual([]);
   expect(redactState(state, cashier, '2027-02-01T16:00:00.000Z').ownPayrollSchedule?.weeks).toEqual([]);
@@ -193,4 +204,100 @@ test('los avisos marcan turnos sin persona, cruces y horas sin nadie en el local
     ['Caja de prueba tiene dos turnos que se cruzan el miércoles 6.', true],
     ['No hay turnos el jueves 7.', true],
   ]);
+});
+
+test('al republicar, los turnos que no cambiaron conservan el valor con el que se publicaron', () => {
+  let state = publish(fixture(), plan()).state;
+  const template = {
+    morning: Array.from({ length: 7 }, () => ({ start: '13:00', end: '17:00', amount: 45000 })),
+    night: Array.from({ length: 7 }, (_, index) => ({
+      start: '16:30',
+      end: index >= 4 ? '01:30' : '00:30',
+      amount: index >= 4 ? 80000 : 60000,
+    })),
+  };
+  state = run(state, { action: 'template', template }).state;
+
+  // Sin republicar, la pantalla muestra los valores guardados de la semana publicada.
+  const payroll = payrollData(state);
+  const shown = draftFromWeek(week, publishedWeek(payroll, week)).map((day) =>
+    shiftAmounts(
+      day.date,
+      day.shifts,
+      shiftTemplate(payroll),
+      publishedWeek(payroll, week)!.days.find((item) => item.date === day.date),
+    ),
+  );
+  expect(shown[0]).toEqual([30000, 60000]);
+  expect(shown.flat().reduce((sum, amount) => sum + amount, 0)).toBe(7 * 30000 + 4 * 60000 + 3 * 80000);
+
+  state = publish(
+    state,
+    plan(week, (days) => {
+      days[5].reason = 'Fiesta';
+      days[1].shifts[0].end = '17:30';
+      days[2].shifts[0].personId = cashier.id;
+      days[2].shifts[1].personId = support.id;
+      days[3].shifts.push({
+        ...morning(support.id),
+        start: '10:00',
+        end: '13:00',
+      } as DraftDay['shifts'][number]);
+    }),
+    1,
+  ).state;
+  const amounts = publishedWeek(payrollData(state), week)!.days.map((day) =>
+    day.shifts.map((shift) => [shift.start, shift.amount]),
+  );
+  expect(amounts[0]).toEqual([
+    ['13:00', 30000],
+    ['16:30', 60000],
+  ]);
+  expect(amounts[1][0]).toEqual(['13:00', 45000]);
+  expect(amounts[2]).toEqual([
+    ['13:00', 30000],
+    ['16:30', 60000],
+  ]);
+  expect(amounts[3]).toEqual([
+    ['10:00', 45000],
+    ['13:00', 30000],
+    ['16:30', 60000],
+  ]);
+  expect(amounts[5]).toEqual([
+    ['13:00', 30000],
+    ['16:30', 80000],
+  ]);
+});
+
+test('no deja publicar a una persona con turnos que se cruzan entre días ni entre semanas', () => {
+  const early = (personId: string) =>
+    ({ ...morning(personId), start: '00:00', end: '02:00' }) as DraftDay['shifts'][number];
+  expect(() =>
+    publish(
+      fixture(),
+      plan(week, (days) => days[1].shifts.push(early(cashier.id))),
+    ),
+  ).toThrow('Caja de prueba tiene turnos que se cruzan entre el lunes 4 y el martes 5.');
+
+  const next = addDays(week, 7);
+  const nextWeek = plan(next, (days) => days[0].shifts.push(early(cashier.id)));
+  const first = publish(fixture(), nextWeek, 0, next).state;
+  expect(() => publish(first, plan())).toThrow(
+    'Caja de prueba tiene turnos que se cruzan entre el domingo 10 y el lunes 11.',
+  );
+  const other = publish(fixture(), plan()).state;
+  expect(() => publish(other, nextWeek, 0, next)).toThrow(
+    'Caja de prueba tiene turnos que se cruzan entre el domingo 10 y el lunes 11.',
+  );
+  const names = new Map([[cashier.id, cashier.name]]);
+  expect(planWarnings(nextWeek, names, weekNeighbors(payrollData(other), next))).toContainEqual({
+    date: next,
+    text: 'Caja de prueba tiene turnos que se cruzan entre el domingo 10 y el lunes 11.',
+    blocking: true,
+  });
+  expect(planWarnings(plan(), names, weekNeighbors(payrollData(first), week))).toContainEqual({
+    date: addDays(week, 6),
+    text: 'Caja de prueba tiene turnos que se cruzan entre el domingo 10 y el lunes 11.',
+    blocking: true,
+  });
 });

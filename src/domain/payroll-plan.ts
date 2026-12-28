@@ -106,6 +106,76 @@ export const publishedWeek = (payroll: Payroll, week: string) =>
 export const publishedDay = (payroll: Payroll, date: string) =>
   publishedWeek(payroll, periodStart(date, 'week'))?.days.find((day) => day.date === date);
 
+/**
+ * Valor de cada turno. Si el turno ya estaba publicado con el mismo tipo y horas conserva su valor,
+ * aunque después cambie la configuración; los turnos nuevos o con otras horas toman el valor vigente.
+ */
+export function shiftAmounts(
+  date: string,
+  shifts: Pick<DraftShift, 'personId' | 'kind' | 'start' | 'end'>[],
+  template: ShiftTemplate,
+  previous?: PlanDay,
+) {
+  const left = [...(previous?.shifts ?? [])];
+  const same = (old: PlanShift, shift: (typeof shifts)[number]) =>
+    old.kind === shift.kind && old.start === shift.start && old.end === shift.end;
+  return shifts.map((shift) => {
+    let index = left.findIndex((old) => same(old, shift) && old.personId === shift.personId);
+    if (index < 0) index = left.findIndex((old) => same(old, shift));
+    return index >= 0 ? left.splice(index, 1)[0].amount : templateSlot(template, shift.kind, date).amount;
+  });
+}
+
+/** Días vecinos ya publicados: el domingo anterior y el lunes siguiente, para revisar cruces entre semanas. */
+export interface WeekNeighbors {
+  before?: Pick<PlanDay, 'date' | 'shifts'>;
+  after?: Pick<PlanDay, 'date' | 'shifts'>;
+}
+export const weekNeighbors = (payroll: Payroll, week: string): WeekNeighbors => ({
+  before: publishedDay(payroll, addDays(week, -1)),
+  after: publishedDay(payroll, addDays(week, 7)),
+});
+
+/** Turnos de una misma persona que se cruzan, también entre días seguidos (la noche que pasa de medianoche). */
+export function crossings(
+  days: Pick<DraftDay, 'date' | 'closed' | 'shifts'>[],
+  week: string,
+  neighbors: WeekNeighbors = {},
+) {
+  const spans: { personId: string; date: string; from: number; to: number }[] = [];
+  const add = (date: string, shifts: Pick<DraftShift, 'personId' | 'start' | 'end'>[]) => {
+    const offset = Math.round((Date.parse(date + 'T12:00:00Z') - Date.parse(week + 'T12:00:00Z')) / 60000);
+    for (const shift of shifts) {
+      if (!shift.personId) continue;
+      const [from, to] = shiftSpan(shift);
+      spans.push({ personId: shift.personId, date, from: offset + from, to: offset + to });
+    }
+  };
+  if (neighbors.before) add(neighbors.before.date, neighbors.before.shifts);
+  for (const day of days) if (!day.closed) add(day.date, day.shifts);
+  if (neighbors.after) add(neighbors.after.date, neighbors.after.shifts);
+  const found: { personId: string; first: string; second: string }[] = [];
+  spans.forEach((span, index) =>
+    spans.slice(index + 1).forEach((other) => {
+      if (span.personId !== other.personId || Math.min(span.to, other.to) <= Math.max(span.from, other.from))
+        return;
+      const [first, second] = [span.date, other.date].toSorted();
+      if (
+        !found.some(
+          (item) => item.personId === span.personId && item.first === first && item.second === second,
+        )
+      )
+        found.push({ personId: span.personId, first, second });
+    }),
+  );
+  return found;
+}
+export function crossingText(name: string, first: string, second: string) {
+  return first === second
+    ? name + ' tiene dos turnos que se cruzan el ' + dayName(first) + '.'
+    : name + ' tiene turnos que se cruzan entre el ' + dayName(first) + ' y el ' + dayName(second) + '.';
+}
+
 function readTime(value: unknown, label: string) {
   assert(
     typeof value === 'string' && TIME.test(value) && minutes(value) % 15 === 0,
@@ -150,10 +220,11 @@ export function readWeek(
   people: Map<string, PayrollPerson>,
   template: ShiftTemplate,
   previous?: PayrollWeek,
+  neighbors: WeekNeighbors = {},
 ): PlanDay[] {
   const dates = weekDates(week);
   assert(Array.isArray(value) && value.length === 7, 'Envía los siete días de la semana.');
-  return value.map((raw: Record<string, unknown>, index): PlanDay => {
+  const days = value.map((raw: Record<string, unknown>, index): PlanDay => {
     assert(raw && typeof raw === 'object' && raw.date === dates[index], 'Revisa los días de la semana.');
     const date = dates[index];
     assert(typeof raw.closed === 'boolean', 'Indica si el local abre cada día.');
@@ -163,10 +234,11 @@ export function readWeek(
       'El motivo admite hasta ' + reasonLimit + ' caracteres.',
     );
     assert(Array.isArray(raw.shifts) && raw.shifts.length <= maxShiftsPerDay, 'Revisa los turnos del día.');
-    const before = previous?.days.find((day) => day.date === date)?.shifts ?? [];
-    const shifts = raw.closed
+    const previousDay = previous?.days.find((day) => day.date === date);
+    const before = previousDay?.shifts ?? [];
+    const read = raw.closed
       ? []
-      : raw.shifts.map((item: Record<string, unknown>): PlanShift => {
+      : raw.shifts.map((item: Record<string, unknown>): Omit<PlanShift, 'amount'> => {
           assert(item && typeof item === 'object', 'Revisa los turnos del día.');
           const kind = item.kind;
           assert(kind === 'morning' || kind === 'night', 'Elige mañana o noche en cada turno.');
@@ -183,19 +255,11 @@ export function readWeek(
             name: person?.name ?? kept!.name,
             kind,
             ...readHours(item.start, item.end, 'Turno del ' + date),
-            amount: templateSlot(template, kind, date).amount,
           };
         });
-    assert(raw.closed || shifts.length, 'Cada día abierto necesita al menos un turno.');
-    for (const [index, shift] of shifts.entries())
-      for (const other of shifts.slice(index + 1)) {
-        const [a, b] = shiftSpan(shift);
-        const [c, d] = shiftSpan(other);
-        assert(
-          shift.personId !== other.personId || Math.min(b, d) <= Math.max(a, c),
-          shift.name + ' tiene dos turnos que se cruzan el ' + date + '.',
-        );
-      }
+    assert(raw.closed || read.length, 'Cada día abierto necesita al menos un turno.');
+    const amounts = shiftAmounts(date, read, template, previousDay);
+    const shifts = read.map((shift, position): PlanShift => ({ ...shift, amount: amounts[position] }));
     return {
       date,
       closed: raw.closed,
@@ -203,6 +267,17 @@ export function readWeek(
       shifts: shifts.toSorted((a, b) => shiftSpan(a)[0] - shiftSpan(b)[0]),
     };
   });
+  const names = new Map(
+    [neighbors.before, ...days, neighbors.after].flatMap(
+      (day) => day?.shifts.map((shift) => [shift.personId, shift.name] as const) ?? [],
+    ),
+  );
+  const crossed = crossings(days, week, neighbors)[0];
+  assert(
+    !crossed,
+    crossed && crossingText(names.get(crossed.personId) ?? 'Una persona', crossed.first, crossed.second),
+  );
+  return days;
 }
 
 const signature = (day: PlanDay | undefined, personId: string) =>
@@ -251,8 +326,14 @@ const weekdayNames = ['lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sá
 export const dayName = (date: string) => weekdayNames[weekdayIndex(date)] + ' ' + Number(date.slice(8));
 
 /** Avisos de la programación: turnos sin persona, cruces de una misma persona y horas sin nadie. */
-export function planWarnings(days: DraftDay[], names: Map<string, string>): PlanWarning[] {
+export function planWarnings(
+  days: DraftDay[],
+  names: Map<string, string>,
+  neighbors: WeekNeighbors = {},
+): PlanWarning[] {
   const warnings: PlanWarning[] = [];
+  const inside = new Set(days.map((day) => day.date));
+  const crossed = crossings(days, days[0]?.date ?? '', neighbors);
   for (const day of days) {
     if (day.closed) continue;
     const when = 'el ' + dayName(day.date);
@@ -270,19 +351,12 @@ export function planWarnings(days: DraftDay[], names: Map<string, string>): Plan
             : 'Faltan ' + missing + ' turnos ' + when + '.',
         blocking: true,
       });
-    const crossed = new Set<string>();
-    day.shifts.forEach((shift, index) =>
-      day.shifts.slice(index + 1).forEach((other) => {
-        const [a, b] = shiftSpan(shift);
-        const [c, d] = shiftSpan(other);
-        if (shift.personId && shift.personId === other.personId && Math.min(b, d) > Math.max(a, c))
-          crossed.add(shift.personId);
-      }),
-    );
-    for (const personId of crossed)
+    for (const item of crossed.filter(
+      (item) => (inside.has(item.second) ? item.second : item.first) === day.date,
+    ))
       warnings.push({
         date: day.date,
-        text: (names.get(personId) ?? 'Una persona') + ' tiene dos turnos que se cruzan ' + when + '.',
+        text: crossingText(names.get(item.personId) ?? 'Una persona', item.first, item.second),
         blocking: true,
       });
     const merged: [number, number][] = [];
@@ -337,11 +411,11 @@ export interface OwnWeek {
   colors: Record<string, string>;
 }
 
-/** Semanas publicadas que ve un empleado: la anterior, la actual y la siguiente, sin valores. */
+/** Semanas publicadas que ve un empleado: la actual y la siguiente, sin valores. */
 export function ownWeeks(payroll: Payroll, personId: string, today: string): OwnWeek[] {
   const current = periodStart(today, 'week');
   return (payroll.weeks ?? [])
-    .filter((entry) => entry.week >= addDays(current, -7) && entry.week <= addDays(current, 7))
+    .filter((entry) => entry.week >= current && entry.week <= addDays(current, 7))
     .toSorted((a, b) => a.week.localeCompare(b.week))
     .map((entry) => {
       const people = new Set(entry.days.flatMap((day) => day.shifts.map((shift) => shift.personId)));
