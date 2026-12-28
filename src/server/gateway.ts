@@ -686,7 +686,9 @@ export function createGateway(options: GatewayOptions) {
           } else if (
             (command.type === 'profit_distribution' && command.payload.action === 'request') ||
             (command.type === 'payroll' &&
-              ['person', 'schedule', 'copy_week', 'save', 'submit'].includes(String(command.payload.action)))
+              ['person', 'schedule', 'copy_week', 'publish_week', 'save', 'submit'].includes(
+                String(command.payload.action),
+              ))
           ) {
             const profiles = (await store.profiles()).filter((item) => item.id !== ownerId);
             approvalAccess = { profiles, devices: [], privateOwnerId: ownerId };

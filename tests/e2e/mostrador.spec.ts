@@ -257,28 +257,42 @@ test('la caja avisa cuando se acaban los vasos y registra un paquete en un toque
   expect(after.state.stock).toEqual([]);
 });
 
-test('Nómina programa dos personas y Mi horario solo muestra los días propios', async ({ page, browser }) => {
+test('Nómina publica la semana por turnos y Mi horario muestra solo lo propio, sin valores', async ({
+  page,
+  browser,
+}) => {
   await enter(page, true);
   await nav(page, 'Nómina');
-  await expect(page.getByRole('heading', { name: 'Programación semanal' })).toBeVisible();
-  const day = page.locator('.request-card').first();
-  await day.getByLabel('Agregar persona').selectOption(ids.cashier);
-  await expect(day).toContainText('Caja de prueba');
-  await day.getByLabel('Agregar persona').selectOption(ids.support);
-  await expect(day).toContainText('Apoyo de prueba');
-  await page.getByRole('button', { name: 'Siguiente semana' }).click();
-  await page.getByRole('button', { name: 'Copiar la semana anterior' }).click();
-  await expect(day).toContainText('Caja de prueba');
-  await expect(day).toContainText('Apoyo de prueba');
+  const days = page.locator('.plan-day');
+  await expect(days).toHaveCount(7);
+  await days.first().click();
+  const editor = page.locator('.plan-editor');
+  await editor.getByRole('button', { name: '+ Turno de mañana' }).click();
+  await editor.getByRole('button', { name: '+ Turno de noche' }).click();
+  await editor.getByLabel('Quién').nth(0).selectOption(ids.cashier);
+  await editor.getByLabel('Quién').nth(1).selectOption(ids.support);
+  await expect(page.locator('.plan-bar')).toHaveCount(2);
+  for (let index = 1; index < 7; index++) {
+    await days.nth(index).click();
+    await editor.getByLabel('No se abre este día').check();
+  }
+  await expect(page.getByText('Todo asignado y cubierto.')).toBeVisible();
+  await expect(page.locator('.plan-total')).toContainText(/90[.\s]000/);
+  await page.getByRole('button', { name: 'Publicar semana' }).click();
+  await expect(page.locator('.plan-week-title')).toContainText('Publicada');
+  await page.getByRole('button', { name: 'Cartel para el grupo' }).click();
+  await expect(page.getByRole('img', { name: 'Cartel con los turnos de la semana' })).toBeVisible();
+  await page.getByRole('dialog').getByRole('button', { name: 'Cerrar', exact: true }).click();
 
   const staff = await browser.newPage({ viewport: page.viewportSize() ?? undefined });
   try {
     await enter(staff);
     await nav(staff, 'Mi horario');
     const current = staff.locator('main');
-    await expect(current.getByRole('listitem').filter({ hasText: 'Programado' })).toHaveCount(2);
-    await expect(current).not.toContainText('Apoyo de prueba');
-    await expect(current).not.toContainText(/60[.\s]000|80[.\s]000/);
+    await expect(current.locator('.my-shifts li')).toHaveCount(1);
+    await expect(current.locator('.my-shifts')).toContainText('Mañana · 1 – 5 pm');
+    await expect(current.locator('.my-shifts')).toContainText('Te recibe Apoyo de prueba a las 4:30 pm');
+    await expect(current).not.toContainText(/30[.\s]000|60[.\s]000|80[.\s]000/);
   } finally {
     await staff.close();
   }
