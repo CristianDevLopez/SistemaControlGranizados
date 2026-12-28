@@ -68,6 +68,13 @@ import { decryptPermit, pinHash, randomToken, constantEqual } from '../server/cr
 import { compressPhoto } from './photos.ts';
 import { photoBlob } from './db.ts';
 import { showSettled, withPendingOperations } from './local-state.ts';
+import {
+  ADMIN_BASE_WRITE_MS,
+  clearAdminBase,
+  readAdminBase,
+  saveAdminBase,
+  startFromAdminBase,
+} from './admin-base.ts';
 import { SYNC_FAST_MS, syncInterval, syncOnInteraction } from './sync-schedule.ts';
 
 interface AppContext {
@@ -250,6 +257,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
     [],
   );
   const confirmedSnapshot = useRef<Snapshot | null>(null);
+  // Última descarga completa y última escritura de la copia de administrador (ver admin-base.ts).
+  const fullAt = useRef(0),
+    baseSaved = useRef({ fullAt: 0, at: 0 });
   // Reemplaza la copia en memoria y en pantalla en un solo paso, sin esperas.
   const show = useCallback((value: Snapshot) => {
     if (!value.actor.superAdmin) {
@@ -278,6 +288,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setViewRole(null);
     current.current = null;
     confirmedSnapshot.current = null;
+    baseSaved.current = { fullAt: 0, at: 0 };
+    void clearAdminBase().catch(() => {});
     accessTag.current = undefined;
     setData(null);
     setOutbox([]);
@@ -361,10 +373,44 @@ export function AppProvider({ children }: { children: ReactNode }) {
       setError(null);
     } else markOffline();
   }, [markOffline]);
+  // Al abrir la app, un administrador parte de su copia guardada y pide solo los cambios. Con
+  // operaciones por enviar o conciliar descarga todo, porque pueden necesitar registros anteriores.
+  const requestSnapshot = useCallback(async () => {
+    const user = confirmedSnapshot.current ? undefined : (await session())?.user;
+    const selection = user ? await getActiveBranch(user.id) : undefined;
+    let base = user ? await readAdminBase(user.id).catch(() => undefined) : undefined;
+    if (
+      base &&
+      (selection?.userId !== base.userId ||
+        selection.id !== base.branchId ||
+        (await db.outbox.where('actorId').equals(base.userId).toArray()).some(awaitsSync))
+    )
+      base = undefined;
+    const started = await startFromAdminBase(
+      base,
+      (since) => api<DeltaSnapshot | Snapshot | UnchangedSnapshot>('sync?since=' + since),
+      snapshot,
+      () => clearAdminBase().catch(() => {}),
+    );
+    fullAt.current = started.fullAt ?? Date.now();
+    return started.result;
+  }, []);
+  const saveBase = useCallback(async (value: Snapshot) => {
+    const saved = baseSaved.current;
+    if (
+      preview.current ||
+      confirmedSnapshot.current !== value ||
+      (saved.fullAt === fullAt.current && Date.now() - saved.at < ADMIN_BASE_WRITE_MS)
+    )
+      return;
+    baseSaved.current = { fullAt: fullAt.current, at: Date.now() };
+    // Sin espacio en el navegador, la próxima apertura descarga todo.
+    await saveAdminBase(value, fullAt.current).catch(() => {});
+  }, []);
   const load = useCallback(
     async (received?: Snapshot) => {
       if (!received) await ensureBranch();
-      const result = received ?? (await snapshot());
+      const result = received ?? (await requestSnapshot());
       if ('unchanged' in result) return;
       // La huella describía la información anterior; la próxima consulta sin cambios trae la nueva.
       accessTag.current = undefined;
@@ -377,6 +423,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         show,
       );
       await persist(value);
+      void saveBase(result);
       const at = new Date().toISOString();
       setLastSync(at);
       await setMeta('lastSync', at);
@@ -384,7 +431,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       markContact();
       if (!received) resetRetry();
     },
-    [markContact, persist, resetRetry, show, updatePending],
+    [markContact, persist, requestSnapshot, resetRetry, saveBase, show, updatePending],
   );
   const refresh = useCallback(
     async (full: boolean) => {
@@ -401,8 +448,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
           result = mergeSnapshot(base!, response);
         } catch {
           result = await snapshot();
+          fullAt.current = Date.now();
         }
-      } else result = response;
+      } else {
+        result = response;
+        if (!('unchanged' in result)) fullAt.current = Date.now();
+      }
       if (!('unchanged' in result)) {
         await load(result);
         return;
@@ -980,6 +1031,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
     },
     [load, online, remember, toast],
   );
+  // Borra al abrir la copia vencida o de una sesión que ya terminó, aunque nadie vuelva a ingresar.
+  useEffect(() => {
+    void session()
+      .then((active) => readAdminBase(active?.user.id))
+      .catch(() => {});
+  }, []);
   useEffect(() => {
     const guard = (event: BeforeUnloadEvent) => {
       if (localWrites.current > 0) {

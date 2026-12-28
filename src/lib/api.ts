@@ -4,6 +4,7 @@ import { db, getMeta, setMeta, migrateBranchCache, type DeviceCredential } from 
 import { hasRecoveryLinkError } from './recovery.ts';
 import type { Access } from '../domain/platform.ts';
 import type { UnchangedSnapshot } from './incremental-sync.ts';
+import { clearAdminBase } from './admin-base.ts';
 import { requireGoogleProvider, signInAdminWithGoogle } from './admin-auth.ts';
 
 export const url = import.meta.env.VITE_SUPABASE_URL as string | undefined;
@@ -261,6 +262,7 @@ export async function logout(localOnly = false) {
   testUserId = undefined;
   await setMeta('test-token', null);
   await setMeta('test-user', null);
+  await clearAdminBase().catch(() => {});
   if (supabase) {
     const { error } = await supabase.auth.signOut({ scope: localOnly ? 'local' : 'global' });
     if (error) throw error;
