@@ -84,6 +84,13 @@ import {
   previousShiftForOpening,
 } from './closing-hints.ts';
 import { coverTurnShortage, resolvePackageLoss } from './mermas.ts';
+import {
+  damageComponents,
+  damageTotals,
+  explainingCount,
+  pendingDamage,
+  rejectedShortage,
+} from './pending-damage.ts';
 import { applyChangeApproval, type ApprovalAccess } from './change-approval.ts';
 import {
   DomainError,
@@ -338,37 +345,6 @@ export function compensatedInventory(state: State, count: Count, article: string
       ),
     0,
   );
-}
-
-/** Lo que un daño saca del inventario: el detalle del reporte, o el artículo del formulario anterior. */
-export function damageComponents(request: Request): Record<string, number> {
-  if (request.reportedLoss) return request.reportedLoss.components;
-  return request.article && request.quantity ? { [request.article]: request.quantity } : {};
-}
-
-/**
- * Principio 3: lo pendiente explica, nunca bloquea. Los daños que siguen pendientes se descuentan
- * de lo esperado al contar. Si se aprueban no cambia nada (el inventario baja al aprobar); si se
- * rechazan, lo que falta pasa a merma del turno que los reportó.
- */
-export function pendingDamage(state: State, articles: Iterable<string>) {
-  const keys = new Set(articles);
-  const result: Record<ID, Record<string, number>> = {};
-  for (const request of state.requests) {
-    if (request.type !== 'damage' || request.status !== 'pending') continue;
-    const parts = Object.fromEntries(
-      Object.entries(damageComponents(request)).filter(([article, n]) => keys.has(article) && n > 0),
-    );
-    if (Object.keys(parts).length) result[request.id] = parts;
-  }
-  return result;
-}
-
-export function damageTotals(damages: Record<ID, Record<string, number>>) {
-  const result: Record<string, number> = {};
-  for (const parts of Object.values(damages))
-    for (const [article, n] of Object.entries(parts)) result[article] = (result[article] ?? 0) + n;
-  return result;
 }
 
 export function shiftCountArticles(state: State, shift: Shift, kind: 'opening' | 'closing') {
@@ -3229,18 +3205,6 @@ function applyCommandCore(
       const rawBalances = (!openingAudit && auditRequest?.expectedItems) || stockBalances(state),
         items: Record<string, number> = {},
         list = countArticles(state, kind, shift);
-      // Principio 3: los daños pendientes cuentan como explicados (ver pendingDamage).
-      const explainedDamage =
-        recordedKind === 'opening' || recordedKind === 'closing'
-          ? pendingDamage(
-              state,
-              list.map((x) => x.id),
-            )
-          : {};
-      const explained = damageTotals(explainedDamage);
-      const balances = Object.fromEntries(
-        Object.entries(rawBalances).map(([key, n]) => [key, n - (explained[key] ?? 0)]),
-      );
       for (const article of list) {
         if (skipped) continue;
         const value = (p.items ?? {})[article.id];
@@ -3283,6 +3247,16 @@ function applyCommandCore(
       assert(
         skipped || checklist.every((item) => item.done),
         'Completa el checklist antes de presentar el conteo.',
+      );
+      // Principio 3: los daños pendientes de lo que sí se contó cuentan como explicados (pending-damage.ts).
+      // Una apertura omitida no cuenta nada, así que no explica nada.
+      const explainedDamage =
+        recordedKind === 'opening' || recordedKind === 'closing'
+          ? pendingDamage(state, Object.keys(items))
+          : {};
+      const explained = damageTotals(explainedDamage);
+      const balances = Object.fromEntries(
+        Object.entries(rawBalances).map(([key, n]) => [key, n - (explained[key] ?? 0)]),
       );
       const count: Count = {
         id: makeId('count'),
@@ -4901,28 +4875,43 @@ function applyCommandCore(
             movement(article, -n, 'reported_loss', request.id, article, receivedAt);
       } else if (request.type === 'damage' && p.approve === true)
         movement(request.article!, -request.quantity!, 'approved_damage', request.id);
-      if (request.type === 'damage' && p.approve !== true) {
-        // Un conteo ya lo dio por explicado: al rechazarlo, lo que falta sale del inventario y pasa
-        // a merma del turno que lo reportó, una sola vez y aquí mismo.
-        const explaining = state.counts.filter((c) => !c.revisesId && c.explainedDamage?.[request.id]);
-        const count =
-          explaining.find((c) => c.kind === 'closing' && c.shiftId === request.referenceId) ?? explaining[0];
-        if (count) {
-          const parts = count.explainedDamage![request.id];
-          for (const [article, n] of Object.entries(parts))
+      if (request.type === 'damage') {
+        const count = explainingCount(state, request);
+        if (p.approve !== true && count) {
+          // Un conteo ya lo dio por explicado: el inventario todavía lo incluía, así que baja lo
+          // reportado, y pasa a merma del turno que lo reportó solo lo que de verdad falta.
+          for (const [article, n] of Object.entries(count.explainedDamage![request.id]))
             movement(article, -n, 'rejected_damage', request.id, article, receivedAt);
-          countMermas(
-            { state, command, actor, at: receivedAt },
-            {
-              ...count,
-              shiftId: request.referenceId ?? count.shiftId,
-              cash: undefined,
-              difference: undefined,
-              differences: Object.fromEntries(Object.entries(parts).map(([article, n]) => [article, -n])),
-            },
-            request.id,
-          );
+          const shortage = rejectedShortage(state, count, request.id);
+          if (Object.keys(shortage).length)
+            countMermas(
+              { state, command, actor, at: receivedAt },
+              {
+                ...count,
+                shiftId: request.referenceId ?? count.shiftId,
+                cash: undefined,
+                difference: undefined,
+                differences: Object.fromEntries(
+                  Object.entries(shortage).map(([article, n]) => [article, -n]),
+                ),
+              },
+              request.id,
+            );
         }
+        // Cierre contado antes de este cambio, sin v5: el conteo ya bajó el inventario al cerrar el
+        // turno y la revisión, que aún no se hace, lo dará por explicado. No se descuenta otra vez.
+        const shift = state.shifts.find((item) => item.id === request.referenceId);
+        const closing = shift && state.counts.find((item) => item.id === shift.closingCountId);
+        if (
+          p.approve === true &&
+          !count &&
+          closing &&
+          shift.v4EmployeeAdjusted &&
+          shift.closingReview?.status !== 'approved'
+        )
+          for (const [article, n] of Object.entries(damageComponents(request)))
+            if (Object.hasOwn(closing.items, article))
+              movement(article, n, 'damage_counted_at_close', request.id, article, receivedAt);
       }
       if (request.type === 'courtesy_excess')
         assert(request.by !== actor.id, 'Otra persona debe autorizar el exceso de cortesías.');

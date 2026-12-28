@@ -1,0 +1,3997 @@
+{
+  "source": "main 996f93b",
+  "states": {
+    "v4-16": {
+      "settings": [
+        {
+          "id": "00000000-0000-4000-8000-000000000001",
+          "version": 1,
+          "cashLimit": 500000,
+          "expenseLimit": 30000,
+          "expenseCategories": ["Insumos", "Transporte", "Aseo", "Mantenimiento"],
+          "courtesyQuota": 3,
+          "cupPackageUnits": 20,
+          "bagOunces": 202.884136,
+          "liquidTolerance": null,
+          "liquidBagWindow": 5,
+          "syncWarningMinutes": 120,
+          "skipOpeningCount": false,
+          "baseline": true,
+          "businessName": "Dexter’s Granizados",
+          "lastRetainedCash": 19000,
+          "lastCountId": "50b5976e-7ce9-4fb8-80b9-03fbb713e3cf",
+          "v4Enabled": true,
+          "v4": {
+            "candies": [
+              {
+                "id": "supply:gomas-gusanitos",
+                "name": "Gusanitos",
+                "unit": "unidades",
+                "perBag": 100,
+                "cost": 0
+              },
+              { "id": "supply:cintas", "name": "Cintas", "unit": "unidades", "perBag": 520, "cost": 0 },
+              { "id": "supply:bombones", "name": "Bombones", "unit": "unidades", "perBag": 48, "cost": 0 },
+              { "id": "supply:minichicles", "name": "Minichicles", "unit": "oz", "perBag": 35, "cost": 0 }
+            ]
+          }
+        }
+      ],
+      "flavors": [
+        {
+          "id": "30000000-0000-4000-8000-000000000001",
+          "name": "Sabor de prueba con licor",
+          "alcohol": true,
+          "active": true
+        },
+        {
+          "id": "30000000-0000-4000-8000-000000000002",
+          "name": "Sabor de prueba sin licor",
+          "alcohol": false,
+          "active": true
+        }
+      ],
+      "sizes": [
+        {
+          "id": "00000000-0000-4000-8000-000000000012",
+          "name": "12 oz",
+          "ounces": 12,
+          "alcoholPrice": 14000,
+          "plainPrice": 10000,
+          "cups": 1,
+          "beers": 0,
+          "active": true,
+          "rank": 0
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000016",
+          "name": "16 oz",
+          "ounces": 16,
+          "alcoholPrice": 17000,
+          "plainPrice": 12000,
+          "cups": 1,
+          "beers": 0,
+          "active": true,
+          "rank": 1
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000020",
+          "name": "20 oz",
+          "ounces": 20,
+          "alcoholPrice": 19500,
+          "plainPrice": 14500,
+          "cups": 1,
+          "beers": 0,
+          "active": true,
+          "rank": 2
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000024",
+          "name": "24 oz",
+          "ounces": 24,
+          "alcoholPrice": 23000,
+          "plainPrice": 17000,
+          "cups": 1,
+          "beers": 0,
+          "active": true,
+          "rank": 3
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000003000",
+          "name": "Nevera 3 litros",
+          "ounces": 0,
+          "alcoholPrice": null,
+          "plainPrice": null,
+          "cups": 0,
+          "beers": 2,
+          "active": false,
+          "rank": 4
+        }
+      ],
+      "orders": [],
+      "payments": [],
+      "deliveries": [],
+      "stock": [
+        {
+          "id": "acd164a0-95a9-4d76-b786-7354bb8828b6",
+          "eventId": "10041f17-903d-43e3-a16b-c1335201b024",
+          "article": "package:00000000-0000-4000-8000-000000000012",
+          "quantity": 1,
+          "reason": "initial",
+          "referenceId": "62a2f8a7-eff2-40b9-8a39-357dd85dd363",
+          "by": "10000000-0000-4000-8000-000000000001",
+          "at": "2026-10-23T16:00:00.000Z"
+        },
+        {
+          "id": "e8cac741-2b5e-4abf-aa6e-4d05881ea761",
+          "article": "package:00000000-0000-4000-8000-000000000012",
+          "quantity": -1,
+          "reason": "open_package",
+          "referenceId": "e8cac741-2b5e-4abf-aa6e-93b2b4e85d55",
+          "at": "2026-10-23T16:00:00.000Z",
+          "by": "10000000-0000-4000-8000-000000000004",
+          "eventId": "e8cac741-2b5e-4abf-aa6e-6eb3e9971694"
+        },
+        {
+          "id": "e8cac741-2b5e-4abf-aa6e-0700dcb072ca",
+          "article": "cup:00000000-0000-4000-8000-000000000012",
+          "quantity": 20,
+          "reason": "open_package",
+          "referenceId": "e8cac741-2b5e-4abf-aa6e-93b2b4e85d55",
+          "at": "2026-10-23T16:00:00.000Z",
+          "by": "10000000-0000-4000-8000-000000000004",
+          "eventId": "e8cac741-2b5e-4abf-aa6e-6eb3e9971694"
+        },
+        {
+          "id": "3a08dde8-9b32-46f1-b6d4-edd13cc41b73",
+          "article": "cup:00000000-0000-4000-8000-000000000012",
+          "quantity": -4,
+          "reason": "v4_employee_count",
+          "referenceId": "50b5976e-7ce9-4fb8-80b9-03fbb713e3cf",
+          "at": "2026-10-23T16:00:00.000Z",
+          "by": "10000000-0000-4000-8000-000000000004",
+          "eventId": "3a08dde8-9b32-46f1-b6d4-1779019735fb"
+        }
+      ],
+      "shifts": [
+        {
+          "id": "40000000-0000-4000-8000-000000000001",
+          "cashierId": "10000000-0000-4000-8000-000000000004",
+          "deviceId": "20000000-0000-4000-8000-000000000001",
+          "status": "closed",
+          "requestedAt": "2026-10-23T14:00:00.000Z",
+          "openedAt": "2026-10-23T14:00:00.000Z",
+          "authorizedBy": "10000000-0000-4000-8000-000000000001",
+          "base": 20000,
+          "openingSkipped": false,
+          "blindOpening": { "depth": "simple", "status": "matched" },
+          "visibleClosing": true,
+          "blindClosing": {
+            "status": "review",
+            "countIds": ["9853f8cb-bcbc-434d-818f-dd30d93be066", "50b5976e-7ce9-4fb8-80b9-03fbb713e3cf"]
+          },
+          "closingCountId": "50b5976e-7ce9-4fb8-80b9-03fbb713e3cf",
+          "closingFlow": {
+            "versions": [
+              {
+                "at": "2026-10-23T16:00:00.000Z",
+                "countId": "50b5976e-7ce9-4fb8-80b9-03fbb713e3cf",
+                "retained": 19000,
+                "sent": 0,
+                "payments": { "cash": 0, "transfer": 0, "byAccount": {} }
+              }
+            ]
+          },
+          "closedAt": "2026-10-23T16:00:00.000Z",
+          "retained": 19000,
+          "remittance": 0,
+          "closingReview": { "status": "pending" },
+          "v4EmployeeAdjusted": true
+        }
+      ],
+      "counts": [
+        {
+          "id": "9853f8cb-bcbc-434d-818f-dd30d93be066",
+          "kind": "closing",
+          "shiftId": "40000000-0000-4000-8000-000000000001",
+          "by": "10000000-0000-4000-8000-000000000004",
+          "at": "2026-10-23T16:00:00.000Z",
+          "receivedAt": "2026-10-23T16:00:00.000Z",
+          "blindAttempt": 1,
+          "cash": 19000,
+          "expectedCash": 20000,
+          "difference": -1000,
+          "items": {
+            "package:00000000-0000-4000-8000-000000000012": 0,
+            "cup:00000000-0000-4000-8000-000000000012": 16,
+            "package:00000000-0000-4000-8000-000000000016": 0,
+            "cup:00000000-0000-4000-8000-000000000016": 0,
+            "package:00000000-0000-4000-8000-000000000020": 0,
+            "cup:00000000-0000-4000-8000-000000000020": 0,
+            "package:00000000-0000-4000-8000-000000000024": 0,
+            "cup:00000000-0000-4000-8000-000000000024": 0
+          },
+          "expectedItems": {
+            "package:00000000-0000-4000-8000-000000000012": 0,
+            "cup:00000000-0000-4000-8000-000000000012": 20,
+            "package:00000000-0000-4000-8000-000000000016": 0,
+            "cup:00000000-0000-4000-8000-000000000016": 0,
+            "package:00000000-0000-4000-8000-000000000020": 0,
+            "cup:00000000-0000-4000-8000-000000000020": 0,
+            "package:00000000-0000-4000-8000-000000000024": 0,
+            "cup:00000000-0000-4000-8000-000000000024": 0
+          },
+          "differences": {
+            "package:00000000-0000-4000-8000-000000000012": 0,
+            "cup:00000000-0000-4000-8000-000000000012": -4,
+            "package:00000000-0000-4000-8000-000000000016": 0,
+            "cup:00000000-0000-4000-8000-000000000016": 0,
+            "package:00000000-0000-4000-8000-000000000020": 0,
+            "cup:00000000-0000-4000-8000-000000000020": 0,
+            "package:00000000-0000-4000-8000-000000000024": 0,
+            "cup:00000000-0000-4000-8000-000000000024": 0
+          },
+          "itemLabels": {
+            "package:00000000-0000-4000-8000-000000000012": "Paquetes · 12 oz",
+            "cup:00000000-0000-4000-8000-000000000012": "Vasos · 12 oz",
+            "package:00000000-0000-4000-8000-000000000016": "Paquetes · 16 oz",
+            "cup:00000000-0000-4000-8000-000000000016": "Vasos · 16 oz",
+            "package:00000000-0000-4000-8000-000000000020": "Paquetes · 20 oz",
+            "cup:00000000-0000-4000-8000-000000000020": "Vasos · 20 oz",
+            "package:00000000-0000-4000-8000-000000000024": "Paquetes · 24 oz",
+            "cup:00000000-0000-4000-8000-000000000024": "Vasos · 24 oz"
+          },
+          "notes": "",
+          "stockEventIds": ["10041f17-903d-43e3-a16b-c1335201b024", "e8cac741-2b5e-4abf-aa6e-6eb3e9971694"],
+          "openingVoidEventIds": [],
+          "visibleClosing": true,
+          "expectedPayments": { "transfer:60000000-0000-4000-8000-000000000001": 0 },
+          "paymentLabels": { "transfer:60000000-0000-4000-8000-000000000001": "Cuenta de prueba" },
+          "payments": { "transfer:60000000-0000-4000-8000-000000000001": 0 },
+          "paymentDifferences": { "transfer:60000000-0000-4000-8000-000000000001": 0 },
+          "checklist": [],
+          "additionRecipes": {
+            "cintas": { "supply:cintas": 1 },
+            "bonbon": { "supply:bombones": 1 },
+            "chicles": { "supply:minichicles": 1 },
+            "gomitas": { "supply:gomas-gusanitos": 2 },
+            "todos": {
+              "supply:bombones": 1,
+              "supply:gomas-gusanitos": 2,
+              "supply:cintas": 1,
+              "supply:minichicles": 1
+            }
+          },
+          "candyRecipes": {
+            "00000000-0000-4000-8000-000000000012": {
+              "supply:minichicles": 1,
+              "supply:gomas-gusanitos": 2,
+              "supply:cintas": 1,
+              "supply:bombones": 1
+            },
+            "00000000-0000-4000-8000-000000000016": {
+              "supply:minichicles": 1,
+              "supply:gomas-gusanitos": 2,
+              "supply:cintas": 1,
+              "supply:bombones": 1
+            },
+            "00000000-0000-4000-8000-000000000020": {
+              "supply:minichicles": 1,
+              "supply:gomas-gusanitos": 3,
+              "supply:cintas": 1,
+              "supply:bombones": 1
+            },
+            "00000000-0000-4000-8000-000000000024": {
+              "supply:minichicles": 2,
+              "supply:gomas-gusanitos": 3,
+              "supply:cintas": 1,
+              "supply:bombones": 1
+            },
+            "00000000-0000-4000-8000-000000003000": {
+              "supply:minichicles": 6,
+              "supply:gomas-gusanitos": 12,
+              "supply:cintas": 6,
+              "supply:bombones": 6
+            }
+          },
+          "businessDate": "2026-10-23"
+        },
+        {
+          "id": "50b5976e-7ce9-4fb8-80b9-03fbb713e3cf",
+          "kind": "closing",
+          "shiftId": "40000000-0000-4000-8000-000000000001",
+          "by": "10000000-0000-4000-8000-000000000004",
+          "at": "2026-10-23T16:00:00.000Z",
+          "receivedAt": "2026-10-23T16:00:00.000Z",
+          "blindAttempt": 2,
+          "cash": 19000,
+          "expectedCash": 20000,
+          "difference": -1000,
+          "items": {
+            "package:00000000-0000-4000-8000-000000000012": 0,
+            "cup:00000000-0000-4000-8000-000000000012": 16,
+            "package:00000000-0000-4000-8000-000000000016": 0,
+            "cup:00000000-0000-4000-8000-000000000016": 0,
+            "package:00000000-0000-4000-8000-000000000020": 0,
+            "cup:00000000-0000-4000-8000-000000000020": 0,
+            "package:00000000-0000-4000-8000-000000000024": 0,
+            "cup:00000000-0000-4000-8000-000000000024": 0
+          },
+          "expectedItems": {
+            "package:00000000-0000-4000-8000-000000000012": 0,
+            "cup:00000000-0000-4000-8000-000000000012": 20,
+            "package:00000000-0000-4000-8000-000000000016": 0,
+            "cup:00000000-0000-4000-8000-000000000016": 0,
+            "package:00000000-0000-4000-8000-000000000020": 0,
+            "cup:00000000-0000-4000-8000-000000000020": 0,
+            "package:00000000-0000-4000-8000-000000000024": 0,
+            "cup:00000000-0000-4000-8000-000000000024": 0
+          },
+          "differences": {
+            "package:00000000-0000-4000-8000-000000000012": 0,
+            "cup:00000000-0000-4000-8000-000000000012": -4,
+            "package:00000000-0000-4000-8000-000000000016": 0,
+            "cup:00000000-0000-4000-8000-000000000016": 0,
+            "package:00000000-0000-4000-8000-000000000020": 0,
+            "cup:00000000-0000-4000-8000-000000000020": 0,
+            "package:00000000-0000-4000-8000-000000000024": 0,
+            "cup:00000000-0000-4000-8000-000000000024": 0
+          },
+          "itemLabels": {
+            "package:00000000-0000-4000-8000-000000000012": "Paquetes · 12 oz",
+            "cup:00000000-0000-4000-8000-000000000012": "Vasos · 12 oz",
+            "package:00000000-0000-4000-8000-000000000016": "Paquetes · 16 oz",
+            "cup:00000000-0000-4000-8000-000000000016": "Vasos · 16 oz",
+            "package:00000000-0000-4000-8000-000000000020": "Paquetes · 20 oz",
+            "cup:00000000-0000-4000-8000-000000000020": "Vasos · 20 oz",
+            "package:00000000-0000-4000-8000-000000000024": "Paquetes · 24 oz",
+            "cup:00000000-0000-4000-8000-000000000024": "Vasos · 24 oz"
+          },
+          "notes": "Contamos otra vez",
+          "stockEventIds": ["10041f17-903d-43e3-a16b-c1335201b024", "e8cac741-2b5e-4abf-aa6e-6eb3e9971694"],
+          "openingVoidEventIds": [],
+          "visibleClosing": true,
+          "expectedPayments": { "transfer:60000000-0000-4000-8000-000000000001": 0 },
+          "paymentLabels": { "transfer:60000000-0000-4000-8000-000000000001": "Cuenta de prueba" },
+          "payments": { "transfer:60000000-0000-4000-8000-000000000001": 0 },
+          "paymentDifferences": { "transfer:60000000-0000-4000-8000-000000000001": 0 },
+          "checklist": [],
+          "additionRecipes": {
+            "cintas": { "supply:cintas": 1 },
+            "bonbon": { "supply:bombones": 1 },
+            "chicles": { "supply:minichicles": 1 },
+            "gomitas": { "supply:gomas-gusanitos": 2 },
+            "todos": {
+              "supply:bombones": 1,
+              "supply:gomas-gusanitos": 2,
+              "supply:cintas": 1,
+              "supply:minichicles": 1
+            }
+          },
+          "candyRecipes": {
+            "00000000-0000-4000-8000-000000000012": {
+              "supply:minichicles": 1,
+              "supply:gomas-gusanitos": 2,
+              "supply:cintas": 1,
+              "supply:bombones": 1
+            },
+            "00000000-0000-4000-8000-000000000016": {
+              "supply:minichicles": 1,
+              "supply:gomas-gusanitos": 2,
+              "supply:cintas": 1,
+              "supply:bombones": 1
+            },
+            "00000000-0000-4000-8000-000000000020": {
+              "supply:minichicles": 1,
+              "supply:gomas-gusanitos": 3,
+              "supply:cintas": 1,
+              "supply:bombones": 1
+            },
+            "00000000-0000-4000-8000-000000000024": {
+              "supply:minichicles": 2,
+              "supply:gomas-gusanitos": 3,
+              "supply:cintas": 1,
+              "supply:bombones": 1
+            },
+            "00000000-0000-4000-8000-000000003000": {
+              "supply:minichicles": 6,
+              "supply:gomas-gusanitos": 12,
+              "supply:cintas": 6,
+              "supply:bombones": 6
+            }
+          },
+          "businessDate": "2026-10-23"
+        }
+      ],
+      "shipments": [],
+      "receipts": [],
+      "expenses": [],
+      "locations": [
+        {
+          "id": "60000000-0000-4000-8000-000000000001",
+          "name": "Cuenta de prueba",
+          "type": "bank",
+          "custodianId": "10000000-0000-4000-8000-000000000001",
+          "bank": "Banco de prueba",
+          "account": "solo-pruebas",
+          "active": true,
+          "openingBalance": 0,
+          "receivesSales": true
+        }
+      ],
+      "transfers": [],
+      "promotions": [],
+      "coupons": [],
+      "requests": [
+        {
+          "id": "597b95aa-7bbe-4741-bee6-2a06ee73d094",
+          "type": "damage",
+          "by": "10000000-0000-4000-8000-000000000004",
+          "at": "2026-10-23T16:00:00.000Z",
+          "status": "pending",
+          "article": "cup:00000000-0000-4000-8000-000000000012",
+          "quantity": 4,
+          "notes": "Derrame · 4 vaso(s) vacío(s) · 12 oz · Se cayeron",
+          "evidenceId": "50000000-0000-4000-8000-000000000001",
+          "referenceId": "40000000-0000-4000-8000-000000000001",
+          "reportedLoss": {
+            "components": { "cup:00000000-0000-4000-8000-000000000012": 4 },
+            "unitCosts": { "cup:00000000-0000-4000-8000-000000000012": 0 },
+            "estimatedCost": 0,
+            "costMissing": true,
+            "photoRequired": true,
+            "description": "4 vaso(s) vacío(s) · 12 oz",
+            "kind": "cups",
+            "reason": "Derrame",
+            "from": "2026-10-23T15:00:00.000Z",
+            "until": "2026-10-23T16:00:00.000Z",
+            "notes": "Se cayeron",
+            "evidenceId": "50000000-0000-4000-8000-000000000001"
+          },
+          "businessDate": "2026-10-23"
+        }
+      ],
+      "goals": [],
+      "parameters": [
+        {
+          "id": "70000000-0000-4000-8000-000000000001",
+          "version": 1,
+          "kind": "catalog",
+          "by": "10000000-0000-4000-8000-000000000001",
+          "at": "2026-10-23T16:00:00.000Z",
+          "before": null,
+          "after": {
+            "sizes": [
+              {
+                "id": "00000000-0000-4000-8000-000000000012",
+                "name": "12 oz",
+                "ounces": 12,
+                "alcoholPrice": 14000,
+                "plainPrice": 10000,
+                "cups": 1,
+                "beers": 0,
+                "active": true,
+                "rank": 0
+              },
+              {
+                "id": "00000000-0000-4000-8000-000000000016",
+                "name": "16 oz",
+                "ounces": 16,
+                "alcoholPrice": 17000,
+                "plainPrice": 12000,
+                "cups": 1,
+                "beers": 0,
+                "active": true,
+                "rank": 1
+              },
+              {
+                "id": "00000000-0000-4000-8000-000000000020",
+                "name": "20 oz",
+                "ounces": 20,
+                "alcoholPrice": 19500,
+                "plainPrice": 14500,
+                "cups": 1,
+                "beers": 0,
+                "active": true,
+                "rank": 2
+              },
+              {
+                "id": "00000000-0000-4000-8000-000000000024",
+                "name": "24 oz",
+                "ounces": 24,
+                "alcoholPrice": 23000,
+                "plainPrice": 17000,
+                "cups": 1,
+                "beers": 0,
+                "active": true,
+                "rank": 3
+              },
+              {
+                "id": "00000000-0000-4000-8000-000000003000",
+                "name": "Nevera 3 litros",
+                "ounces": 0,
+                "alcoholPrice": null,
+                "plainPrice": null,
+                "cups": 0,
+                "beers": 2,
+                "active": false,
+                "rank": 4
+              }
+            ],
+            "flavors": [
+              {
+                "id": "30000000-0000-4000-8000-000000000001",
+                "name": "Sabor de prueba con licor",
+                "alcohol": true,
+                "active": true
+              },
+              {
+                "id": "30000000-0000-4000-8000-000000000002",
+                "name": "Sabor de prueba sin licor",
+                "alcohol": false,
+                "active": true
+              }
+            ],
+            "promotions": []
+          }
+        }
+      ],
+      "audit": [
+        {
+          "id": "e8cac741-2b5e-4abf-aa6e-82a7d12ada7e",
+          "eventId": "e8cac741-2b5e-4abf-aa6e-6eb3e9971694",
+          "by": "10000000-0000-4000-8000-000000000004",
+          "deviceId": "20000000-0000-4000-8000-000000000001",
+          "at": "2026-10-23T16:00:00.000Z",
+          "receivedAt": "2026-10-23T16:00:00.000Z",
+          "action": "open_package",
+          "referenceId": "e8cac741-2b5e-4abf-aa6e-93b2b4e85d55",
+          "detail": "Registro guardado."
+        },
+        {
+          "id": "597b95aa-7bbe-4741-bee6-3895fd012dd2",
+          "eventId": "597b95aa-7bbe-4741-bee6-d481c5bce138",
+          "by": "10000000-0000-4000-8000-000000000004",
+          "deviceId": "20000000-0000-4000-8000-000000000001",
+          "at": "2026-10-23T16:00:00.000Z",
+          "receivedAt": "2026-10-23T16:00:00.000Z",
+          "action": "report_damage",
+          "referenceId": "597b95aa-7bbe-4741-bee6-2a06ee73d094",
+          "detail": "Registro guardado."
+        },
+        {
+          "id": "9853f8cb-bcbc-434d-818f-3398b560a34e",
+          "eventId": "9853f8cb-bcbc-434d-818f-df8c8ddd6fa4",
+          "by": "10000000-0000-4000-8000-000000000004",
+          "deviceId": "20000000-0000-4000-8000-000000000001",
+          "at": "2026-10-23T16:00:00.000Z",
+          "receivedAt": "2026-10-23T16:00:00.000Z",
+          "action": "submit_blind_count",
+          "referenceId": "9853f8cb-bcbc-434d-818f-dd30d93be066",
+          "detail": "Algo no coincide. Vuelve a contar todo."
+        },
+        {
+          "id": "50b5976e-7ce9-4fb8-80b9-ed53db48a0e7",
+          "eventId": "50b5976e-7ce9-4fb8-80b9-0147e3f56c0d",
+          "by": "10000000-0000-4000-8000-000000000004",
+          "deviceId": "20000000-0000-4000-8000-000000000001",
+          "at": "2026-10-23T16:00:00.000Z",
+          "receivedAt": "2026-10-23T16:00:00.000Z",
+          "action": "submit_blind_count",
+          "referenceId": "50b5976e-7ce9-4fb8-80b9-03fbb713e3cf",
+          "detail": "Conteo guardado. Reparte el efectivo para enviar el cierre."
+        },
+        {
+          "id": "3a08dde8-9b32-46f1-b6d4-fb6d392af911",
+          "eventId": "3a08dde8-9b32-46f1-b6d4-1779019735fb",
+          "by": "10000000-0000-4000-8000-000000000004",
+          "deviceId": "20000000-0000-4000-8000-000000000001",
+          "at": "2026-10-23T16:00:00.000Z",
+          "receivedAt": "2026-10-23T16:00:00.000Z",
+          "action": "submit_closing",
+          "referenceId": "40000000-0000-4000-8000-000000000001",
+          "detail": "Cierre enviado para aprobación."
+        }
+      ],
+      "notifications": [
+        {
+          "id": "597b95aa-7bbe-4741-bee6-46569728aeeb",
+          "channel": "mermas",
+          "text": "4 vaso(s) vacío(s) · 12 oz · Derrame · 2026-10-23T15:00:00.000Z–2026-10-23T16:00:00.000Z. Pendiente de aprobación.",
+          "at": "2026-10-23T16:00:00.000Z",
+          "status": "pending",
+          "attempts": 0,
+          "type": "reported_loss"
+        },
+        {
+          "id": "9853f8cb-bcbc-434d-818f-4d5bdf492077",
+          "channel": "mermas",
+          "text": "Cierre enviado · -4 Vasos · 12 oz, -1000 COP",
+          "at": "2026-10-23T16:00:00.000Z",
+          "status": "pending",
+          "attempts": 0,
+          "type": "cierre",
+          "referenceId": "40000000-0000-4000-8000-000000000001"
+        },
+        {
+          "id": "50b5976e-7ce9-4fb8-80b9-9390b16123de",
+          "channel": "mermas",
+          "text": "Cierre enviado · -4 Vasos · 12 oz, -1000 COP",
+          "at": "2026-10-23T16:00:00.000Z",
+          "status": "pending",
+          "attempts": 0,
+          "type": "cierre",
+          "referenceId": "40000000-0000-4000-8000-000000000001"
+        }
+      ],
+      "packages": [
+        {
+          "id": "e8cac741-2b5e-4abf-aa6e-93b2b4e85d55",
+          "sizeId": "00000000-0000-4000-8000-000000000012",
+          "units": 20,
+          "openedAt": "2026-10-23T16:00:00.000Z",
+          "recordedAt": "2026-10-23T16:00:00.000Z",
+          "shiftId": "40000000-0000-4000-8000-000000000001",
+          "by": "10000000-0000-4000-8000-000000000004",
+          "openingEffect": {
+            "eventId": "e8cac741-2b5e-4abf-aa6e-6eb3e9971694",
+            "components": {
+              "package:00000000-0000-4000-8000-000000000012": -1,
+              "cup:00000000-0000-4000-8000-000000000012": 20
+            }
+          },
+          "businessDate": "2026-10-23"
+        }
+      ],
+      "bags": [],
+      "attachments": [
+        {
+          "id": "50000000-0000-4000-8000-000000000001",
+          "by": "10000000-0000-4000-8000-000000000004",
+          "createdAt": "2026-10-23T16:00:00.000Z",
+          "name": "soporte.jpg",
+          "mime": "image/jpeg",
+          "size": 100,
+          "status": "pending"
+        }
+      ],
+      "outages": []
+    },
+    "v4-18": {
+      "settings": [
+        {
+          "id": "00000000-0000-4000-8000-000000000001",
+          "version": 1,
+          "cashLimit": 500000,
+          "expenseLimit": 30000,
+          "expenseCategories": ["Insumos", "Transporte", "Aseo", "Mantenimiento"],
+          "courtesyQuota": 3,
+          "cupPackageUnits": 20,
+          "bagOunces": 202.884136,
+          "liquidTolerance": null,
+          "liquidBagWindow": 5,
+          "syncWarningMinutes": 120,
+          "skipOpeningCount": false,
+          "baseline": true,
+          "businessName": "Dexter’s Granizados",
+          "lastRetainedCash": 19000,
+          "lastCountId": "61b4ca72-f3ba-4cd4-b65c-d6702e4fd160",
+          "v4Enabled": true,
+          "v4": {
+            "candies": [
+              {
+                "id": "supply:gomas-gusanitos",
+                "name": "Gusanitos",
+                "unit": "unidades",
+                "perBag": 100,
+                "cost": 0
+              },
+              { "id": "supply:cintas", "name": "Cintas", "unit": "unidades", "perBag": 520, "cost": 0 },
+              { "id": "supply:bombones", "name": "Bombones", "unit": "unidades", "perBag": 48, "cost": 0 },
+              { "id": "supply:minichicles", "name": "Minichicles", "unit": "oz", "perBag": 35, "cost": 0 }
+            ]
+          }
+        }
+      ],
+      "flavors": [
+        {
+          "id": "30000000-0000-4000-8000-000000000001",
+          "name": "Sabor de prueba con licor",
+          "alcohol": true,
+          "active": true
+        },
+        {
+          "id": "30000000-0000-4000-8000-000000000002",
+          "name": "Sabor de prueba sin licor",
+          "alcohol": false,
+          "active": true
+        }
+      ],
+      "sizes": [
+        {
+          "id": "00000000-0000-4000-8000-000000000012",
+          "name": "12 oz",
+          "ounces": 12,
+          "alcoholPrice": 14000,
+          "plainPrice": 10000,
+          "cups": 1,
+          "beers": 0,
+          "active": true,
+          "rank": 0
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000016",
+          "name": "16 oz",
+          "ounces": 16,
+          "alcoholPrice": 17000,
+          "plainPrice": 12000,
+          "cups": 1,
+          "beers": 0,
+          "active": true,
+          "rank": 1
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000020",
+          "name": "20 oz",
+          "ounces": 20,
+          "alcoholPrice": 19500,
+          "plainPrice": 14500,
+          "cups": 1,
+          "beers": 0,
+          "active": true,
+          "rank": 2
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000024",
+          "name": "24 oz",
+          "ounces": 24,
+          "alcoholPrice": 23000,
+          "plainPrice": 17000,
+          "cups": 1,
+          "beers": 0,
+          "active": true,
+          "rank": 3
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000003000",
+          "name": "Nevera 3 litros",
+          "ounces": 0,
+          "alcoholPrice": null,
+          "plainPrice": null,
+          "cups": 0,
+          "beers": 2,
+          "active": false,
+          "rank": 4
+        }
+      ],
+      "orders": [],
+      "payments": [],
+      "deliveries": [],
+      "stock": [
+        {
+          "id": "63526b50-be10-4c05-a35a-9b4e71c854fb",
+          "eventId": "fddca9dd-0bde-4f64-9d84-7ab0eec6b0cf",
+          "article": "package:00000000-0000-4000-8000-000000000012",
+          "quantity": 1,
+          "reason": "initial",
+          "referenceId": "bdc725d1-bbcb-4d4b-8298-ecd64ef1705c",
+          "by": "10000000-0000-4000-8000-000000000001",
+          "at": "2026-10-23T16:00:00.000Z"
+        },
+        {
+          "id": "501f10fc-de33-4438-8b54-180475555fb3",
+          "article": "package:00000000-0000-4000-8000-000000000012",
+          "quantity": -1,
+          "reason": "open_package",
+          "referenceId": "501f10fc-de33-4438-8b54-c6b349a3a587",
+          "at": "2026-10-23T16:00:00.000Z",
+          "by": "10000000-0000-4000-8000-000000000004",
+          "eventId": "501f10fc-de33-4438-8b54-3bb214dcee46"
+        },
+        {
+          "id": "501f10fc-de33-4438-8b54-520121fb8a18",
+          "article": "cup:00000000-0000-4000-8000-000000000012",
+          "quantity": 20,
+          "reason": "open_package",
+          "referenceId": "501f10fc-de33-4438-8b54-c6b349a3a587",
+          "at": "2026-10-23T16:00:00.000Z",
+          "by": "10000000-0000-4000-8000-000000000004",
+          "eventId": "501f10fc-de33-4438-8b54-3bb214dcee46"
+        },
+        {
+          "id": "1397d592-afda-4051-ac9b-b1db8eccb7c6",
+          "article": "cup:00000000-0000-4000-8000-000000000012",
+          "quantity": -2,
+          "reason": "v4_employee_count",
+          "referenceId": "61b4ca72-f3ba-4cd4-b65c-d6702e4fd160",
+          "at": "2026-10-23T16:00:00.000Z",
+          "by": "10000000-0000-4000-8000-000000000004",
+          "eventId": "1397d592-afda-4051-ac9b-f22939852129"
+        }
+      ],
+      "shifts": [
+        {
+          "id": "40000000-0000-4000-8000-000000000001",
+          "cashierId": "10000000-0000-4000-8000-000000000004",
+          "deviceId": "20000000-0000-4000-8000-000000000001",
+          "status": "closed",
+          "requestedAt": "2026-10-23T14:00:00.000Z",
+          "openedAt": "2026-10-23T14:00:00.000Z",
+          "authorizedBy": "10000000-0000-4000-8000-000000000001",
+          "base": 20000,
+          "openingSkipped": false,
+          "blindOpening": { "depth": "simple", "status": "matched" },
+          "visibleClosing": true,
+          "blindClosing": {
+            "status": "review",
+            "countIds": ["7ad121c0-21ee-4c54-96dc-2a33985c8ce2", "61b4ca72-f3ba-4cd4-b65c-d6702e4fd160"]
+          },
+          "closingCountId": "61b4ca72-f3ba-4cd4-b65c-d6702e4fd160",
+          "closingFlow": {
+            "versions": [
+              {
+                "at": "2026-10-23T16:00:00.000Z",
+                "countId": "61b4ca72-f3ba-4cd4-b65c-d6702e4fd160",
+                "retained": 19000,
+                "sent": 0,
+                "payments": { "cash": 0, "transfer": 0, "byAccount": {} }
+              }
+            ]
+          },
+          "closedAt": "2026-10-23T16:00:00.000Z",
+          "retained": 19000,
+          "remittance": 0,
+          "closingReview": { "status": "pending" },
+          "v4EmployeeAdjusted": true
+        }
+      ],
+      "counts": [
+        {
+          "id": "7ad121c0-21ee-4c54-96dc-2a33985c8ce2",
+          "kind": "closing",
+          "shiftId": "40000000-0000-4000-8000-000000000001",
+          "by": "10000000-0000-4000-8000-000000000004",
+          "at": "2026-10-23T16:00:00.000Z",
+          "receivedAt": "2026-10-23T16:00:00.000Z",
+          "blindAttempt": 1,
+          "cash": 19000,
+          "expectedCash": 20000,
+          "difference": -1000,
+          "items": {
+            "package:00000000-0000-4000-8000-000000000012": 0,
+            "cup:00000000-0000-4000-8000-000000000012": 18,
+            "package:00000000-0000-4000-8000-000000000016": 0,
+            "cup:00000000-0000-4000-8000-000000000016": 0,
+            "package:00000000-0000-4000-8000-000000000020": 0,
+            "cup:00000000-0000-4000-8000-000000000020": 0,
+            "package:00000000-0000-4000-8000-000000000024": 0,
+            "cup:00000000-0000-4000-8000-000000000024": 0
+          },
+          "expectedItems": {
+            "package:00000000-0000-4000-8000-000000000012": 0,
+            "cup:00000000-0000-4000-8000-000000000012": 20,
+            "package:00000000-0000-4000-8000-000000000016": 0,
+            "cup:00000000-0000-4000-8000-000000000016": 0,
+            "package:00000000-0000-4000-8000-000000000020": 0,
+            "cup:00000000-0000-4000-8000-000000000020": 0,
+            "package:00000000-0000-4000-8000-000000000024": 0,
+            "cup:00000000-0000-4000-8000-000000000024": 0
+          },
+          "differences": {
+            "package:00000000-0000-4000-8000-000000000012": 0,
+            "cup:00000000-0000-4000-8000-000000000012": -2,
+            "package:00000000-0000-4000-8000-000000000016": 0,
+            "cup:00000000-0000-4000-8000-000000000016": 0,
+            "package:00000000-0000-4000-8000-000000000020": 0,
+            "cup:00000000-0000-4000-8000-000000000020": 0,
+            "package:00000000-0000-4000-8000-000000000024": 0,
+            "cup:00000000-0000-4000-8000-000000000024": 0
+          },
+          "itemLabels": {
+            "package:00000000-0000-4000-8000-000000000012": "Paquetes · 12 oz",
+            "cup:00000000-0000-4000-8000-000000000012": "Vasos · 12 oz",
+            "package:00000000-0000-4000-8000-000000000016": "Paquetes · 16 oz",
+            "cup:00000000-0000-4000-8000-000000000016": "Vasos · 16 oz",
+            "package:00000000-0000-4000-8000-000000000020": "Paquetes · 20 oz",
+            "cup:00000000-0000-4000-8000-000000000020": "Vasos · 20 oz",
+            "package:00000000-0000-4000-8000-000000000024": "Paquetes · 24 oz",
+            "cup:00000000-0000-4000-8000-000000000024": "Vasos · 24 oz"
+          },
+          "notes": "",
+          "stockEventIds": ["fddca9dd-0bde-4f64-9d84-7ab0eec6b0cf", "501f10fc-de33-4438-8b54-3bb214dcee46"],
+          "openingVoidEventIds": [],
+          "visibleClosing": true,
+          "expectedPayments": { "transfer:60000000-0000-4000-8000-000000000001": 0 },
+          "paymentLabels": { "transfer:60000000-0000-4000-8000-000000000001": "Cuenta de prueba" },
+          "payments": { "transfer:60000000-0000-4000-8000-000000000001": 0 },
+          "paymentDifferences": { "transfer:60000000-0000-4000-8000-000000000001": 0 },
+          "checklist": [],
+          "additionRecipes": {
+            "cintas": { "supply:cintas": 1 },
+            "bonbon": { "supply:bombones": 1 },
+            "chicles": { "supply:minichicles": 1 },
+            "gomitas": { "supply:gomas-gusanitos": 2 },
+            "todos": {
+              "supply:bombones": 1,
+              "supply:gomas-gusanitos": 2,
+              "supply:cintas": 1,
+              "supply:minichicles": 1
+            }
+          },
+          "candyRecipes": {
+            "00000000-0000-4000-8000-000000000012": {
+              "supply:minichicles": 1,
+              "supply:gomas-gusanitos": 2,
+              "supply:cintas": 1,
+              "supply:bombones": 1
+            },
+            "00000000-0000-4000-8000-000000000016": {
+              "supply:minichicles": 1,
+              "supply:gomas-gusanitos": 2,
+              "supply:cintas": 1,
+              "supply:bombones": 1
+            },
+            "00000000-0000-4000-8000-000000000020": {
+              "supply:minichicles": 1,
+              "supply:gomas-gusanitos": 3,
+              "supply:cintas": 1,
+              "supply:bombones": 1
+            },
+            "00000000-0000-4000-8000-000000000024": {
+              "supply:minichicles": 2,
+              "supply:gomas-gusanitos": 3,
+              "supply:cintas": 1,
+              "supply:bombones": 1
+            },
+            "00000000-0000-4000-8000-000000003000": {
+              "supply:minichicles": 6,
+              "supply:gomas-gusanitos": 12,
+              "supply:cintas": 6,
+              "supply:bombones": 6
+            }
+          },
+          "businessDate": "2026-10-23"
+        },
+        {
+          "id": "61b4ca72-f3ba-4cd4-b65c-d6702e4fd160",
+          "kind": "closing",
+          "shiftId": "40000000-0000-4000-8000-000000000001",
+          "by": "10000000-0000-4000-8000-000000000004",
+          "at": "2026-10-23T16:00:00.000Z",
+          "receivedAt": "2026-10-23T16:00:00.000Z",
+          "blindAttempt": 2,
+          "cash": 19000,
+          "expectedCash": 20000,
+          "difference": -1000,
+          "items": {
+            "package:00000000-0000-4000-8000-000000000012": 0,
+            "cup:00000000-0000-4000-8000-000000000012": 18,
+            "package:00000000-0000-4000-8000-000000000016": 0,
+            "cup:00000000-0000-4000-8000-000000000016": 0,
+            "package:00000000-0000-4000-8000-000000000020": 0,
+            "cup:00000000-0000-4000-8000-000000000020": 0,
+            "package:00000000-0000-4000-8000-000000000024": 0,
+            "cup:00000000-0000-4000-8000-000000000024": 0
+          },
+          "expectedItems": {
+            "package:00000000-0000-4000-8000-000000000012": 0,
+            "cup:00000000-0000-4000-8000-000000000012": 20,
+            "package:00000000-0000-4000-8000-000000000016": 0,
+            "cup:00000000-0000-4000-8000-000000000016": 0,
+            "package:00000000-0000-4000-8000-000000000020": 0,
+            "cup:00000000-0000-4000-8000-000000000020": 0,
+            "package:00000000-0000-4000-8000-000000000024": 0,
+            "cup:00000000-0000-4000-8000-000000000024": 0
+          },
+          "differences": {
+            "package:00000000-0000-4000-8000-000000000012": 0,
+            "cup:00000000-0000-4000-8000-000000000012": -2,
+            "package:00000000-0000-4000-8000-000000000016": 0,
+            "cup:00000000-0000-4000-8000-000000000016": 0,
+            "package:00000000-0000-4000-8000-000000000020": 0,
+            "cup:00000000-0000-4000-8000-000000000020": 0,
+            "package:00000000-0000-4000-8000-000000000024": 0,
+            "cup:00000000-0000-4000-8000-000000000024": 0
+          },
+          "itemLabels": {
+            "package:00000000-0000-4000-8000-000000000012": "Paquetes · 12 oz",
+            "cup:00000000-0000-4000-8000-000000000012": "Vasos · 12 oz",
+            "package:00000000-0000-4000-8000-000000000016": "Paquetes · 16 oz",
+            "cup:00000000-0000-4000-8000-000000000016": "Vasos · 16 oz",
+            "package:00000000-0000-4000-8000-000000000020": "Paquetes · 20 oz",
+            "cup:00000000-0000-4000-8000-000000000020": "Vasos · 20 oz",
+            "package:00000000-0000-4000-8000-000000000024": "Paquetes · 24 oz",
+            "cup:00000000-0000-4000-8000-000000000024": "Vasos · 24 oz"
+          },
+          "notes": "Contamos otra vez",
+          "stockEventIds": ["fddca9dd-0bde-4f64-9d84-7ab0eec6b0cf", "501f10fc-de33-4438-8b54-3bb214dcee46"],
+          "openingVoidEventIds": [],
+          "visibleClosing": true,
+          "expectedPayments": { "transfer:60000000-0000-4000-8000-000000000001": 0 },
+          "paymentLabels": { "transfer:60000000-0000-4000-8000-000000000001": "Cuenta de prueba" },
+          "payments": { "transfer:60000000-0000-4000-8000-000000000001": 0 },
+          "paymentDifferences": { "transfer:60000000-0000-4000-8000-000000000001": 0 },
+          "checklist": [],
+          "additionRecipes": {
+            "cintas": { "supply:cintas": 1 },
+            "bonbon": { "supply:bombones": 1 },
+            "chicles": { "supply:minichicles": 1 },
+            "gomitas": { "supply:gomas-gusanitos": 2 },
+            "todos": {
+              "supply:bombones": 1,
+              "supply:gomas-gusanitos": 2,
+              "supply:cintas": 1,
+              "supply:minichicles": 1
+            }
+          },
+          "candyRecipes": {
+            "00000000-0000-4000-8000-000000000012": {
+              "supply:minichicles": 1,
+              "supply:gomas-gusanitos": 2,
+              "supply:cintas": 1,
+              "supply:bombones": 1
+            },
+            "00000000-0000-4000-8000-000000000016": {
+              "supply:minichicles": 1,
+              "supply:gomas-gusanitos": 2,
+              "supply:cintas": 1,
+              "supply:bombones": 1
+            },
+            "00000000-0000-4000-8000-000000000020": {
+              "supply:minichicles": 1,
+              "supply:gomas-gusanitos": 3,
+              "supply:cintas": 1,
+              "supply:bombones": 1
+            },
+            "00000000-0000-4000-8000-000000000024": {
+              "supply:minichicles": 2,
+              "supply:gomas-gusanitos": 3,
+              "supply:cintas": 1,
+              "supply:bombones": 1
+            },
+            "00000000-0000-4000-8000-000000003000": {
+              "supply:minichicles": 6,
+              "supply:gomas-gusanitos": 12,
+              "supply:cintas": 6,
+              "supply:bombones": 6
+            }
+          },
+          "businessDate": "2026-10-23"
+        }
+      ],
+      "shipments": [],
+      "receipts": [],
+      "expenses": [],
+      "locations": [
+        {
+          "id": "60000000-0000-4000-8000-000000000001",
+          "name": "Cuenta de prueba",
+          "type": "bank",
+          "custodianId": "10000000-0000-4000-8000-000000000001",
+          "bank": "Banco de prueba",
+          "account": "solo-pruebas",
+          "active": true,
+          "openingBalance": 0,
+          "receivesSales": true
+        }
+      ],
+      "transfers": [],
+      "promotions": [],
+      "coupons": [],
+      "requests": [
+        {
+          "id": "2406c710-b241-42ee-80e5-355a77bd6437",
+          "type": "damage",
+          "by": "10000000-0000-4000-8000-000000000004",
+          "at": "2026-10-23T16:00:00.000Z",
+          "status": "pending",
+          "article": "cup:00000000-0000-4000-8000-000000000012",
+          "quantity": 4,
+          "notes": "Derrame · 4 vaso(s) vacío(s) · 12 oz · Se cayeron",
+          "evidenceId": "50000000-0000-4000-8000-000000000001",
+          "referenceId": "40000000-0000-4000-8000-000000000001",
+          "reportedLoss": {
+            "components": { "cup:00000000-0000-4000-8000-000000000012": 4 },
+            "unitCosts": { "cup:00000000-0000-4000-8000-000000000012": 0 },
+            "estimatedCost": 0,
+            "costMissing": true,
+            "photoRequired": true,
+            "description": "4 vaso(s) vacío(s) · 12 oz",
+            "kind": "cups",
+            "reason": "Derrame",
+            "from": "2026-10-23T15:00:00.000Z",
+            "until": "2026-10-23T16:00:00.000Z",
+            "notes": "Se cayeron",
+            "evidenceId": "50000000-0000-4000-8000-000000000001"
+          },
+          "businessDate": "2026-10-23"
+        }
+      ],
+      "goals": [],
+      "parameters": [
+        {
+          "id": "70000000-0000-4000-8000-000000000001",
+          "version": 1,
+          "kind": "catalog",
+          "by": "10000000-0000-4000-8000-000000000001",
+          "at": "2026-10-23T16:00:00.000Z",
+          "before": null,
+          "after": {
+            "sizes": [
+              {
+                "id": "00000000-0000-4000-8000-000000000012",
+                "name": "12 oz",
+                "ounces": 12,
+                "alcoholPrice": 14000,
+                "plainPrice": 10000,
+                "cups": 1,
+                "beers": 0,
+                "active": true,
+                "rank": 0
+              },
+              {
+                "id": "00000000-0000-4000-8000-000000000016",
+                "name": "16 oz",
+                "ounces": 16,
+                "alcoholPrice": 17000,
+                "plainPrice": 12000,
+                "cups": 1,
+                "beers": 0,
+                "active": true,
+                "rank": 1
+              },
+              {
+                "id": "00000000-0000-4000-8000-000000000020",
+                "name": "20 oz",
+                "ounces": 20,
+                "alcoholPrice": 19500,
+                "plainPrice": 14500,
+                "cups": 1,
+                "beers": 0,
+                "active": true,
+                "rank": 2
+              },
+              {
+                "id": "00000000-0000-4000-8000-000000000024",
+                "name": "24 oz",
+                "ounces": 24,
+                "alcoholPrice": 23000,
+                "plainPrice": 17000,
+                "cups": 1,
+                "beers": 0,
+                "active": true,
+                "rank": 3
+              },
+              {
+                "id": "00000000-0000-4000-8000-000000003000",
+                "name": "Nevera 3 litros",
+                "ounces": 0,
+                "alcoholPrice": null,
+                "plainPrice": null,
+                "cups": 0,
+                "beers": 2,
+                "active": false,
+                "rank": 4
+              }
+            ],
+            "flavors": [
+              {
+                "id": "30000000-0000-4000-8000-000000000001",
+                "name": "Sabor de prueba con licor",
+                "alcohol": true,
+                "active": true
+              },
+              {
+                "id": "30000000-0000-4000-8000-000000000002",
+                "name": "Sabor de prueba sin licor",
+                "alcohol": false,
+                "active": true
+              }
+            ],
+            "promotions": []
+          }
+        }
+      ],
+      "audit": [
+        {
+          "id": "501f10fc-de33-4438-8b54-d7a62c6122ac",
+          "eventId": "501f10fc-de33-4438-8b54-3bb214dcee46",
+          "by": "10000000-0000-4000-8000-000000000004",
+          "deviceId": "20000000-0000-4000-8000-000000000001",
+          "at": "2026-10-23T16:00:00.000Z",
+          "receivedAt": "2026-10-23T16:00:00.000Z",
+          "action": "open_package",
+          "referenceId": "501f10fc-de33-4438-8b54-c6b349a3a587",
+          "detail": "Registro guardado."
+        },
+        {
+          "id": "2406c710-b241-42ee-80e5-27c964cf9971",
+          "eventId": "2406c710-b241-42ee-80e5-cbdd5c72559b",
+          "by": "10000000-0000-4000-8000-000000000004",
+          "deviceId": "20000000-0000-4000-8000-000000000001",
+          "at": "2026-10-23T16:00:00.000Z",
+          "receivedAt": "2026-10-23T16:00:00.000Z",
+          "action": "report_damage",
+          "referenceId": "2406c710-b241-42ee-80e5-355a77bd6437",
+          "detail": "Registro guardado."
+        },
+        {
+          "id": "7ad121c0-21ee-4c54-96dc-c49bf407cfca",
+          "eventId": "7ad121c0-21ee-4c54-96dc-288fccba0320",
+          "by": "10000000-0000-4000-8000-000000000004",
+          "deviceId": "20000000-0000-4000-8000-000000000001",
+          "at": "2026-10-23T16:00:00.000Z",
+          "receivedAt": "2026-10-23T16:00:00.000Z",
+          "action": "submit_blind_count",
+          "referenceId": "7ad121c0-21ee-4c54-96dc-2a33985c8ce2",
+          "detail": "Algo no coincide. Vuelve a contar todo."
+        },
+        {
+          "id": "61b4ca72-f3ba-4cd4-b65c-38d842149248",
+          "eventId": "61b4ca72-f3ba-4cd4-b65c-d4cc7aa95ea2",
+          "by": "10000000-0000-4000-8000-000000000004",
+          "deviceId": "20000000-0000-4000-8000-000000000001",
+          "at": "2026-10-23T16:00:00.000Z",
+          "receivedAt": "2026-10-23T16:00:00.000Z",
+          "action": "submit_blind_count",
+          "referenceId": "61b4ca72-f3ba-4cd4-b65c-d6702e4fd160",
+          "detail": "Conteo guardado. Reparte el efectivo para enviar el cierre."
+        },
+        {
+          "id": "1397d592-afda-4051-ac9b-1e3d0138edc3",
+          "eventId": "1397d592-afda-4051-ac9b-f22939852129",
+          "by": "10000000-0000-4000-8000-000000000004",
+          "deviceId": "20000000-0000-4000-8000-000000000001",
+          "at": "2026-10-23T16:00:00.000Z",
+          "receivedAt": "2026-10-23T16:00:00.000Z",
+          "action": "submit_closing",
+          "referenceId": "40000000-0000-4000-8000-000000000001",
+          "detail": "Cierre enviado para aprobación."
+        }
+      ],
+      "notifications": [
+        {
+          "id": "2406c710-b241-42ee-80e5-590a0ee61a48",
+          "channel": "mermas",
+          "text": "4 vaso(s) vacío(s) · 12 oz · Derrame · 2026-10-23T15:00:00.000Z–2026-10-23T16:00:00.000Z. Pendiente de aprobación.",
+          "at": "2026-10-23T16:00:00.000Z",
+          "status": "pending",
+          "attempts": 0,
+          "type": "reported_loss"
+        },
+        {
+          "id": "7ad121c0-21ee-4c54-96dc-ba589e2e4cf3",
+          "channel": "mermas",
+          "text": "Cierre enviado · -2 Vasos · 12 oz, -1000 COP",
+          "at": "2026-10-23T16:00:00.000Z",
+          "status": "pending",
+          "attempts": 0,
+          "type": "cierre",
+          "referenceId": "40000000-0000-4000-8000-000000000001"
+        },
+        {
+          "id": "61b4ca72-f3ba-4cd4-b65c-461b283d1171",
+          "channel": "mermas",
+          "text": "Cierre enviado · -2 Vasos · 12 oz, -1000 COP",
+          "at": "2026-10-23T16:00:00.000Z",
+          "status": "pending",
+          "attempts": 0,
+          "type": "cierre",
+          "referenceId": "40000000-0000-4000-8000-000000000001"
+        }
+      ],
+      "packages": [
+        {
+          "id": "501f10fc-de33-4438-8b54-c6b349a3a587",
+          "sizeId": "00000000-0000-4000-8000-000000000012",
+          "units": 20,
+          "openedAt": "2026-10-23T16:00:00.000Z",
+          "recordedAt": "2026-10-23T16:00:00.000Z",
+          "shiftId": "40000000-0000-4000-8000-000000000001",
+          "by": "10000000-0000-4000-8000-000000000004",
+          "openingEffect": {
+            "eventId": "501f10fc-de33-4438-8b54-3bb214dcee46",
+            "components": {
+              "package:00000000-0000-4000-8000-000000000012": -1,
+              "cup:00000000-0000-4000-8000-000000000012": 20
+            }
+          },
+          "businessDate": "2026-10-23"
+        }
+      ],
+      "bags": [],
+      "attachments": [
+        {
+          "id": "50000000-0000-4000-8000-000000000001",
+          "by": "10000000-0000-4000-8000-000000000004",
+          "createdAt": "2026-10-23T16:00:00.000Z",
+          "name": "soporte.jpg",
+          "mime": "image/jpeg",
+          "size": 100,
+          "status": "pending"
+        }
+      ],
+      "outages": []
+    },
+    "v4-20": {
+      "settings": [
+        {
+          "id": "00000000-0000-4000-8000-000000000001",
+          "version": 1,
+          "cashLimit": 500000,
+          "expenseLimit": 30000,
+          "expenseCategories": ["Insumos", "Transporte", "Aseo", "Mantenimiento"],
+          "courtesyQuota": 3,
+          "cupPackageUnits": 20,
+          "bagOunces": 202.884136,
+          "liquidTolerance": null,
+          "liquidBagWindow": 5,
+          "syncWarningMinutes": 120,
+          "skipOpeningCount": false,
+          "baseline": true,
+          "businessName": "Dexter’s Granizados",
+          "lastRetainedCash": 19000,
+          "lastCountId": "fead99b4-df76-4c80-9edd-da173379c38f",
+          "v4Enabled": true,
+          "v4": {
+            "candies": [
+              {
+                "id": "supply:gomas-gusanitos",
+                "name": "Gusanitos",
+                "unit": "unidades",
+                "perBag": 100,
+                "cost": 0
+              },
+              { "id": "supply:cintas", "name": "Cintas", "unit": "unidades", "perBag": 520, "cost": 0 },
+              { "id": "supply:bombones", "name": "Bombones", "unit": "unidades", "perBag": 48, "cost": 0 },
+              { "id": "supply:minichicles", "name": "Minichicles", "unit": "oz", "perBag": 35, "cost": 0 }
+            ]
+          }
+        }
+      ],
+      "flavors": [
+        {
+          "id": "30000000-0000-4000-8000-000000000001",
+          "name": "Sabor de prueba con licor",
+          "alcohol": true,
+          "active": true
+        },
+        {
+          "id": "30000000-0000-4000-8000-000000000002",
+          "name": "Sabor de prueba sin licor",
+          "alcohol": false,
+          "active": true
+        }
+      ],
+      "sizes": [
+        {
+          "id": "00000000-0000-4000-8000-000000000012",
+          "name": "12 oz",
+          "ounces": 12,
+          "alcoholPrice": 14000,
+          "plainPrice": 10000,
+          "cups": 1,
+          "beers": 0,
+          "active": true,
+          "rank": 0
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000016",
+          "name": "16 oz",
+          "ounces": 16,
+          "alcoholPrice": 17000,
+          "plainPrice": 12000,
+          "cups": 1,
+          "beers": 0,
+          "active": true,
+          "rank": 1
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000020",
+          "name": "20 oz",
+          "ounces": 20,
+          "alcoholPrice": 19500,
+          "plainPrice": 14500,
+          "cups": 1,
+          "beers": 0,
+          "active": true,
+          "rank": 2
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000024",
+          "name": "24 oz",
+          "ounces": 24,
+          "alcoholPrice": 23000,
+          "plainPrice": 17000,
+          "cups": 1,
+          "beers": 0,
+          "active": true,
+          "rank": 3
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000003000",
+          "name": "Nevera 3 litros",
+          "ounces": 0,
+          "alcoholPrice": null,
+          "plainPrice": null,
+          "cups": 0,
+          "beers": 2,
+          "active": false,
+          "rank": 4
+        }
+      ],
+      "orders": [],
+      "payments": [],
+      "deliveries": [],
+      "stock": [
+        {
+          "id": "874e0deb-e882-4bd6-9b20-1b7dba364fc4",
+          "eventId": "0885c48e-023c-4ad1-b7ff-a18d4ee1646f",
+          "article": "package:00000000-0000-4000-8000-000000000012",
+          "quantity": 1,
+          "reason": "initial",
+          "referenceId": "602f7247-7ca6-426e-8432-b9c07dc9d41e",
+          "by": "10000000-0000-4000-8000-000000000001",
+          "at": "2026-10-23T16:00:00.000Z"
+        },
+        {
+          "id": "6b6ff7e2-33fe-4eb2-8ffa-c1b4f354bd5c",
+          "article": "package:00000000-0000-4000-8000-000000000012",
+          "quantity": -1,
+          "reason": "open_package",
+          "referenceId": "6b6ff7e2-33fe-4eb2-8ffa-1f03cfa24768",
+          "at": "2026-10-23T16:00:00.000Z",
+          "by": "10000000-0000-4000-8000-000000000004",
+          "eventId": "6b6ff7e2-33fe-4eb2-8ffa-e20292dd0ca9"
+        },
+        {
+          "id": "6b6ff7e2-33fe-4eb2-8ffa-8bb1a7fa68f7",
+          "article": "cup:00000000-0000-4000-8000-000000000012",
+          "quantity": 20,
+          "reason": "open_package",
+          "referenceId": "6b6ff7e2-33fe-4eb2-8ffa-1f03cfa24768",
+          "at": "2026-10-23T16:00:00.000Z",
+          "by": "10000000-0000-4000-8000-000000000004",
+          "eventId": "6b6ff7e2-33fe-4eb2-8ffa-e20292dd0ca9"
+        }
+      ],
+      "shifts": [
+        {
+          "id": "40000000-0000-4000-8000-000000000001",
+          "cashierId": "10000000-0000-4000-8000-000000000004",
+          "deviceId": "20000000-0000-4000-8000-000000000001",
+          "status": "closed",
+          "requestedAt": "2026-10-23T14:00:00.000Z",
+          "openedAt": "2026-10-23T14:00:00.000Z",
+          "authorizedBy": "10000000-0000-4000-8000-000000000001",
+          "base": 20000,
+          "openingSkipped": false,
+          "blindOpening": { "depth": "simple", "status": "matched" },
+          "visibleClosing": true,
+          "blindClosing": {
+            "status": "review",
+            "countIds": ["f197c40d-5fba-4cfc-b7a7-609a30fd9b35", "fead99b4-df76-4c80-9edd-da173379c38f"]
+          },
+          "closingCountId": "fead99b4-df76-4c80-9edd-da173379c38f",
+          "closingFlow": {
+            "versions": [
+              {
+                "at": "2026-10-23T16:00:00.000Z",
+                "countId": "fead99b4-df76-4c80-9edd-da173379c38f",
+                "retained": 19000,
+                "sent": 0,
+                "payments": { "cash": 0, "transfer": 0, "byAccount": {} }
+              }
+            ]
+          },
+          "closedAt": "2026-10-23T16:00:00.000Z",
+          "retained": 19000,
+          "remittance": 0,
+          "closingReview": { "status": "pending" },
+          "v4EmployeeAdjusted": true
+        }
+      ],
+      "counts": [
+        {
+          "id": "f197c40d-5fba-4cfc-b7a7-609a30fd9b35",
+          "kind": "closing",
+          "shiftId": "40000000-0000-4000-8000-000000000001",
+          "by": "10000000-0000-4000-8000-000000000004",
+          "at": "2026-10-23T16:00:00.000Z",
+          "receivedAt": "2026-10-23T16:00:00.000Z",
+          "blindAttempt": 1,
+          "cash": 19000,
+          "expectedCash": 20000,
+          "difference": -1000,
+          "items": {
+            "package:00000000-0000-4000-8000-000000000012": 0,
+            "cup:00000000-0000-4000-8000-000000000012": 20,
+            "package:00000000-0000-4000-8000-000000000016": 0,
+            "cup:00000000-0000-4000-8000-000000000016": 0,
+            "package:00000000-0000-4000-8000-000000000020": 0,
+            "cup:00000000-0000-4000-8000-000000000020": 0,
+            "package:00000000-0000-4000-8000-000000000024": 0,
+            "cup:00000000-0000-4000-8000-000000000024": 0
+          },
+          "expectedItems": {
+            "package:00000000-0000-4000-8000-000000000012": 0,
+            "cup:00000000-0000-4000-8000-000000000012": 20,
+            "package:00000000-0000-4000-8000-000000000016": 0,
+            "cup:00000000-0000-4000-8000-000000000016": 0,
+            "package:00000000-0000-4000-8000-000000000020": 0,
+            "cup:00000000-0000-4000-8000-000000000020": 0,
+            "package:00000000-0000-4000-8000-000000000024": 0,
+            "cup:00000000-0000-4000-8000-000000000024": 0
+          },
+          "differences": {
+            "package:00000000-0000-4000-8000-000000000012": 0,
+            "cup:00000000-0000-4000-8000-000000000012": 0,
+            "package:00000000-0000-4000-8000-000000000016": 0,
+            "cup:00000000-0000-4000-8000-000000000016": 0,
+            "package:00000000-0000-4000-8000-000000000020": 0,
+            "cup:00000000-0000-4000-8000-000000000020": 0,
+            "package:00000000-0000-4000-8000-000000000024": 0,
+            "cup:00000000-0000-4000-8000-000000000024": 0
+          },
+          "itemLabels": {
+            "package:00000000-0000-4000-8000-000000000012": "Paquetes · 12 oz",
+            "cup:00000000-0000-4000-8000-000000000012": "Vasos · 12 oz",
+            "package:00000000-0000-4000-8000-000000000016": "Paquetes · 16 oz",
+            "cup:00000000-0000-4000-8000-000000000016": "Vasos · 16 oz",
+            "package:00000000-0000-4000-8000-000000000020": "Paquetes · 20 oz",
+            "cup:00000000-0000-4000-8000-000000000020": "Vasos · 20 oz",
+            "package:00000000-0000-4000-8000-000000000024": "Paquetes · 24 oz",
+            "cup:00000000-0000-4000-8000-000000000024": "Vasos · 24 oz"
+          },
+          "notes": "",
+          "stockEventIds": ["0885c48e-023c-4ad1-b7ff-a18d4ee1646f", "6b6ff7e2-33fe-4eb2-8ffa-e20292dd0ca9"],
+          "openingVoidEventIds": [],
+          "visibleClosing": true,
+          "expectedPayments": { "transfer:60000000-0000-4000-8000-000000000001": 0 },
+          "paymentLabels": { "transfer:60000000-0000-4000-8000-000000000001": "Cuenta de prueba" },
+          "payments": { "transfer:60000000-0000-4000-8000-000000000001": 0 },
+          "paymentDifferences": { "transfer:60000000-0000-4000-8000-000000000001": 0 },
+          "checklist": [],
+          "additionRecipes": {
+            "cintas": { "supply:cintas": 1 },
+            "bonbon": { "supply:bombones": 1 },
+            "chicles": { "supply:minichicles": 1 },
+            "gomitas": { "supply:gomas-gusanitos": 2 },
+            "todos": {
+              "supply:bombones": 1,
+              "supply:gomas-gusanitos": 2,
+              "supply:cintas": 1,
+              "supply:minichicles": 1
+            }
+          },
+          "candyRecipes": {
+            "00000000-0000-4000-8000-000000000012": {
+              "supply:minichicles": 1,
+              "supply:gomas-gusanitos": 2,
+              "supply:cintas": 1,
+              "supply:bombones": 1
+            },
+            "00000000-0000-4000-8000-000000000016": {
+              "supply:minichicles": 1,
+              "supply:gomas-gusanitos": 2,
+              "supply:cintas": 1,
+              "supply:bombones": 1
+            },
+            "00000000-0000-4000-8000-000000000020": {
+              "supply:minichicles": 1,
+              "supply:gomas-gusanitos": 3,
+              "supply:cintas": 1,
+              "supply:bombones": 1
+            },
+            "00000000-0000-4000-8000-000000000024": {
+              "supply:minichicles": 2,
+              "supply:gomas-gusanitos": 3,
+              "supply:cintas": 1,
+              "supply:bombones": 1
+            },
+            "00000000-0000-4000-8000-000000003000": {
+              "supply:minichicles": 6,
+              "supply:gomas-gusanitos": 12,
+              "supply:cintas": 6,
+              "supply:bombones": 6
+            }
+          },
+          "businessDate": "2026-10-23"
+        },
+        {
+          "id": "fead99b4-df76-4c80-9edd-da173379c38f",
+          "kind": "closing",
+          "shiftId": "40000000-0000-4000-8000-000000000001",
+          "by": "10000000-0000-4000-8000-000000000004",
+          "at": "2026-10-23T16:00:00.000Z",
+          "receivedAt": "2026-10-23T16:00:00.000Z",
+          "blindAttempt": 2,
+          "cash": 19000,
+          "expectedCash": 20000,
+          "difference": -1000,
+          "items": {
+            "package:00000000-0000-4000-8000-000000000012": 0,
+            "cup:00000000-0000-4000-8000-000000000012": 20,
+            "package:00000000-0000-4000-8000-000000000016": 0,
+            "cup:00000000-0000-4000-8000-000000000016": 0,
+            "package:00000000-0000-4000-8000-000000000020": 0,
+            "cup:00000000-0000-4000-8000-000000000020": 0,
+            "package:00000000-0000-4000-8000-000000000024": 0,
+            "cup:00000000-0000-4000-8000-000000000024": 0
+          },
+          "expectedItems": {
+            "package:00000000-0000-4000-8000-000000000012": 0,
+            "cup:00000000-0000-4000-8000-000000000012": 20,
+            "package:00000000-0000-4000-8000-000000000016": 0,
+            "cup:00000000-0000-4000-8000-000000000016": 0,
+            "package:00000000-0000-4000-8000-000000000020": 0,
+            "cup:00000000-0000-4000-8000-000000000020": 0,
+            "package:00000000-0000-4000-8000-000000000024": 0,
+            "cup:00000000-0000-4000-8000-000000000024": 0
+          },
+          "differences": {
+            "package:00000000-0000-4000-8000-000000000012": 0,
+            "cup:00000000-0000-4000-8000-000000000012": 0,
+            "package:00000000-0000-4000-8000-000000000016": 0,
+            "cup:00000000-0000-4000-8000-000000000016": 0,
+            "package:00000000-0000-4000-8000-000000000020": 0,
+            "cup:00000000-0000-4000-8000-000000000020": 0,
+            "package:00000000-0000-4000-8000-000000000024": 0,
+            "cup:00000000-0000-4000-8000-000000000024": 0
+          },
+          "itemLabels": {
+            "package:00000000-0000-4000-8000-000000000012": "Paquetes · 12 oz",
+            "cup:00000000-0000-4000-8000-000000000012": "Vasos · 12 oz",
+            "package:00000000-0000-4000-8000-000000000016": "Paquetes · 16 oz",
+            "cup:00000000-0000-4000-8000-000000000016": "Vasos · 16 oz",
+            "package:00000000-0000-4000-8000-000000000020": "Paquetes · 20 oz",
+            "cup:00000000-0000-4000-8000-000000000020": "Vasos · 20 oz",
+            "package:00000000-0000-4000-8000-000000000024": "Paquetes · 24 oz",
+            "cup:00000000-0000-4000-8000-000000000024": "Vasos · 24 oz"
+          },
+          "notes": "Contamos otra vez",
+          "stockEventIds": ["0885c48e-023c-4ad1-b7ff-a18d4ee1646f", "6b6ff7e2-33fe-4eb2-8ffa-e20292dd0ca9"],
+          "openingVoidEventIds": [],
+          "visibleClosing": true,
+          "expectedPayments": { "transfer:60000000-0000-4000-8000-000000000001": 0 },
+          "paymentLabels": { "transfer:60000000-0000-4000-8000-000000000001": "Cuenta de prueba" },
+          "payments": { "transfer:60000000-0000-4000-8000-000000000001": 0 },
+          "paymentDifferences": { "transfer:60000000-0000-4000-8000-000000000001": 0 },
+          "checklist": [],
+          "additionRecipes": {
+            "cintas": { "supply:cintas": 1 },
+            "bonbon": { "supply:bombones": 1 },
+            "chicles": { "supply:minichicles": 1 },
+            "gomitas": { "supply:gomas-gusanitos": 2 },
+            "todos": {
+              "supply:bombones": 1,
+              "supply:gomas-gusanitos": 2,
+              "supply:cintas": 1,
+              "supply:minichicles": 1
+            }
+          },
+          "candyRecipes": {
+            "00000000-0000-4000-8000-000000000012": {
+              "supply:minichicles": 1,
+              "supply:gomas-gusanitos": 2,
+              "supply:cintas": 1,
+              "supply:bombones": 1
+            },
+            "00000000-0000-4000-8000-000000000016": {
+              "supply:minichicles": 1,
+              "supply:gomas-gusanitos": 2,
+              "supply:cintas": 1,
+              "supply:bombones": 1
+            },
+            "00000000-0000-4000-8000-000000000020": {
+              "supply:minichicles": 1,
+              "supply:gomas-gusanitos": 3,
+              "supply:cintas": 1,
+              "supply:bombones": 1
+            },
+            "00000000-0000-4000-8000-000000000024": {
+              "supply:minichicles": 2,
+              "supply:gomas-gusanitos": 3,
+              "supply:cintas": 1,
+              "supply:bombones": 1
+            },
+            "00000000-0000-4000-8000-000000003000": {
+              "supply:minichicles": 6,
+              "supply:gomas-gusanitos": 12,
+              "supply:cintas": 6,
+              "supply:bombones": 6
+            }
+          },
+          "businessDate": "2026-10-23"
+        }
+      ],
+      "shipments": [],
+      "receipts": [],
+      "expenses": [],
+      "locations": [
+        {
+          "id": "60000000-0000-4000-8000-000000000001",
+          "name": "Cuenta de prueba",
+          "type": "bank",
+          "custodianId": "10000000-0000-4000-8000-000000000001",
+          "bank": "Banco de prueba",
+          "account": "solo-pruebas",
+          "active": true,
+          "openingBalance": 0,
+          "receivesSales": true
+        }
+      ],
+      "transfers": [],
+      "promotions": [],
+      "coupons": [],
+      "requests": [
+        {
+          "id": "436e04aa-e8e4-4c2a-9e34-f8ce137e0e99",
+          "type": "damage",
+          "by": "10000000-0000-4000-8000-000000000004",
+          "at": "2026-10-23T16:00:00.000Z",
+          "status": "pending",
+          "article": "cup:00000000-0000-4000-8000-000000000012",
+          "quantity": 4,
+          "notes": "Derrame · 4 vaso(s) vacío(s) · 12 oz · Se cayeron",
+          "evidenceId": "50000000-0000-4000-8000-000000000001",
+          "referenceId": "40000000-0000-4000-8000-000000000001",
+          "reportedLoss": {
+            "components": { "cup:00000000-0000-4000-8000-000000000012": 4 },
+            "unitCosts": { "cup:00000000-0000-4000-8000-000000000012": 0 },
+            "estimatedCost": 0,
+            "costMissing": true,
+            "photoRequired": true,
+            "description": "4 vaso(s) vacío(s) · 12 oz",
+            "kind": "cups",
+            "reason": "Derrame",
+            "from": "2026-10-23T15:00:00.000Z",
+            "until": "2026-10-23T16:00:00.000Z",
+            "notes": "Se cayeron",
+            "evidenceId": "50000000-0000-4000-8000-000000000001"
+          },
+          "businessDate": "2026-10-23"
+        }
+      ],
+      "goals": [],
+      "parameters": [
+        {
+          "id": "70000000-0000-4000-8000-000000000001",
+          "version": 1,
+          "kind": "catalog",
+          "by": "10000000-0000-4000-8000-000000000001",
+          "at": "2026-10-23T16:00:00.000Z",
+          "before": null,
+          "after": {
+            "sizes": [
+              {
+                "id": "00000000-0000-4000-8000-000000000012",
+                "name": "12 oz",
+                "ounces": 12,
+                "alcoholPrice": 14000,
+                "plainPrice": 10000,
+                "cups": 1,
+                "beers": 0,
+                "active": true,
+                "rank": 0
+              },
+              {
+                "id": "00000000-0000-4000-8000-000000000016",
+                "name": "16 oz",
+                "ounces": 16,
+                "alcoholPrice": 17000,
+                "plainPrice": 12000,
+                "cups": 1,
+                "beers": 0,
+                "active": true,
+                "rank": 1
+              },
+              {
+                "id": "00000000-0000-4000-8000-000000000020",
+                "name": "20 oz",
+                "ounces": 20,
+                "alcoholPrice": 19500,
+                "plainPrice": 14500,
+                "cups": 1,
+                "beers": 0,
+                "active": true,
+                "rank": 2
+              },
+              {
+                "id": "00000000-0000-4000-8000-000000000024",
+                "name": "24 oz",
+                "ounces": 24,
+                "alcoholPrice": 23000,
+                "plainPrice": 17000,
+                "cups": 1,
+                "beers": 0,
+                "active": true,
+                "rank": 3
+              },
+              {
+                "id": "00000000-0000-4000-8000-000000003000",
+                "name": "Nevera 3 litros",
+                "ounces": 0,
+                "alcoholPrice": null,
+                "plainPrice": null,
+                "cups": 0,
+                "beers": 2,
+                "active": false,
+                "rank": 4
+              }
+            ],
+            "flavors": [
+              {
+                "id": "30000000-0000-4000-8000-000000000001",
+                "name": "Sabor de prueba con licor",
+                "alcohol": true,
+                "active": true
+              },
+              {
+                "id": "30000000-0000-4000-8000-000000000002",
+                "name": "Sabor de prueba sin licor",
+                "alcohol": false,
+                "active": true
+              }
+            ],
+            "promotions": []
+          }
+        }
+      ],
+      "audit": [
+        {
+          "id": "6b6ff7e2-33fe-4eb2-8ffa-0e16aa60c043",
+          "eventId": "6b6ff7e2-33fe-4eb2-8ffa-e20292dd0ca9",
+          "by": "10000000-0000-4000-8000-000000000004",
+          "deviceId": "20000000-0000-4000-8000-000000000001",
+          "at": "2026-10-23T16:00:00.000Z",
+          "receivedAt": "2026-10-23T16:00:00.000Z",
+          "action": "open_package",
+          "referenceId": "6b6ff7e2-33fe-4eb2-8ffa-1f03cfa24768",
+          "detail": "Registro guardado."
+        },
+        {
+          "id": "436e04aa-e8e4-4c2a-9e34-ea5d000cf3df",
+          "eventId": "436e04aa-e8e4-4c2a-9e34-064938b13f35",
+          "by": "10000000-0000-4000-8000-000000000004",
+          "deviceId": "20000000-0000-4000-8000-000000000001",
+          "at": "2026-10-23T16:00:00.000Z",
+          "receivedAt": "2026-10-23T16:00:00.000Z",
+          "action": "report_damage",
+          "referenceId": "436e04aa-e8e4-4c2a-9e34-f8ce137e0e99",
+          "detail": "Registro guardado."
+        },
+        {
+          "id": "f197c40d-5fba-4cfc-b7a7-8e325ca6d81d",
+          "eventId": "f197c40d-5fba-4cfc-b7a7-6226641b14f7",
+          "by": "10000000-0000-4000-8000-000000000004",
+          "deviceId": "20000000-0000-4000-8000-000000000001",
+          "at": "2026-10-23T16:00:00.000Z",
+          "receivedAt": "2026-10-23T16:00:00.000Z",
+          "action": "submit_blind_count",
+          "referenceId": "f197c40d-5fba-4cfc-b7a7-609a30fd9b35",
+          "detail": "Algo no coincide. Vuelve a contar todo."
+        },
+        {
+          "id": "fead99b4-df76-4c80-9edd-34bf5f2280a7",
+          "eventId": "fead99b4-df76-4c80-9edd-d8ab679f4c4d",
+          "by": "10000000-0000-4000-8000-000000000004",
+          "deviceId": "20000000-0000-4000-8000-000000000001",
+          "at": "2026-10-23T16:00:00.000Z",
+          "receivedAt": "2026-10-23T16:00:00.000Z",
+          "action": "submit_blind_count",
+          "referenceId": "fead99b4-df76-4c80-9edd-da173379c38f",
+          "detail": "Conteo guardado. Reparte el efectivo para enviar el cierre."
+        },
+        {
+          "id": "bf450166-7c38-40fe-b429-5b661db38f8c",
+          "eventId": "bf450166-7c38-40fe-b429-b772250e4366",
+          "by": "10000000-0000-4000-8000-000000000004",
+          "deviceId": "20000000-0000-4000-8000-000000000001",
+          "at": "2026-10-23T16:00:00.000Z",
+          "receivedAt": "2026-10-23T16:00:00.000Z",
+          "action": "submit_closing",
+          "referenceId": "40000000-0000-4000-8000-000000000001",
+          "detail": "Cierre enviado para aprobación."
+        }
+      ],
+      "notifications": [
+        {
+          "id": "436e04aa-e8e4-4c2a-9e34-949e6a2570e6",
+          "channel": "mermas",
+          "text": "4 vaso(s) vacío(s) · 12 oz · Derrame · 2026-10-23T15:00:00.000Z–2026-10-23T16:00:00.000Z. Pendiente de aprobación.",
+          "at": "2026-10-23T16:00:00.000Z",
+          "status": "pending",
+          "attempts": 0,
+          "type": "reported_loss"
+        },
+        {
+          "id": "f197c40d-5fba-4cfc-b7a7-f0f1368f5b24",
+          "channel": "mermas",
+          "text": "Cierre enviado · -1000 COP",
+          "at": "2026-10-23T16:00:00.000Z",
+          "status": "pending",
+          "attempts": 0,
+          "type": "cierre",
+          "referenceId": "40000000-0000-4000-8000-000000000001"
+        },
+        {
+          "id": "fead99b4-df76-4c80-9edd-4a7c350b039e",
+          "channel": "mermas",
+          "text": "Cierre enviado · -1000 COP",
+          "at": "2026-10-23T16:00:00.000Z",
+          "status": "pending",
+          "attempts": 0,
+          "type": "cierre",
+          "referenceId": "40000000-0000-4000-8000-000000000001"
+        }
+      ],
+      "packages": [
+        {
+          "id": "6b6ff7e2-33fe-4eb2-8ffa-1f03cfa24768",
+          "sizeId": "00000000-0000-4000-8000-000000000012",
+          "units": 20,
+          "openedAt": "2026-10-23T16:00:00.000Z",
+          "recordedAt": "2026-10-23T16:00:00.000Z",
+          "shiftId": "40000000-0000-4000-8000-000000000001",
+          "by": "10000000-0000-4000-8000-000000000004",
+          "openingEffect": {
+            "eventId": "6b6ff7e2-33fe-4eb2-8ffa-e20292dd0ca9",
+            "components": {
+              "package:00000000-0000-4000-8000-000000000012": -1,
+              "cup:00000000-0000-4000-8000-000000000012": 20
+            }
+          },
+          "businessDate": "2026-10-23"
+        }
+      ],
+      "bags": [],
+      "attachments": [
+        {
+          "id": "50000000-0000-4000-8000-000000000001",
+          "by": "10000000-0000-4000-8000-000000000004",
+          "createdAt": "2026-10-23T16:00:00.000Z",
+          "name": "soporte.jpg",
+          "mime": "image/jpeg",
+          "size": 100,
+          "status": "pending"
+        }
+      ],
+      "outages": []
+    },
+    "v5-16": {
+      "settings": [
+        {
+          "id": "00000000-0000-4000-8000-000000000001",
+          "version": 1,
+          "cashLimit": 500000,
+          "expenseLimit": 30000,
+          "expenseCategories": ["Insumos", "Transporte", "Aseo", "Mantenimiento"],
+          "courtesyQuota": 3,
+          "cupPackageUnits": 20,
+          "bagOunces": 202.884136,
+          "liquidTolerance": null,
+          "liquidBagWindow": 5,
+          "syncWarningMinutes": 120,
+          "skipOpeningCount": false,
+          "baseline": true,
+          "businessName": "Dexter’s Granizados",
+          "lastRetainedCash": 19000,
+          "lastCountId": "71c5b166-d74f-4536-a1bb-27ac42870713",
+          "v4Enabled": true,
+          "v4": {
+            "candies": [
+              {
+                "id": "supply:gomas-gusanitos",
+                "name": "Gusanitos",
+                "unit": "unidades",
+                "perBag": 100,
+                "cost": 0
+              },
+              { "id": "supply:cintas", "name": "Cintas", "unit": "unidades", "perBag": 520, "cost": 0 },
+              { "id": "supply:bombones", "name": "Bombones", "unit": "unidades", "perBag": 48, "cost": 0 },
+              { "id": "supply:minichicles", "name": "Minichicles", "unit": "oz", "perBag": 35, "cost": 0 }
+            ]
+          },
+          "v5": { "activatedAt": "2026-10-23T16:00:00.000Z" }
+        }
+      ],
+      "flavors": [
+        {
+          "id": "30000000-0000-4000-8000-000000000001",
+          "name": "Sabor de prueba con licor",
+          "alcohol": true,
+          "active": true
+        },
+        {
+          "id": "30000000-0000-4000-8000-000000000002",
+          "name": "Sabor de prueba sin licor",
+          "alcohol": false,
+          "active": true
+        }
+      ],
+      "sizes": [
+        {
+          "id": "00000000-0000-4000-8000-000000000012",
+          "name": "12 oz",
+          "ounces": 12,
+          "alcoholPrice": 14000,
+          "plainPrice": 10000,
+          "cups": 1,
+          "beers": 0,
+          "active": true,
+          "rank": 0
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000016",
+          "name": "16 oz",
+          "ounces": 16,
+          "alcoholPrice": 17000,
+          "plainPrice": 12000,
+          "cups": 1,
+          "beers": 0,
+          "active": true,
+          "rank": 1
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000020",
+          "name": "20 oz",
+          "ounces": 20,
+          "alcoholPrice": 19500,
+          "plainPrice": 14500,
+          "cups": 1,
+          "beers": 0,
+          "active": true,
+          "rank": 2
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000024",
+          "name": "24 oz",
+          "ounces": 24,
+          "alcoholPrice": 23000,
+          "plainPrice": 17000,
+          "cups": 1,
+          "beers": 0,
+          "active": true,
+          "rank": 3
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000003000",
+          "name": "Nevera 3 litros",
+          "ounces": 0,
+          "alcoholPrice": null,
+          "plainPrice": null,
+          "cups": 0,
+          "beers": 2,
+          "active": false,
+          "rank": 4
+        }
+      ],
+      "orders": [],
+      "payments": [],
+      "deliveries": [],
+      "stock": [
+        {
+          "id": "05005cfa-e80f-4493-8eb3-16fd732391cc",
+          "eventId": "2e9d0eb6-37db-40f7-a790-da195ceb121d",
+          "article": "package:00000000-0000-4000-8000-000000000012",
+          "quantity": 1,
+          "reason": "initial",
+          "referenceId": "4bda8f1f-eb70-4538-a724-eed70cf5292c",
+          "by": "10000000-0000-4000-8000-000000000001",
+          "at": "2026-10-23T16:00:00.000Z"
+        },
+        {
+          "id": "1e63c78f-d2d3-4020-84ff-c47beea60d8d",
+          "article": "package:00000000-0000-4000-8000-000000000012",
+          "quantity": -1,
+          "reason": "open_package",
+          "referenceId": "1e63c78f-d2d3-4020-84ff-1accd250f7b9",
+          "at": "2026-10-23T16:00:00.000Z",
+          "by": "10000000-0000-4000-8000-000000000004",
+          "eventId": "1e63c78f-d2d3-4020-84ff-e7cd8f2fbc78"
+        },
+        {
+          "id": "1e63c78f-d2d3-4020-84ff-8e7eba08d826",
+          "article": "cup:00000000-0000-4000-8000-000000000012",
+          "quantity": 20,
+          "reason": "open_package",
+          "referenceId": "1e63c78f-d2d3-4020-84ff-1accd250f7b9",
+          "at": "2026-10-23T16:00:00.000Z",
+          "by": "10000000-0000-4000-8000-000000000004",
+          "eventId": "1e63c78f-d2d3-4020-84ff-e7cd8f2fbc78"
+        }
+      ],
+      "shifts": [
+        {
+          "id": "40000000-0000-4000-8000-000000000001",
+          "cashierId": "10000000-0000-4000-8000-000000000004",
+          "deviceId": "20000000-0000-4000-8000-000000000001",
+          "status": "closed",
+          "requestedAt": "2026-10-23T14:00:00.000Z",
+          "openedAt": "2026-10-23T14:00:00.000Z",
+          "authorizedBy": "10000000-0000-4000-8000-000000000001",
+          "base": 20000,
+          "openingSkipped": false,
+          "blindOpening": { "depth": "simple", "status": "matched" },
+          "visibleClosing": true,
+          "blindClosing": {
+            "status": "review",
+            "countIds": ["ef04d536-b45a-4f6c-9eba-bf494369c348", "71c5b166-d74f-4536-a1bb-27ac42870713"]
+          },
+          "closingCountId": "71c5b166-d74f-4536-a1bb-27ac42870713",
+          "closingFlow": {
+            "versions": [
+              {
+                "at": "2026-10-23T16:00:00.000Z",
+                "countId": "71c5b166-d74f-4536-a1bb-27ac42870713",
+                "retained": 19000,
+                "sent": 0,
+                "payments": { "cash": 0, "transfer": 0, "byAccount": {} }
+              }
+            ]
+          },
+          "closedAt": "2026-10-23T16:00:00.000Z",
+          "retained": 19000,
+          "remittance": 0,
+          "closingReview": { "status": "pending" }
+        }
+      ],
+      "counts": [
+        {
+          "id": "ef04d536-b45a-4f6c-9eba-bf494369c348",
+          "kind": "closing",
+          "shiftId": "40000000-0000-4000-8000-000000000001",
+          "by": "10000000-0000-4000-8000-000000000004",
+          "at": "2026-10-23T16:00:00.000Z",
+          "receivedAt": "2026-10-23T16:00:00.000Z",
+          "blindAttempt": 1,
+          "cash": 19000,
+          "expectedCash": 20000,
+          "difference": -1000,
+          "items": {
+            "package:00000000-0000-4000-8000-000000000012": 0,
+            "cup:00000000-0000-4000-8000-000000000012": 16,
+            "package:00000000-0000-4000-8000-000000000016": 0,
+            "cup:00000000-0000-4000-8000-000000000016": 0,
+            "package:00000000-0000-4000-8000-000000000020": 0,
+            "cup:00000000-0000-4000-8000-000000000020": 0,
+            "package:00000000-0000-4000-8000-000000000024": 0,
+            "cup:00000000-0000-4000-8000-000000000024": 0,
+            "candy_pack:supply:gomas-gusanitos": 0,
+            "candy_pack:supply:cintas": 0,
+            "candy_pack:supply:bombones": 0,
+            "candy_pack:supply:minichicles": 0
+          },
+          "expectedItems": {
+            "package:00000000-0000-4000-8000-000000000012": 0,
+            "cup:00000000-0000-4000-8000-000000000012": 20,
+            "package:00000000-0000-4000-8000-000000000016": 0,
+            "cup:00000000-0000-4000-8000-000000000016": 0,
+            "package:00000000-0000-4000-8000-000000000020": 0,
+            "cup:00000000-0000-4000-8000-000000000020": 0,
+            "package:00000000-0000-4000-8000-000000000024": 0,
+            "cup:00000000-0000-4000-8000-000000000024": 0,
+            "candy_pack:supply:gomas-gusanitos": 0,
+            "candy_pack:supply:cintas": 0,
+            "candy_pack:supply:bombones": 0,
+            "candy_pack:supply:minichicles": 0
+          },
+          "differences": {
+            "package:00000000-0000-4000-8000-000000000012": 0,
+            "cup:00000000-0000-4000-8000-000000000012": -4,
+            "package:00000000-0000-4000-8000-000000000016": 0,
+            "cup:00000000-0000-4000-8000-000000000016": 0,
+            "package:00000000-0000-4000-8000-000000000020": 0,
+            "cup:00000000-0000-4000-8000-000000000020": 0,
+            "package:00000000-0000-4000-8000-000000000024": 0,
+            "cup:00000000-0000-4000-8000-000000000024": 0,
+            "candy_pack:supply:gomas-gusanitos": 0,
+            "candy_pack:supply:cintas": 0,
+            "candy_pack:supply:bombones": 0,
+            "candy_pack:supply:minichicles": 0
+          },
+          "itemLabels": {
+            "package:00000000-0000-4000-8000-000000000012": "Paquetes · 12 oz",
+            "cup:00000000-0000-4000-8000-000000000012": "Vasos · 12 oz",
+            "package:00000000-0000-4000-8000-000000000016": "Paquetes · 16 oz",
+            "cup:00000000-0000-4000-8000-000000000016": "Vasos · 16 oz",
+            "package:00000000-0000-4000-8000-000000000020": "Paquetes · 20 oz",
+            "cup:00000000-0000-4000-8000-000000000020": "Vasos · 20 oz",
+            "package:00000000-0000-4000-8000-000000000024": "Paquetes · 24 oz",
+            "cup:00000000-0000-4000-8000-000000000024": "Vasos · 24 oz",
+            "candy_pack:supply:gomas-gusanitos": "Gusanitos · Paquetes cerrados",
+            "candy_pack:supply:cintas": "Cintas · Paquetes cerrados",
+            "candy_pack:supply:bombones": "Bombones · Paquetes cerrados",
+            "candy_pack:supply:minichicles": "Minichicles · Paquetes cerrados"
+          },
+          "notes": "",
+          "stockEventIds": ["2e9d0eb6-37db-40f7-a790-da195ceb121d", "1e63c78f-d2d3-4020-84ff-e7cd8f2fbc78"],
+          "openingVoidEventIds": [],
+          "visibleClosing": true,
+          "expectedPayments": { "transfer:60000000-0000-4000-8000-000000000001": 0 },
+          "paymentLabels": { "transfer:60000000-0000-4000-8000-000000000001": "Cuenta de prueba" },
+          "payments": { "transfer:60000000-0000-4000-8000-000000000001": 0 },
+          "paymentDifferences": { "transfer:60000000-0000-4000-8000-000000000001": 0 },
+          "checklist": [],
+          "additionRecipes": {
+            "cintas": { "supply:cintas": 1 },
+            "bonbon": { "supply:bombones": 1 },
+            "chicles": { "supply:minichicles": 1 },
+            "gomitas": { "supply:gomas-gusanitos": 2 },
+            "todos": {
+              "supply:bombones": 1,
+              "supply:gomas-gusanitos": 2,
+              "supply:cintas": 1,
+              "supply:minichicles": 1
+            }
+          },
+          "candyRecipes": {
+            "00000000-0000-4000-8000-000000000012": {
+              "supply:minichicles": 1,
+              "supply:gomas-gusanitos": 2,
+              "supply:cintas": 1,
+              "supply:bombones": 1
+            },
+            "00000000-0000-4000-8000-000000000016": {
+              "supply:minichicles": 1,
+              "supply:gomas-gusanitos": 2,
+              "supply:cintas": 1,
+              "supply:bombones": 1
+            },
+            "00000000-0000-4000-8000-000000000020": {
+              "supply:minichicles": 1,
+              "supply:gomas-gusanitos": 3,
+              "supply:cintas": 1,
+              "supply:bombones": 1
+            },
+            "00000000-0000-4000-8000-000000000024": {
+              "supply:minichicles": 2,
+              "supply:gomas-gusanitos": 3,
+              "supply:cintas": 1,
+              "supply:bombones": 1
+            },
+            "00000000-0000-4000-8000-000000003000": {
+              "supply:minichicles": 6,
+              "supply:gomas-gusanitos": 12,
+              "supply:cintas": 6,
+              "supply:bombones": 6
+            }
+          },
+          "businessDate": "2026-10-23"
+        },
+        {
+          "id": "71c5b166-d74f-4536-a1bb-27ac42870713",
+          "kind": "closing",
+          "shiftId": "40000000-0000-4000-8000-000000000001",
+          "by": "10000000-0000-4000-8000-000000000004",
+          "at": "2026-10-23T16:00:00.000Z",
+          "receivedAt": "2026-10-23T16:00:00.000Z",
+          "blindAttempt": 2,
+          "cash": 19000,
+          "expectedCash": 20000,
+          "difference": -1000,
+          "items": {
+            "package:00000000-0000-4000-8000-000000000012": 0,
+            "cup:00000000-0000-4000-8000-000000000012": 16,
+            "package:00000000-0000-4000-8000-000000000016": 0,
+            "cup:00000000-0000-4000-8000-000000000016": 0,
+            "package:00000000-0000-4000-8000-000000000020": 0,
+            "cup:00000000-0000-4000-8000-000000000020": 0,
+            "package:00000000-0000-4000-8000-000000000024": 0,
+            "cup:00000000-0000-4000-8000-000000000024": 0,
+            "candy_pack:supply:gomas-gusanitos": 0,
+            "candy_pack:supply:cintas": 0,
+            "candy_pack:supply:bombones": 0,
+            "candy_pack:supply:minichicles": 0
+          },
+          "expectedItems": {
+            "package:00000000-0000-4000-8000-000000000012": 0,
+            "cup:00000000-0000-4000-8000-000000000012": 20,
+            "package:00000000-0000-4000-8000-000000000016": 0,
+            "cup:00000000-0000-4000-8000-000000000016": 0,
+            "package:00000000-0000-4000-8000-000000000020": 0,
+            "cup:00000000-0000-4000-8000-000000000020": 0,
+            "package:00000000-0000-4000-8000-000000000024": 0,
+            "cup:00000000-0000-4000-8000-000000000024": 0,
+            "candy_pack:supply:gomas-gusanitos": 0,
+            "candy_pack:supply:cintas": 0,
+            "candy_pack:supply:bombones": 0,
+            "candy_pack:supply:minichicles": 0
+          },
+          "differences": {
+            "package:00000000-0000-4000-8000-000000000012": 0,
+            "cup:00000000-0000-4000-8000-000000000012": -4,
+            "package:00000000-0000-4000-8000-000000000016": 0,
+            "cup:00000000-0000-4000-8000-000000000016": 0,
+            "package:00000000-0000-4000-8000-000000000020": 0,
+            "cup:00000000-0000-4000-8000-000000000020": 0,
+            "package:00000000-0000-4000-8000-000000000024": 0,
+            "cup:00000000-0000-4000-8000-000000000024": 0,
+            "candy_pack:supply:gomas-gusanitos": 0,
+            "candy_pack:supply:cintas": 0,
+            "candy_pack:supply:bombones": 0,
+            "candy_pack:supply:minichicles": 0
+          },
+          "itemLabels": {
+            "package:00000000-0000-4000-8000-000000000012": "Paquetes · 12 oz",
+            "cup:00000000-0000-4000-8000-000000000012": "Vasos · 12 oz",
+            "package:00000000-0000-4000-8000-000000000016": "Paquetes · 16 oz",
+            "cup:00000000-0000-4000-8000-000000000016": "Vasos · 16 oz",
+            "package:00000000-0000-4000-8000-000000000020": "Paquetes · 20 oz",
+            "cup:00000000-0000-4000-8000-000000000020": "Vasos · 20 oz",
+            "package:00000000-0000-4000-8000-000000000024": "Paquetes · 24 oz",
+            "cup:00000000-0000-4000-8000-000000000024": "Vasos · 24 oz",
+            "candy_pack:supply:gomas-gusanitos": "Gusanitos · Paquetes cerrados",
+            "candy_pack:supply:cintas": "Cintas · Paquetes cerrados",
+            "candy_pack:supply:bombones": "Bombones · Paquetes cerrados",
+            "candy_pack:supply:minichicles": "Minichicles · Paquetes cerrados"
+          },
+          "notes": "Contamos otra vez",
+          "stockEventIds": ["2e9d0eb6-37db-40f7-a790-da195ceb121d", "1e63c78f-d2d3-4020-84ff-e7cd8f2fbc78"],
+          "openingVoidEventIds": [],
+          "visibleClosing": true,
+          "expectedPayments": { "transfer:60000000-0000-4000-8000-000000000001": 0 },
+          "paymentLabels": { "transfer:60000000-0000-4000-8000-000000000001": "Cuenta de prueba" },
+          "payments": { "transfer:60000000-0000-4000-8000-000000000001": 0 },
+          "paymentDifferences": { "transfer:60000000-0000-4000-8000-000000000001": 0 },
+          "checklist": [],
+          "additionRecipes": {
+            "cintas": { "supply:cintas": 1 },
+            "bonbon": { "supply:bombones": 1 },
+            "chicles": { "supply:minichicles": 1 },
+            "gomitas": { "supply:gomas-gusanitos": 2 },
+            "todos": {
+              "supply:bombones": 1,
+              "supply:gomas-gusanitos": 2,
+              "supply:cintas": 1,
+              "supply:minichicles": 1
+            }
+          },
+          "candyRecipes": {
+            "00000000-0000-4000-8000-000000000012": {
+              "supply:minichicles": 1,
+              "supply:gomas-gusanitos": 2,
+              "supply:cintas": 1,
+              "supply:bombones": 1
+            },
+            "00000000-0000-4000-8000-000000000016": {
+              "supply:minichicles": 1,
+              "supply:gomas-gusanitos": 2,
+              "supply:cintas": 1,
+              "supply:bombones": 1
+            },
+            "00000000-0000-4000-8000-000000000020": {
+              "supply:minichicles": 1,
+              "supply:gomas-gusanitos": 3,
+              "supply:cintas": 1,
+              "supply:bombones": 1
+            },
+            "00000000-0000-4000-8000-000000000024": {
+              "supply:minichicles": 2,
+              "supply:gomas-gusanitos": 3,
+              "supply:cintas": 1,
+              "supply:bombones": 1
+            },
+            "00000000-0000-4000-8000-000000003000": {
+              "supply:minichicles": 6,
+              "supply:gomas-gusanitos": 12,
+              "supply:cintas": 6,
+              "supply:bombones": 6
+            }
+          },
+          "businessDate": "2026-10-23"
+        }
+      ],
+      "shipments": [],
+      "receipts": [],
+      "expenses": [],
+      "locations": [
+        {
+          "id": "60000000-0000-4000-8000-000000000001",
+          "name": "Cuenta de prueba",
+          "type": "bank",
+          "custodianId": "10000000-0000-4000-8000-000000000001",
+          "bank": "Banco de prueba",
+          "account": "solo-pruebas",
+          "active": true,
+          "openingBalance": 0,
+          "receivesSales": true
+        }
+      ],
+      "transfers": [],
+      "promotions": [],
+      "coupons": [],
+      "requests": [
+        {
+          "id": "821b83f8-88cc-4825-a622-d01951002b35",
+          "type": "damage",
+          "by": "10000000-0000-4000-8000-000000000004",
+          "at": "2026-10-23T16:00:00.000Z",
+          "status": "pending",
+          "article": "cup:00000000-0000-4000-8000-000000000012",
+          "quantity": 4,
+          "notes": "Derrame · 4 vaso(s) vacío(s) · 12 oz · Se cayeron",
+          "evidenceId": "50000000-0000-4000-8000-000000000001",
+          "referenceId": "40000000-0000-4000-8000-000000000001",
+          "reportedLoss": {
+            "components": { "cup:00000000-0000-4000-8000-000000000012": 4 },
+            "unitCosts": { "cup:00000000-0000-4000-8000-000000000012": 0 },
+            "estimatedCost": 0,
+            "costMissing": true,
+            "photoRequired": true,
+            "description": "4 vaso(s) vacío(s) · 12 oz",
+            "kind": "cups",
+            "reason": "Derrame",
+            "from": "2026-10-23T15:00:00.000Z",
+            "until": "2026-10-23T16:00:00.000Z",
+            "notes": "Se cayeron",
+            "evidenceId": "50000000-0000-4000-8000-000000000001"
+          },
+          "businessDate": "2026-10-23"
+        }
+      ],
+      "goals": [],
+      "parameters": [
+        {
+          "id": "70000000-0000-4000-8000-000000000001",
+          "version": 1,
+          "kind": "catalog",
+          "by": "10000000-0000-4000-8000-000000000001",
+          "at": "2026-10-23T16:00:00.000Z",
+          "before": null,
+          "after": {
+            "sizes": [
+              {
+                "id": "00000000-0000-4000-8000-000000000012",
+                "name": "12 oz",
+                "ounces": 12,
+                "alcoholPrice": 14000,
+                "plainPrice": 10000,
+                "cups": 1,
+                "beers": 0,
+                "active": true,
+                "rank": 0
+              },
+              {
+                "id": "00000000-0000-4000-8000-000000000016",
+                "name": "16 oz",
+                "ounces": 16,
+                "alcoholPrice": 17000,
+                "plainPrice": 12000,
+                "cups": 1,
+                "beers": 0,
+                "active": true,
+                "rank": 1
+              },
+              {
+                "id": "00000000-0000-4000-8000-000000000020",
+                "name": "20 oz",
+                "ounces": 20,
+                "alcoholPrice": 19500,
+                "plainPrice": 14500,
+                "cups": 1,
+                "beers": 0,
+                "active": true,
+                "rank": 2
+              },
+              {
+                "id": "00000000-0000-4000-8000-000000000024",
+                "name": "24 oz",
+                "ounces": 24,
+                "alcoholPrice": 23000,
+                "plainPrice": 17000,
+                "cups": 1,
+                "beers": 0,
+                "active": true,
+                "rank": 3
+              },
+              {
+                "id": "00000000-0000-4000-8000-000000003000",
+                "name": "Nevera 3 litros",
+                "ounces": 0,
+                "alcoholPrice": null,
+                "plainPrice": null,
+                "cups": 0,
+                "beers": 2,
+                "active": false,
+                "rank": 4
+              }
+            ],
+            "flavors": [
+              {
+                "id": "30000000-0000-4000-8000-000000000001",
+                "name": "Sabor de prueba con licor",
+                "alcohol": true,
+                "active": true
+              },
+              {
+                "id": "30000000-0000-4000-8000-000000000002",
+                "name": "Sabor de prueba sin licor",
+                "alcohol": false,
+                "active": true
+              }
+            ],
+            "promotions": []
+          }
+        }
+      ],
+      "audit": [
+        {
+          "id": "1e63c78f-d2d3-4020-84ff-0bd9b7927092",
+          "eventId": "1e63c78f-d2d3-4020-84ff-e7cd8f2fbc78",
+          "by": "10000000-0000-4000-8000-000000000004",
+          "deviceId": "20000000-0000-4000-8000-000000000001",
+          "at": "2026-10-23T16:00:00.000Z",
+          "receivedAt": "2026-10-23T16:00:00.000Z",
+          "action": "open_package",
+          "referenceId": "1e63c78f-d2d3-4020-84ff-1accd250f7b9",
+          "detail": "Registro guardado."
+        },
+        {
+          "id": "821b83f8-88cc-4825-a622-c28a4272d673",
+          "eventId": "821b83f8-88cc-4825-a622-2e9e7acf1a99",
+          "by": "10000000-0000-4000-8000-000000000004",
+          "deviceId": "20000000-0000-4000-8000-000000000001",
+          "at": "2026-10-23T16:00:00.000Z",
+          "receivedAt": "2026-10-23T16:00:00.000Z",
+          "action": "report_damage",
+          "referenceId": "821b83f8-88cc-4825-a622-d01951002b35",
+          "detail": "Registro guardado."
+        },
+        {
+          "id": "ef04d536-b45a-4f6c-9eba-51e12f328060",
+          "eventId": "ef04d536-b45a-4f6c-9eba-bdf5178f4c8a",
+          "by": "10000000-0000-4000-8000-000000000004",
+          "deviceId": "20000000-0000-4000-8000-000000000001",
+          "at": "2026-10-23T16:00:00.000Z",
+          "receivedAt": "2026-10-23T16:00:00.000Z",
+          "action": "submit_blind_count",
+          "referenceId": "ef04d536-b45a-4f6c-9eba-bf494369c348",
+          "detail": "Algo no coincide. Vuelve a contar todo."
+        },
+        {
+          "id": "71c5b166-d74f-4536-a1bb-c9042edc443b",
+          "eventId": "71c5b166-d74f-4536-a1bb-2510166188d1",
+          "by": "10000000-0000-4000-8000-000000000004",
+          "deviceId": "20000000-0000-4000-8000-000000000001",
+          "at": "2026-10-23T16:00:00.000Z",
+          "receivedAt": "2026-10-23T16:00:00.000Z",
+          "action": "submit_blind_count",
+          "referenceId": "71c5b166-d74f-4536-a1bb-27ac42870713",
+          "detail": "Conteo guardado. Reparte el efectivo para enviar el cierre."
+        },
+        {
+          "id": "ae4cc45a-16fb-49a4-a4fd-0e4333e92cdc",
+          "eventId": "ae4cc45a-16fb-49a4-a4fd-e2570b54e036",
+          "by": "10000000-0000-4000-8000-000000000004",
+          "deviceId": "20000000-0000-4000-8000-000000000001",
+          "at": "2026-10-23T16:00:00.000Z",
+          "receivedAt": "2026-10-23T16:00:00.000Z",
+          "action": "submit_closing",
+          "referenceId": "40000000-0000-4000-8000-000000000001",
+          "detail": "Cierre enviado para aprobación."
+        }
+      ],
+      "notifications": [
+        {
+          "id": "821b83f8-88cc-4825-a622-bc49285b554a",
+          "channel": "mermas",
+          "text": "4 vaso(s) vacío(s) · 12 oz · Derrame · 2026-10-23T15:00:00.000Z–2026-10-23T16:00:00.000Z. Pendiente de aprobación.",
+          "at": "2026-10-23T16:00:00.000Z",
+          "status": "pending",
+          "attempts": 0,
+          "type": "reported_loss"
+        },
+        {
+          "id": "ef04d536-b45a-4f6c-9eba-2f22451b0359",
+          "channel": "mermas",
+          "text": "Cierre enviado · -4 Vasos · 12 oz, -1000 COP",
+          "at": "2026-10-23T16:00:00.000Z",
+          "status": "pending",
+          "attempts": 0,
+          "type": "cierre",
+          "referenceId": "40000000-0000-4000-8000-000000000001"
+        },
+        {
+          "id": "71c5b166-d74f-4536-a1bb-b7c744f5c702",
+          "channel": "mermas",
+          "text": "Cierre enviado · -4 Vasos · 12 oz, -1000 COP",
+          "at": "2026-10-23T16:00:00.000Z",
+          "status": "pending",
+          "attempts": 0,
+          "type": "cierre",
+          "referenceId": "40000000-0000-4000-8000-000000000001"
+        }
+      ],
+      "packages": [
+        {
+          "id": "1e63c78f-d2d3-4020-84ff-1accd250f7b9",
+          "sizeId": "00000000-0000-4000-8000-000000000012",
+          "units": 20,
+          "openedAt": "2026-10-23T16:00:00.000Z",
+          "recordedAt": "2026-10-23T16:00:00.000Z",
+          "shiftId": "40000000-0000-4000-8000-000000000001",
+          "by": "10000000-0000-4000-8000-000000000004",
+          "openingEffect": {
+            "eventId": "1e63c78f-d2d3-4020-84ff-e7cd8f2fbc78",
+            "components": {
+              "package:00000000-0000-4000-8000-000000000012": -1,
+              "cup:00000000-0000-4000-8000-000000000012": 20
+            }
+          },
+          "businessDate": "2026-10-23"
+        }
+      ],
+      "bags": [],
+      "attachments": [
+        {
+          "id": "50000000-0000-4000-8000-000000000001",
+          "by": "10000000-0000-4000-8000-000000000004",
+          "createdAt": "2026-10-23T16:00:00.000Z",
+          "name": "soporte.jpg",
+          "mime": "image/jpeg",
+          "size": 100,
+          "status": "pending"
+        }
+      ],
+      "outages": []
+    },
+    "v5-18": {
+      "settings": [
+        {
+          "id": "00000000-0000-4000-8000-000000000001",
+          "version": 1,
+          "cashLimit": 500000,
+          "expenseLimit": 30000,
+          "expenseCategories": ["Insumos", "Transporte", "Aseo", "Mantenimiento"],
+          "courtesyQuota": 3,
+          "cupPackageUnits": 20,
+          "bagOunces": 202.884136,
+          "liquidTolerance": null,
+          "liquidBagWindow": 5,
+          "syncWarningMinutes": 120,
+          "skipOpeningCount": false,
+          "baseline": true,
+          "businessName": "Dexter’s Granizados",
+          "lastRetainedCash": 19000,
+          "lastCountId": "75ede5b4-824c-40e9-bd68-e9739df5aa70",
+          "v4Enabled": true,
+          "v4": {
+            "candies": [
+              {
+                "id": "supply:gomas-gusanitos",
+                "name": "Gusanitos",
+                "unit": "unidades",
+                "perBag": 100,
+                "cost": 0
+              },
+              { "id": "supply:cintas", "name": "Cintas", "unit": "unidades", "perBag": 520, "cost": 0 },
+              { "id": "supply:bombones", "name": "Bombones", "unit": "unidades", "perBag": 48, "cost": 0 },
+              { "id": "supply:minichicles", "name": "Minichicles", "unit": "oz", "perBag": 35, "cost": 0 }
+            ]
+          },
+          "v5": { "activatedAt": "2026-10-23T16:00:00.000Z" }
+        }
+      ],
+      "flavors": [
+        {
+          "id": "30000000-0000-4000-8000-000000000001",
+          "name": "Sabor de prueba con licor",
+          "alcohol": true,
+          "active": true
+        },
+        {
+          "id": "30000000-0000-4000-8000-000000000002",
+          "name": "Sabor de prueba sin licor",
+          "alcohol": false,
+          "active": true
+        }
+      ],
+      "sizes": [
+        {
+          "id": "00000000-0000-4000-8000-000000000012",
+          "name": "12 oz",
+          "ounces": 12,
+          "alcoholPrice": 14000,
+          "plainPrice": 10000,
+          "cups": 1,
+          "beers": 0,
+          "active": true,
+          "rank": 0
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000016",
+          "name": "16 oz",
+          "ounces": 16,
+          "alcoholPrice": 17000,
+          "plainPrice": 12000,
+          "cups": 1,
+          "beers": 0,
+          "active": true,
+          "rank": 1
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000020",
+          "name": "20 oz",
+          "ounces": 20,
+          "alcoholPrice": 19500,
+          "plainPrice": 14500,
+          "cups": 1,
+          "beers": 0,
+          "active": true,
+          "rank": 2
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000024",
+          "name": "24 oz",
+          "ounces": 24,
+          "alcoholPrice": 23000,
+          "plainPrice": 17000,
+          "cups": 1,
+          "beers": 0,
+          "active": true,
+          "rank": 3
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000003000",
+          "name": "Nevera 3 litros",
+          "ounces": 0,
+          "alcoholPrice": null,
+          "plainPrice": null,
+          "cups": 0,
+          "beers": 2,
+          "active": false,
+          "rank": 4
+        }
+      ],
+      "orders": [],
+      "payments": [],
+      "deliveries": [],
+      "stock": [
+        {
+          "id": "1801ae74-24e5-4e70-840f-0cd3def566dd",
+          "eventId": "e780c282-6599-4435-98cd-91627f31bbea",
+          "article": "package:00000000-0000-4000-8000-000000000012",
+          "quantity": 1,
+          "reason": "initial",
+          "referenceId": "18cff68c-b1ba-4eb9-8ce2-d3e31a23ec68",
+          "by": "10000000-0000-4000-8000-000000000001",
+          "at": "2026-10-23T16:00:00.000Z"
+        },
+        {
+          "id": "07c44da0-1b66-4d05-a467-ed1fee800dd4",
+          "article": "package:00000000-0000-4000-8000-000000000012",
+          "quantity": -1,
+          "reason": "open_package",
+          "referenceId": "07c44da0-1b66-4d05-a467-33a8d276f7e0",
+          "at": "2026-10-23T16:00:00.000Z",
+          "by": "10000000-0000-4000-8000-000000000004",
+          "eventId": "07c44da0-1b66-4d05-a467-cea98f09bc21"
+        },
+        {
+          "id": "07c44da0-1b66-4d05-a467-a71aba2ed87f",
+          "article": "cup:00000000-0000-4000-8000-000000000012",
+          "quantity": 20,
+          "reason": "open_package",
+          "referenceId": "07c44da0-1b66-4d05-a467-33a8d276f7e0",
+          "at": "2026-10-23T16:00:00.000Z",
+          "by": "10000000-0000-4000-8000-000000000004",
+          "eventId": "07c44da0-1b66-4d05-a467-cea98f09bc21"
+        }
+      ],
+      "shifts": [
+        {
+          "id": "40000000-0000-4000-8000-000000000001",
+          "cashierId": "10000000-0000-4000-8000-000000000004",
+          "deviceId": "20000000-0000-4000-8000-000000000001",
+          "status": "closed",
+          "requestedAt": "2026-10-23T14:00:00.000Z",
+          "openedAt": "2026-10-23T14:00:00.000Z",
+          "authorizedBy": "10000000-0000-4000-8000-000000000001",
+          "base": 20000,
+          "openingSkipped": false,
+          "blindOpening": { "depth": "simple", "status": "matched" },
+          "visibleClosing": true,
+          "blindClosing": {
+            "status": "review",
+            "countIds": ["49a0615d-0ced-42c9-a644-df8223d07880", "75ede5b4-824c-40e9-bd68-e9739df5aa70"]
+          },
+          "closingCountId": "75ede5b4-824c-40e9-bd68-e9739df5aa70",
+          "closingFlow": {
+            "versions": [
+              {
+                "at": "2026-10-23T16:00:00.000Z",
+                "countId": "75ede5b4-824c-40e9-bd68-e9739df5aa70",
+                "retained": 19000,
+                "sent": 0,
+                "payments": { "cash": 0, "transfer": 0, "byAccount": {} }
+              }
+            ]
+          },
+          "closedAt": "2026-10-23T16:00:00.000Z",
+          "retained": 19000,
+          "remittance": 0,
+          "closingReview": { "status": "pending" }
+        }
+      ],
+      "counts": [
+        {
+          "id": "49a0615d-0ced-42c9-a644-df8223d07880",
+          "kind": "closing",
+          "shiftId": "40000000-0000-4000-8000-000000000001",
+          "by": "10000000-0000-4000-8000-000000000004",
+          "at": "2026-10-23T16:00:00.000Z",
+          "receivedAt": "2026-10-23T16:00:00.000Z",
+          "blindAttempt": 1,
+          "cash": 19000,
+          "expectedCash": 20000,
+          "difference": -1000,
+          "items": {
+            "package:00000000-0000-4000-8000-000000000012": 0,
+            "cup:00000000-0000-4000-8000-000000000012": 18,
+            "package:00000000-0000-4000-8000-000000000016": 0,
+            "cup:00000000-0000-4000-8000-000000000016": 0,
+            "package:00000000-0000-4000-8000-000000000020": 0,
+            "cup:00000000-0000-4000-8000-000000000020": 0,
+            "package:00000000-0000-4000-8000-000000000024": 0,
+            "cup:00000000-0000-4000-8000-000000000024": 0,
+            "candy_pack:supply:gomas-gusanitos": 0,
+            "candy_pack:supply:cintas": 0,
+            "candy_pack:supply:bombones": 0,
+            "candy_pack:supply:minichicles": 0
+          },
+          "expectedItems": {
+            "package:00000000-0000-4000-8000-000000000012": 0,
+            "cup:00000000-0000-4000-8000-000000000012": 20,
+            "package:00000000-0000-4000-8000-000000000016": 0,
+            "cup:00000000-0000-4000-8000-000000000016": 0,
+            "package:00000000-0000-4000-8000-000000000020": 0,
+            "cup:00000000-0000-4000-8000-000000000020": 0,
+            "package:00000000-0000-4000-8000-000000000024": 0,
+            "cup:00000000-0000-4000-8000-000000000024": 0,
+            "candy_pack:supply:gomas-gusanitos": 0,
+            "candy_pack:supply:cintas": 0,
+            "candy_pack:supply:bombones": 0,
+            "candy_pack:supply:minichicles": 0
+          },
+          "differences": {
+            "package:00000000-0000-4000-8000-000000000012": 0,
+            "cup:00000000-0000-4000-8000-000000000012": -2,
+            "package:00000000-0000-4000-8000-000000000016": 0,
+            "cup:00000000-0000-4000-8000-000000000016": 0,
+            "package:00000000-0000-4000-8000-000000000020": 0,
+            "cup:00000000-0000-4000-8000-000000000020": 0,
+            "package:00000000-0000-4000-8000-000000000024": 0,
+            "cup:00000000-0000-4000-8000-000000000024": 0,
+            "candy_pack:supply:gomas-gusanitos": 0,
+            "candy_pack:supply:cintas": 0,
+            "candy_pack:supply:bombones": 0,
+            "candy_pack:supply:minichicles": 0
+          },
+          "itemLabels": {
+            "package:00000000-0000-4000-8000-000000000012": "Paquetes · 12 oz",
+            "cup:00000000-0000-4000-8000-000000000012": "Vasos · 12 oz",
+            "package:00000000-0000-4000-8000-000000000016": "Paquetes · 16 oz",
+            "cup:00000000-0000-4000-8000-000000000016": "Vasos · 16 oz",
+            "package:00000000-0000-4000-8000-000000000020": "Paquetes · 20 oz",
+            "cup:00000000-0000-4000-8000-000000000020": "Vasos · 20 oz",
+            "package:00000000-0000-4000-8000-000000000024": "Paquetes · 24 oz",
+            "cup:00000000-0000-4000-8000-000000000024": "Vasos · 24 oz",
+            "candy_pack:supply:gomas-gusanitos": "Gusanitos · Paquetes cerrados",
+            "candy_pack:supply:cintas": "Cintas · Paquetes cerrados",
+            "candy_pack:supply:bombones": "Bombones · Paquetes cerrados",
+            "candy_pack:supply:minichicles": "Minichicles · Paquetes cerrados"
+          },
+          "notes": "",
+          "stockEventIds": ["e780c282-6599-4435-98cd-91627f31bbea", "07c44da0-1b66-4d05-a467-cea98f09bc21"],
+          "openingVoidEventIds": [],
+          "visibleClosing": true,
+          "expectedPayments": { "transfer:60000000-0000-4000-8000-000000000001": 0 },
+          "paymentLabels": { "transfer:60000000-0000-4000-8000-000000000001": "Cuenta de prueba" },
+          "payments": { "transfer:60000000-0000-4000-8000-000000000001": 0 },
+          "paymentDifferences": { "transfer:60000000-0000-4000-8000-000000000001": 0 },
+          "checklist": [],
+          "additionRecipes": {
+            "cintas": { "supply:cintas": 1 },
+            "bonbon": { "supply:bombones": 1 },
+            "chicles": { "supply:minichicles": 1 },
+            "gomitas": { "supply:gomas-gusanitos": 2 },
+            "todos": {
+              "supply:bombones": 1,
+              "supply:gomas-gusanitos": 2,
+              "supply:cintas": 1,
+              "supply:minichicles": 1
+            }
+          },
+          "candyRecipes": {
+            "00000000-0000-4000-8000-000000000012": {
+              "supply:minichicles": 1,
+              "supply:gomas-gusanitos": 2,
+              "supply:cintas": 1,
+              "supply:bombones": 1
+            },
+            "00000000-0000-4000-8000-000000000016": {
+              "supply:minichicles": 1,
+              "supply:gomas-gusanitos": 2,
+              "supply:cintas": 1,
+              "supply:bombones": 1
+            },
+            "00000000-0000-4000-8000-000000000020": {
+              "supply:minichicles": 1,
+              "supply:gomas-gusanitos": 3,
+              "supply:cintas": 1,
+              "supply:bombones": 1
+            },
+            "00000000-0000-4000-8000-000000000024": {
+              "supply:minichicles": 2,
+              "supply:gomas-gusanitos": 3,
+              "supply:cintas": 1,
+              "supply:bombones": 1
+            },
+            "00000000-0000-4000-8000-000000003000": {
+              "supply:minichicles": 6,
+              "supply:gomas-gusanitos": 12,
+              "supply:cintas": 6,
+              "supply:bombones": 6
+            }
+          },
+          "businessDate": "2026-10-23"
+        },
+        {
+          "id": "75ede5b4-824c-40e9-bd68-e9739df5aa70",
+          "kind": "closing",
+          "shiftId": "40000000-0000-4000-8000-000000000001",
+          "by": "10000000-0000-4000-8000-000000000004",
+          "at": "2026-10-23T16:00:00.000Z",
+          "receivedAt": "2026-10-23T16:00:00.000Z",
+          "blindAttempt": 2,
+          "cash": 19000,
+          "expectedCash": 20000,
+          "difference": -1000,
+          "items": {
+            "package:00000000-0000-4000-8000-000000000012": 0,
+            "cup:00000000-0000-4000-8000-000000000012": 18,
+            "package:00000000-0000-4000-8000-000000000016": 0,
+            "cup:00000000-0000-4000-8000-000000000016": 0,
+            "package:00000000-0000-4000-8000-000000000020": 0,
+            "cup:00000000-0000-4000-8000-000000000020": 0,
+            "package:00000000-0000-4000-8000-000000000024": 0,
+            "cup:00000000-0000-4000-8000-000000000024": 0,
+            "candy_pack:supply:gomas-gusanitos": 0,
+            "candy_pack:supply:cintas": 0,
+            "candy_pack:supply:bombones": 0,
+            "candy_pack:supply:minichicles": 0
+          },
+          "expectedItems": {
+            "package:00000000-0000-4000-8000-000000000012": 0,
+            "cup:00000000-0000-4000-8000-000000000012": 20,
+            "package:00000000-0000-4000-8000-000000000016": 0,
+            "cup:00000000-0000-4000-8000-000000000016": 0,
+            "package:00000000-0000-4000-8000-000000000020": 0,
+            "cup:00000000-0000-4000-8000-000000000020": 0,
+            "package:00000000-0000-4000-8000-000000000024": 0,
+            "cup:00000000-0000-4000-8000-000000000024": 0,
+            "candy_pack:supply:gomas-gusanitos": 0,
+            "candy_pack:supply:cintas": 0,
+            "candy_pack:supply:bombones": 0,
+            "candy_pack:supply:minichicles": 0
+          },
+          "differences": {
+            "package:00000000-0000-4000-8000-000000000012": 0,
+            "cup:00000000-0000-4000-8000-000000000012": -2,
+            "package:00000000-0000-4000-8000-000000000016": 0,
+            "cup:00000000-0000-4000-8000-000000000016": 0,
+            "package:00000000-0000-4000-8000-000000000020": 0,
+            "cup:00000000-0000-4000-8000-000000000020": 0,
+            "package:00000000-0000-4000-8000-000000000024": 0,
+            "cup:00000000-0000-4000-8000-000000000024": 0,
+            "candy_pack:supply:gomas-gusanitos": 0,
+            "candy_pack:supply:cintas": 0,
+            "candy_pack:supply:bombones": 0,
+            "candy_pack:supply:minichicles": 0
+          },
+          "itemLabels": {
+            "package:00000000-0000-4000-8000-000000000012": "Paquetes · 12 oz",
+            "cup:00000000-0000-4000-8000-000000000012": "Vasos · 12 oz",
+            "package:00000000-0000-4000-8000-000000000016": "Paquetes · 16 oz",
+            "cup:00000000-0000-4000-8000-000000000016": "Vasos · 16 oz",
+            "package:00000000-0000-4000-8000-000000000020": "Paquetes · 20 oz",
+            "cup:00000000-0000-4000-8000-000000000020": "Vasos · 20 oz",
+            "package:00000000-0000-4000-8000-000000000024": "Paquetes · 24 oz",
+            "cup:00000000-0000-4000-8000-000000000024": "Vasos · 24 oz",
+            "candy_pack:supply:gomas-gusanitos": "Gusanitos · Paquetes cerrados",
+            "candy_pack:supply:cintas": "Cintas · Paquetes cerrados",
+            "candy_pack:supply:bombones": "Bombones · Paquetes cerrados",
+            "candy_pack:supply:minichicles": "Minichicles · Paquetes cerrados"
+          },
+          "notes": "Contamos otra vez",
+          "stockEventIds": ["e780c282-6599-4435-98cd-91627f31bbea", "07c44da0-1b66-4d05-a467-cea98f09bc21"],
+          "openingVoidEventIds": [],
+          "visibleClosing": true,
+          "expectedPayments": { "transfer:60000000-0000-4000-8000-000000000001": 0 },
+          "paymentLabels": { "transfer:60000000-0000-4000-8000-000000000001": "Cuenta de prueba" },
+          "payments": { "transfer:60000000-0000-4000-8000-000000000001": 0 },
+          "paymentDifferences": { "transfer:60000000-0000-4000-8000-000000000001": 0 },
+          "checklist": [],
+          "additionRecipes": {
+            "cintas": { "supply:cintas": 1 },
+            "bonbon": { "supply:bombones": 1 },
+            "chicles": { "supply:minichicles": 1 },
+            "gomitas": { "supply:gomas-gusanitos": 2 },
+            "todos": {
+              "supply:bombones": 1,
+              "supply:gomas-gusanitos": 2,
+              "supply:cintas": 1,
+              "supply:minichicles": 1
+            }
+          },
+          "candyRecipes": {
+            "00000000-0000-4000-8000-000000000012": {
+              "supply:minichicles": 1,
+              "supply:gomas-gusanitos": 2,
+              "supply:cintas": 1,
+              "supply:bombones": 1
+            },
+            "00000000-0000-4000-8000-000000000016": {
+              "supply:minichicles": 1,
+              "supply:gomas-gusanitos": 2,
+              "supply:cintas": 1,
+              "supply:bombones": 1
+            },
+            "00000000-0000-4000-8000-000000000020": {
+              "supply:minichicles": 1,
+              "supply:gomas-gusanitos": 3,
+              "supply:cintas": 1,
+              "supply:bombones": 1
+            },
+            "00000000-0000-4000-8000-000000000024": {
+              "supply:minichicles": 2,
+              "supply:gomas-gusanitos": 3,
+              "supply:cintas": 1,
+              "supply:bombones": 1
+            },
+            "00000000-0000-4000-8000-000000003000": {
+              "supply:minichicles": 6,
+              "supply:gomas-gusanitos": 12,
+              "supply:cintas": 6,
+              "supply:bombones": 6
+            }
+          },
+          "businessDate": "2026-10-23"
+        }
+      ],
+      "shipments": [],
+      "receipts": [],
+      "expenses": [],
+      "locations": [
+        {
+          "id": "60000000-0000-4000-8000-000000000001",
+          "name": "Cuenta de prueba",
+          "type": "bank",
+          "custodianId": "10000000-0000-4000-8000-000000000001",
+          "bank": "Banco de prueba",
+          "account": "solo-pruebas",
+          "active": true,
+          "openingBalance": 0,
+          "receivesSales": true
+        }
+      ],
+      "transfers": [],
+      "promotions": [],
+      "coupons": [],
+      "requests": [
+        {
+          "id": "2ec46867-269b-4eb1-92cd-1c62f35a64dd",
+          "type": "damage",
+          "by": "10000000-0000-4000-8000-000000000004",
+          "at": "2026-10-23T16:00:00.000Z",
+          "status": "pending",
+          "article": "cup:00000000-0000-4000-8000-000000000012",
+          "quantity": 4,
+          "notes": "Derrame · 4 vaso(s) vacío(s) · 12 oz · Se cayeron",
+          "evidenceId": "50000000-0000-4000-8000-000000000001",
+          "referenceId": "40000000-0000-4000-8000-000000000001",
+          "reportedLoss": {
+            "components": { "cup:00000000-0000-4000-8000-000000000012": 4 },
+            "unitCosts": { "cup:00000000-0000-4000-8000-000000000012": 0 },
+            "estimatedCost": 0,
+            "costMissing": true,
+            "photoRequired": true,
+            "description": "4 vaso(s) vacío(s) · 12 oz",
+            "kind": "cups",
+            "reason": "Derrame",
+            "from": "2026-10-23T15:00:00.000Z",
+            "until": "2026-10-23T16:00:00.000Z",
+            "notes": "Se cayeron",
+            "evidenceId": "50000000-0000-4000-8000-000000000001"
+          },
+          "businessDate": "2026-10-23"
+        }
+      ],
+      "goals": [],
+      "parameters": [
+        {
+          "id": "70000000-0000-4000-8000-000000000001",
+          "version": 1,
+          "kind": "catalog",
+          "by": "10000000-0000-4000-8000-000000000001",
+          "at": "2026-10-23T16:00:00.000Z",
+          "before": null,
+          "after": {
+            "sizes": [
+              {
+                "id": "00000000-0000-4000-8000-000000000012",
+                "name": "12 oz",
+                "ounces": 12,
+                "alcoholPrice": 14000,
+                "plainPrice": 10000,
+                "cups": 1,
+                "beers": 0,
+                "active": true,
+                "rank": 0
+              },
+              {
+                "id": "00000000-0000-4000-8000-000000000016",
+                "name": "16 oz",
+                "ounces": 16,
+                "alcoholPrice": 17000,
+                "plainPrice": 12000,
+                "cups": 1,
+                "beers": 0,
+                "active": true,
+                "rank": 1
+              },
+              {
+                "id": "00000000-0000-4000-8000-000000000020",
+                "name": "20 oz",
+                "ounces": 20,
+                "alcoholPrice": 19500,
+                "plainPrice": 14500,
+                "cups": 1,
+                "beers": 0,
+                "active": true,
+                "rank": 2
+              },
+              {
+                "id": "00000000-0000-4000-8000-000000000024",
+                "name": "24 oz",
+                "ounces": 24,
+                "alcoholPrice": 23000,
+                "plainPrice": 17000,
+                "cups": 1,
+                "beers": 0,
+                "active": true,
+                "rank": 3
+              },
+              {
+                "id": "00000000-0000-4000-8000-000000003000",
+                "name": "Nevera 3 litros",
+                "ounces": 0,
+                "alcoholPrice": null,
+                "plainPrice": null,
+                "cups": 0,
+                "beers": 2,
+                "active": false,
+                "rank": 4
+              }
+            ],
+            "flavors": [
+              {
+                "id": "30000000-0000-4000-8000-000000000001",
+                "name": "Sabor de prueba con licor",
+                "alcohol": true,
+                "active": true
+              },
+              {
+                "id": "30000000-0000-4000-8000-000000000002",
+                "name": "Sabor de prueba sin licor",
+                "alcohol": false,
+                "active": true
+              }
+            ],
+            "promotions": []
+          }
+        }
+      ],
+      "audit": [
+        {
+          "id": "07c44da0-1b66-4d05-a467-22bdb7b470cb",
+          "eventId": "07c44da0-1b66-4d05-a467-cea98f09bc21",
+          "by": "10000000-0000-4000-8000-000000000004",
+          "deviceId": "20000000-0000-4000-8000-000000000001",
+          "at": "2026-10-23T16:00:00.000Z",
+          "receivedAt": "2026-10-23T16:00:00.000Z",
+          "action": "open_package",
+          "referenceId": "07c44da0-1b66-4d05-a467-33a8d276f7e0",
+          "detail": "Registro guardado."
+        },
+        {
+          "id": "2ec46867-269b-4eb1-92cd-0ef1e028999b",
+          "eventId": "2ec46867-269b-4eb1-92cd-e2e5d8955571",
+          "by": "10000000-0000-4000-8000-000000000004",
+          "deviceId": "20000000-0000-4000-8000-000000000001",
+          "at": "2026-10-23T16:00:00.000Z",
+          "receivedAt": "2026-10-23T16:00:00.000Z",
+          "action": "report_damage",
+          "referenceId": "2ec46867-269b-4eb1-92cd-1c62f35a64dd",
+          "detail": "Registro guardado."
+        },
+        {
+          "id": "49a0615d-0ced-42c9-a644-312a4f8b3ba8",
+          "eventId": "49a0615d-0ced-42c9-a644-dd3e7736f742",
+          "by": "10000000-0000-4000-8000-000000000004",
+          "deviceId": "20000000-0000-4000-8000-000000000001",
+          "at": "2026-10-23T16:00:00.000Z",
+          "receivedAt": "2026-10-23T16:00:00.000Z",
+          "action": "submit_blind_count",
+          "referenceId": "49a0615d-0ced-42c9-a644-df8223d07880",
+          "detail": "Algo no coincide. Vuelve a contar todo."
+        },
+        {
+          "id": "75ede5b4-824c-40e9-bd68-07dbf1aee958",
+          "eventId": "75ede5b4-824c-40e9-bd68-ebcfc91325b2",
+          "by": "10000000-0000-4000-8000-000000000004",
+          "deviceId": "20000000-0000-4000-8000-000000000001",
+          "at": "2026-10-23T16:00:00.000Z",
+          "receivedAt": "2026-10-23T16:00:00.000Z",
+          "action": "submit_blind_count",
+          "referenceId": "75ede5b4-824c-40e9-bd68-e9739df5aa70",
+          "detail": "Conteo guardado. Reparte el efectivo para enviar el cierre."
+        },
+        {
+          "id": "3ca15805-8ac2-4465-9f26-c255853db5b2",
+          "eventId": "3ca15805-8ac2-4465-9f26-2e41bd807958",
+          "by": "10000000-0000-4000-8000-000000000004",
+          "deviceId": "20000000-0000-4000-8000-000000000001",
+          "at": "2026-10-23T16:00:00.000Z",
+          "receivedAt": "2026-10-23T16:00:00.000Z",
+          "action": "submit_closing",
+          "referenceId": "40000000-0000-4000-8000-000000000001",
+          "detail": "Cierre enviado para aprobación."
+        }
+      ],
+      "notifications": [
+        {
+          "id": "2ec46867-269b-4eb1-92cd-70328a011aa2",
+          "channel": "mermas",
+          "text": "4 vaso(s) vacío(s) · 12 oz · Derrame · 2026-10-23T15:00:00.000Z–2026-10-23T16:00:00.000Z. Pendiente de aprobación.",
+          "at": "2026-10-23T16:00:00.000Z",
+          "status": "pending",
+          "attempts": 0,
+          "type": "reported_loss"
+        },
+        {
+          "id": "49a0615d-0ced-42c9-a644-4fe925a2b891",
+          "channel": "mermas",
+          "text": "Cierre enviado · -2 Vasos · 12 oz, -1000 COP",
+          "at": "2026-10-23T16:00:00.000Z",
+          "status": "pending",
+          "attempts": 0,
+          "type": "cierre",
+          "referenceId": "40000000-0000-4000-8000-000000000001"
+        },
+        {
+          "id": "75ede5b4-824c-40e9-bd68-79189b876a61",
+          "channel": "mermas",
+          "text": "Cierre enviado · -2 Vasos · 12 oz, -1000 COP",
+          "at": "2026-10-23T16:00:00.000Z",
+          "status": "pending",
+          "attempts": 0,
+          "type": "cierre",
+          "referenceId": "40000000-0000-4000-8000-000000000001"
+        }
+      ],
+      "packages": [
+        {
+          "id": "07c44da0-1b66-4d05-a467-33a8d276f7e0",
+          "sizeId": "00000000-0000-4000-8000-000000000012",
+          "units": 20,
+          "openedAt": "2026-10-23T16:00:00.000Z",
+          "recordedAt": "2026-10-23T16:00:00.000Z",
+          "shiftId": "40000000-0000-4000-8000-000000000001",
+          "by": "10000000-0000-4000-8000-000000000004",
+          "openingEffect": {
+            "eventId": "07c44da0-1b66-4d05-a467-cea98f09bc21",
+            "components": {
+              "package:00000000-0000-4000-8000-000000000012": -1,
+              "cup:00000000-0000-4000-8000-000000000012": 20
+            }
+          },
+          "businessDate": "2026-10-23"
+        }
+      ],
+      "bags": [],
+      "attachments": [
+        {
+          "id": "50000000-0000-4000-8000-000000000001",
+          "by": "10000000-0000-4000-8000-000000000004",
+          "createdAt": "2026-10-23T16:00:00.000Z",
+          "name": "soporte.jpg",
+          "mime": "image/jpeg",
+          "size": 100,
+          "status": "pending"
+        }
+      ],
+      "outages": []
+    },
+    "v5-20": {
+      "settings": [
+        {
+          "id": "00000000-0000-4000-8000-000000000001",
+          "version": 1,
+          "cashLimit": 500000,
+          "expenseLimit": 30000,
+          "expenseCategories": ["Insumos", "Transporte", "Aseo", "Mantenimiento"],
+          "courtesyQuota": 3,
+          "cupPackageUnits": 20,
+          "bagOunces": 202.884136,
+          "liquidTolerance": null,
+          "liquidBagWindow": 5,
+          "syncWarningMinutes": 120,
+          "skipOpeningCount": false,
+          "baseline": true,
+          "businessName": "Dexter’s Granizados",
+          "lastRetainedCash": 19000,
+          "lastCountId": "c7afffb9-a4b7-43b7-a49e-e591c8729678",
+          "v4Enabled": true,
+          "v4": {
+            "candies": [
+              {
+                "id": "supply:gomas-gusanitos",
+                "name": "Gusanitos",
+                "unit": "unidades",
+                "perBag": 100,
+                "cost": 0
+              },
+              { "id": "supply:cintas", "name": "Cintas", "unit": "unidades", "perBag": 520, "cost": 0 },
+              { "id": "supply:bombones", "name": "Bombones", "unit": "unidades", "perBag": 48, "cost": 0 },
+              { "id": "supply:minichicles", "name": "Minichicles", "unit": "oz", "perBag": 35, "cost": 0 }
+            ]
+          },
+          "v5": { "activatedAt": "2026-10-23T16:00:00.000Z" }
+        }
+      ],
+      "flavors": [
+        {
+          "id": "30000000-0000-4000-8000-000000000001",
+          "name": "Sabor de prueba con licor",
+          "alcohol": true,
+          "active": true
+        },
+        {
+          "id": "30000000-0000-4000-8000-000000000002",
+          "name": "Sabor de prueba sin licor",
+          "alcohol": false,
+          "active": true
+        }
+      ],
+      "sizes": [
+        {
+          "id": "00000000-0000-4000-8000-000000000012",
+          "name": "12 oz",
+          "ounces": 12,
+          "alcoholPrice": 14000,
+          "plainPrice": 10000,
+          "cups": 1,
+          "beers": 0,
+          "active": true,
+          "rank": 0
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000016",
+          "name": "16 oz",
+          "ounces": 16,
+          "alcoholPrice": 17000,
+          "plainPrice": 12000,
+          "cups": 1,
+          "beers": 0,
+          "active": true,
+          "rank": 1
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000020",
+          "name": "20 oz",
+          "ounces": 20,
+          "alcoholPrice": 19500,
+          "plainPrice": 14500,
+          "cups": 1,
+          "beers": 0,
+          "active": true,
+          "rank": 2
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000024",
+          "name": "24 oz",
+          "ounces": 24,
+          "alcoholPrice": 23000,
+          "plainPrice": 17000,
+          "cups": 1,
+          "beers": 0,
+          "active": true,
+          "rank": 3
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000003000",
+          "name": "Nevera 3 litros",
+          "ounces": 0,
+          "alcoholPrice": null,
+          "plainPrice": null,
+          "cups": 0,
+          "beers": 2,
+          "active": false,
+          "rank": 4
+        }
+      ],
+      "orders": [],
+      "payments": [],
+      "deliveries": [],
+      "stock": [
+        {
+          "id": "526612c2-7115-4372-bc4b-c60f9d7be0e6",
+          "eventId": "b6327507-a6bf-4385-b703-2532f47c968e",
+          "article": "package:00000000-0000-4000-8000-000000000012",
+          "quantity": 1,
+          "reason": "initial",
+          "referenceId": "0c17d5fa-e1e1-48ba-84ca-f64119e77efa",
+          "by": "10000000-0000-4000-8000-000000000001",
+          "at": "2026-10-23T16:00:00.000Z"
+        },
+        {
+          "id": "371d16df-8f2a-447e-a47f-e3534180369c",
+          "article": "package:00000000-0000-4000-8000-000000000012",
+          "quantity": -1,
+          "reason": "open_package",
+          "referenceId": "371d16df-8f2a-447e-a47f-3de47d76cca8",
+          "at": "2026-10-23T16:00:00.000Z",
+          "by": "10000000-0000-4000-8000-000000000004",
+          "eventId": "371d16df-8f2a-447e-a47f-c0e520098769"
+        },
+        {
+          "id": "371d16df-8f2a-447e-a47f-a956152ee337",
+          "article": "cup:00000000-0000-4000-8000-000000000012",
+          "quantity": 20,
+          "reason": "open_package",
+          "referenceId": "371d16df-8f2a-447e-a47f-3de47d76cca8",
+          "at": "2026-10-23T16:00:00.000Z",
+          "by": "10000000-0000-4000-8000-000000000004",
+          "eventId": "371d16df-8f2a-447e-a47f-c0e520098769"
+        }
+      ],
+      "shifts": [
+        {
+          "id": "40000000-0000-4000-8000-000000000001",
+          "cashierId": "10000000-0000-4000-8000-000000000004",
+          "deviceId": "20000000-0000-4000-8000-000000000001",
+          "status": "closed",
+          "requestedAt": "2026-10-23T14:00:00.000Z",
+          "openedAt": "2026-10-23T14:00:00.000Z",
+          "authorizedBy": "10000000-0000-4000-8000-000000000001",
+          "base": 20000,
+          "openingSkipped": false,
+          "blindOpening": { "depth": "simple", "status": "matched" },
+          "visibleClosing": true,
+          "blindClosing": {
+            "status": "review",
+            "countIds": ["9e25597c-8da4-47f5-925a-99f042967366", "c7afffb9-a4b7-43b7-a49e-e591c8729678"]
+          },
+          "closingCountId": "c7afffb9-a4b7-43b7-a49e-e591c8729678",
+          "closingFlow": {
+            "versions": [
+              {
+                "at": "2026-10-23T16:00:00.000Z",
+                "countId": "c7afffb9-a4b7-43b7-a49e-e591c8729678",
+                "retained": 19000,
+                "sent": 0,
+                "payments": { "cash": 0, "transfer": 0, "byAccount": {} }
+              }
+            ]
+          },
+          "closedAt": "2026-10-23T16:00:00.000Z",
+          "retained": 19000,
+          "remittance": 0,
+          "closingReview": { "status": "pending" }
+        }
+      ],
+      "counts": [
+        {
+          "id": "9e25597c-8da4-47f5-925a-99f042967366",
+          "kind": "closing",
+          "shiftId": "40000000-0000-4000-8000-000000000001",
+          "by": "10000000-0000-4000-8000-000000000004",
+          "at": "2026-10-23T16:00:00.000Z",
+          "receivedAt": "2026-10-23T16:00:00.000Z",
+          "blindAttempt": 1,
+          "cash": 19000,
+          "expectedCash": 20000,
+          "difference": -1000,
+          "items": {
+            "package:00000000-0000-4000-8000-000000000012": 0,
+            "cup:00000000-0000-4000-8000-000000000012": 20,
+            "package:00000000-0000-4000-8000-000000000016": 0,
+            "cup:00000000-0000-4000-8000-000000000016": 0,
+            "package:00000000-0000-4000-8000-000000000020": 0,
+            "cup:00000000-0000-4000-8000-000000000020": 0,
+            "package:00000000-0000-4000-8000-000000000024": 0,
+            "cup:00000000-0000-4000-8000-000000000024": 0,
+            "candy_pack:supply:gomas-gusanitos": 0,
+            "candy_pack:supply:cintas": 0,
+            "candy_pack:supply:bombones": 0,
+            "candy_pack:supply:minichicles": 0
+          },
+          "expectedItems": {
+            "package:00000000-0000-4000-8000-000000000012": 0,
+            "cup:00000000-0000-4000-8000-000000000012": 20,
+            "package:00000000-0000-4000-8000-000000000016": 0,
+            "cup:00000000-0000-4000-8000-000000000016": 0,
+            "package:00000000-0000-4000-8000-000000000020": 0,
+            "cup:00000000-0000-4000-8000-000000000020": 0,
+            "package:00000000-0000-4000-8000-000000000024": 0,
+            "cup:00000000-0000-4000-8000-000000000024": 0,
+            "candy_pack:supply:gomas-gusanitos": 0,
+            "candy_pack:supply:cintas": 0,
+            "candy_pack:supply:bombones": 0,
+            "candy_pack:supply:minichicles": 0
+          },
+          "differences": {
+            "package:00000000-0000-4000-8000-000000000012": 0,
+            "cup:00000000-0000-4000-8000-000000000012": 0,
+            "package:00000000-0000-4000-8000-000000000016": 0,
+            "cup:00000000-0000-4000-8000-000000000016": 0,
+            "package:00000000-0000-4000-8000-000000000020": 0,
+            "cup:00000000-0000-4000-8000-000000000020": 0,
+            "package:00000000-0000-4000-8000-000000000024": 0,
+            "cup:00000000-0000-4000-8000-000000000024": 0,
+            "candy_pack:supply:gomas-gusanitos": 0,
+            "candy_pack:supply:cintas": 0,
+            "candy_pack:supply:bombones": 0,
+            "candy_pack:supply:minichicles": 0
+          },
+          "itemLabels": {
+            "package:00000000-0000-4000-8000-000000000012": "Paquetes · 12 oz",
+            "cup:00000000-0000-4000-8000-000000000012": "Vasos · 12 oz",
+            "package:00000000-0000-4000-8000-000000000016": "Paquetes · 16 oz",
+            "cup:00000000-0000-4000-8000-000000000016": "Vasos · 16 oz",
+            "package:00000000-0000-4000-8000-000000000020": "Paquetes · 20 oz",
+            "cup:00000000-0000-4000-8000-000000000020": "Vasos · 20 oz",
+            "package:00000000-0000-4000-8000-000000000024": "Paquetes · 24 oz",
+            "cup:00000000-0000-4000-8000-000000000024": "Vasos · 24 oz",
+            "candy_pack:supply:gomas-gusanitos": "Gusanitos · Paquetes cerrados",
+            "candy_pack:supply:cintas": "Cintas · Paquetes cerrados",
+            "candy_pack:supply:bombones": "Bombones · Paquetes cerrados",
+            "candy_pack:supply:minichicles": "Minichicles · Paquetes cerrados"
+          },
+          "notes": "",
+          "stockEventIds": ["b6327507-a6bf-4385-b703-2532f47c968e", "371d16df-8f2a-447e-a47f-c0e520098769"],
+          "openingVoidEventIds": [],
+          "visibleClosing": true,
+          "expectedPayments": { "transfer:60000000-0000-4000-8000-000000000001": 0 },
+          "paymentLabels": { "transfer:60000000-0000-4000-8000-000000000001": "Cuenta de prueba" },
+          "payments": { "transfer:60000000-0000-4000-8000-000000000001": 0 },
+          "paymentDifferences": { "transfer:60000000-0000-4000-8000-000000000001": 0 },
+          "checklist": [],
+          "additionRecipes": {
+            "cintas": { "supply:cintas": 1 },
+            "bonbon": { "supply:bombones": 1 },
+            "chicles": { "supply:minichicles": 1 },
+            "gomitas": { "supply:gomas-gusanitos": 2 },
+            "todos": {
+              "supply:bombones": 1,
+              "supply:gomas-gusanitos": 2,
+              "supply:cintas": 1,
+              "supply:minichicles": 1
+            }
+          },
+          "candyRecipes": {
+            "00000000-0000-4000-8000-000000000012": {
+              "supply:minichicles": 1,
+              "supply:gomas-gusanitos": 2,
+              "supply:cintas": 1,
+              "supply:bombones": 1
+            },
+            "00000000-0000-4000-8000-000000000016": {
+              "supply:minichicles": 1,
+              "supply:gomas-gusanitos": 2,
+              "supply:cintas": 1,
+              "supply:bombones": 1
+            },
+            "00000000-0000-4000-8000-000000000020": {
+              "supply:minichicles": 1,
+              "supply:gomas-gusanitos": 3,
+              "supply:cintas": 1,
+              "supply:bombones": 1
+            },
+            "00000000-0000-4000-8000-000000000024": {
+              "supply:minichicles": 2,
+              "supply:gomas-gusanitos": 3,
+              "supply:cintas": 1,
+              "supply:bombones": 1
+            },
+            "00000000-0000-4000-8000-000000003000": {
+              "supply:minichicles": 6,
+              "supply:gomas-gusanitos": 12,
+              "supply:cintas": 6,
+              "supply:bombones": 6
+            }
+          },
+          "businessDate": "2026-10-23"
+        },
+        {
+          "id": "c7afffb9-a4b7-43b7-a49e-e591c8729678",
+          "kind": "closing",
+          "shiftId": "40000000-0000-4000-8000-000000000001",
+          "by": "10000000-0000-4000-8000-000000000004",
+          "at": "2026-10-23T16:00:00.000Z",
+          "receivedAt": "2026-10-23T16:00:00.000Z",
+          "blindAttempt": 2,
+          "cash": 19000,
+          "expectedCash": 20000,
+          "difference": -1000,
+          "items": {
+            "package:00000000-0000-4000-8000-000000000012": 0,
+            "cup:00000000-0000-4000-8000-000000000012": 20,
+            "package:00000000-0000-4000-8000-000000000016": 0,
+            "cup:00000000-0000-4000-8000-000000000016": 0,
+            "package:00000000-0000-4000-8000-000000000020": 0,
+            "cup:00000000-0000-4000-8000-000000000020": 0,
+            "package:00000000-0000-4000-8000-000000000024": 0,
+            "cup:00000000-0000-4000-8000-000000000024": 0,
+            "candy_pack:supply:gomas-gusanitos": 0,
+            "candy_pack:supply:cintas": 0,
+            "candy_pack:supply:bombones": 0,
+            "candy_pack:supply:minichicles": 0
+          },
+          "expectedItems": {
+            "package:00000000-0000-4000-8000-000000000012": 0,
+            "cup:00000000-0000-4000-8000-000000000012": 20,
+            "package:00000000-0000-4000-8000-000000000016": 0,
+            "cup:00000000-0000-4000-8000-000000000016": 0,
+            "package:00000000-0000-4000-8000-000000000020": 0,
+            "cup:00000000-0000-4000-8000-000000000020": 0,
+            "package:00000000-0000-4000-8000-000000000024": 0,
+            "cup:00000000-0000-4000-8000-000000000024": 0,
+            "candy_pack:supply:gomas-gusanitos": 0,
+            "candy_pack:supply:cintas": 0,
+            "candy_pack:supply:bombones": 0,
+            "candy_pack:supply:minichicles": 0
+          },
+          "differences": {
+            "package:00000000-0000-4000-8000-000000000012": 0,
+            "cup:00000000-0000-4000-8000-000000000012": 0,
+            "package:00000000-0000-4000-8000-000000000016": 0,
+            "cup:00000000-0000-4000-8000-000000000016": 0,
+            "package:00000000-0000-4000-8000-000000000020": 0,
+            "cup:00000000-0000-4000-8000-000000000020": 0,
+            "package:00000000-0000-4000-8000-000000000024": 0,
+            "cup:00000000-0000-4000-8000-000000000024": 0,
+            "candy_pack:supply:gomas-gusanitos": 0,
+            "candy_pack:supply:cintas": 0,
+            "candy_pack:supply:bombones": 0,
+            "candy_pack:supply:minichicles": 0
+          },
+          "itemLabels": {
+            "package:00000000-0000-4000-8000-000000000012": "Paquetes · 12 oz",
+            "cup:00000000-0000-4000-8000-000000000012": "Vasos · 12 oz",
+            "package:00000000-0000-4000-8000-000000000016": "Paquetes · 16 oz",
+            "cup:00000000-0000-4000-8000-000000000016": "Vasos · 16 oz",
+            "package:00000000-0000-4000-8000-000000000020": "Paquetes · 20 oz",
+            "cup:00000000-0000-4000-8000-000000000020": "Vasos · 20 oz",
+            "package:00000000-0000-4000-8000-000000000024": "Paquetes · 24 oz",
+            "cup:00000000-0000-4000-8000-000000000024": "Vasos · 24 oz",
+            "candy_pack:supply:gomas-gusanitos": "Gusanitos · Paquetes cerrados",
+            "candy_pack:supply:cintas": "Cintas · Paquetes cerrados",
+            "candy_pack:supply:bombones": "Bombones · Paquetes cerrados",
+            "candy_pack:supply:minichicles": "Minichicles · Paquetes cerrados"
+          },
+          "notes": "Contamos otra vez",
+          "stockEventIds": ["b6327507-a6bf-4385-b703-2532f47c968e", "371d16df-8f2a-447e-a47f-c0e520098769"],
+          "openingVoidEventIds": [],
+          "visibleClosing": true,
+          "expectedPayments": { "transfer:60000000-0000-4000-8000-000000000001": 0 },
+          "paymentLabels": { "transfer:60000000-0000-4000-8000-000000000001": "Cuenta de prueba" },
+          "payments": { "transfer:60000000-0000-4000-8000-000000000001": 0 },
+          "paymentDifferences": { "transfer:60000000-0000-4000-8000-000000000001": 0 },
+          "checklist": [],
+          "additionRecipes": {
+            "cintas": { "supply:cintas": 1 },
+            "bonbon": { "supply:bombones": 1 },
+            "chicles": { "supply:minichicles": 1 },
+            "gomitas": { "supply:gomas-gusanitos": 2 },
+            "todos": {
+              "supply:bombones": 1,
+              "supply:gomas-gusanitos": 2,
+              "supply:cintas": 1,
+              "supply:minichicles": 1
+            }
+          },
+          "candyRecipes": {
+            "00000000-0000-4000-8000-000000000012": {
+              "supply:minichicles": 1,
+              "supply:gomas-gusanitos": 2,
+              "supply:cintas": 1,
+              "supply:bombones": 1
+            },
+            "00000000-0000-4000-8000-000000000016": {
+              "supply:minichicles": 1,
+              "supply:gomas-gusanitos": 2,
+              "supply:cintas": 1,
+              "supply:bombones": 1
+            },
+            "00000000-0000-4000-8000-000000000020": {
+              "supply:minichicles": 1,
+              "supply:gomas-gusanitos": 3,
+              "supply:cintas": 1,
+              "supply:bombones": 1
+            },
+            "00000000-0000-4000-8000-000000000024": {
+              "supply:minichicles": 2,
+              "supply:gomas-gusanitos": 3,
+              "supply:cintas": 1,
+              "supply:bombones": 1
+            },
+            "00000000-0000-4000-8000-000000003000": {
+              "supply:minichicles": 6,
+              "supply:gomas-gusanitos": 12,
+              "supply:cintas": 6,
+              "supply:bombones": 6
+            }
+          },
+          "businessDate": "2026-10-23"
+        }
+      ],
+      "shipments": [],
+      "receipts": [],
+      "expenses": [],
+      "locations": [
+        {
+          "id": "60000000-0000-4000-8000-000000000001",
+          "name": "Cuenta de prueba",
+          "type": "bank",
+          "custodianId": "10000000-0000-4000-8000-000000000001",
+          "bank": "Banco de prueba",
+          "account": "solo-pruebas",
+          "active": true,
+          "openingBalance": 0,
+          "receivesSales": true
+        }
+      ],
+      "transfers": [],
+      "promotions": [],
+      "coupons": [],
+      "requests": [
+        {
+          "id": "33935acd-cf77-4522-a26a-ffccf5f35cb5",
+          "type": "damage",
+          "by": "10000000-0000-4000-8000-000000000004",
+          "at": "2026-10-23T16:00:00.000Z",
+          "status": "pending",
+          "article": "cup:00000000-0000-4000-8000-000000000012",
+          "quantity": 4,
+          "notes": "Derrame · 4 vaso(s) vacío(s) · 12 oz · Se cayeron",
+          "evidenceId": "50000000-0000-4000-8000-000000000001",
+          "referenceId": "40000000-0000-4000-8000-000000000001",
+          "reportedLoss": {
+            "components": { "cup:00000000-0000-4000-8000-000000000012": 4 },
+            "unitCosts": { "cup:00000000-0000-4000-8000-000000000012": 0 },
+            "estimatedCost": 0,
+            "costMissing": true,
+            "photoRequired": true,
+            "description": "4 vaso(s) vacío(s) · 12 oz",
+            "kind": "cups",
+            "reason": "Derrame",
+            "from": "2026-10-23T15:00:00.000Z",
+            "until": "2026-10-23T16:00:00.000Z",
+            "notes": "Se cayeron",
+            "evidenceId": "50000000-0000-4000-8000-000000000001"
+          },
+          "businessDate": "2026-10-23"
+        }
+      ],
+      "goals": [],
+      "parameters": [
+        {
+          "id": "70000000-0000-4000-8000-000000000001",
+          "version": 1,
+          "kind": "catalog",
+          "by": "10000000-0000-4000-8000-000000000001",
+          "at": "2026-10-23T16:00:00.000Z",
+          "before": null,
+          "after": {
+            "sizes": [
+              {
+                "id": "00000000-0000-4000-8000-000000000012",
+                "name": "12 oz",
+                "ounces": 12,
+                "alcoholPrice": 14000,
+                "plainPrice": 10000,
+                "cups": 1,
+                "beers": 0,
+                "active": true,
+                "rank": 0
+              },
+              {
+                "id": "00000000-0000-4000-8000-000000000016",
+                "name": "16 oz",
+                "ounces": 16,
+                "alcoholPrice": 17000,
+                "plainPrice": 12000,
+                "cups": 1,
+                "beers": 0,
+                "active": true,
+                "rank": 1
+              },
+              {
+                "id": "00000000-0000-4000-8000-000000000020",
+                "name": "20 oz",
+                "ounces": 20,
+                "alcoholPrice": 19500,
+                "plainPrice": 14500,
+                "cups": 1,
+                "beers": 0,
+                "active": true,
+                "rank": 2
+              },
+              {
+                "id": "00000000-0000-4000-8000-000000000024",
+                "name": "24 oz",
+                "ounces": 24,
+                "alcoholPrice": 23000,
+                "plainPrice": 17000,
+                "cups": 1,
+                "beers": 0,
+                "active": true,
+                "rank": 3
+              },
+              {
+                "id": "00000000-0000-4000-8000-000000003000",
+                "name": "Nevera 3 litros",
+                "ounces": 0,
+                "alcoholPrice": null,
+                "plainPrice": null,
+                "cups": 0,
+                "beers": 2,
+                "active": false,
+                "rank": 4
+              }
+            ],
+            "flavors": [
+              {
+                "id": "30000000-0000-4000-8000-000000000001",
+                "name": "Sabor de prueba con licor",
+                "alcohol": true,
+                "active": true
+              },
+              {
+                "id": "30000000-0000-4000-8000-000000000002",
+                "name": "Sabor de prueba sin licor",
+                "alcohol": false,
+                "active": true
+              }
+            ],
+            "promotions": []
+          }
+        }
+      ],
+      "audit": [
+        {
+          "id": "371d16df-8f2a-447e-a47f-2cf118b44b83",
+          "eventId": "371d16df-8f2a-447e-a47f-c0e520098769",
+          "by": "10000000-0000-4000-8000-000000000004",
+          "deviceId": "20000000-0000-4000-8000-000000000001",
+          "at": "2026-10-23T16:00:00.000Z",
+          "receivedAt": "2026-10-23T16:00:00.000Z",
+          "action": "open_package",
+          "referenceId": "371d16df-8f2a-447e-a47f-3de47d76cca8",
+          "detail": "Registro guardado."
+        },
+        {
+          "id": "33935acd-cf77-4522-a26a-ed5fe681a1f3",
+          "eventId": "33935acd-cf77-4522-a26a-014bde3c6d19",
+          "by": "10000000-0000-4000-8000-000000000004",
+          "deviceId": "20000000-0000-4000-8000-000000000001",
+          "at": "2026-10-23T16:00:00.000Z",
+          "receivedAt": "2026-10-23T16:00:00.000Z",
+          "action": "report_damage",
+          "referenceId": "33935acd-cf77-4522-a26a-ffccf5f35cb5",
+          "detail": "Registro guardado."
+        },
+        {
+          "id": "9e25597c-8da4-47f5-925a-77582ecd304e",
+          "eventId": "9e25597c-8da4-47f5-925a-9b4c1670fca4",
+          "by": "10000000-0000-4000-8000-000000000004",
+          "deviceId": "20000000-0000-4000-8000-000000000001",
+          "at": "2026-10-23T16:00:00.000Z",
+          "receivedAt": "2026-10-23T16:00:00.000Z",
+          "action": "submit_blind_count",
+          "referenceId": "9e25597c-8da4-47f5-925a-99f042967366",
+          "detail": "Algo no coincide. Vuelve a contar todo."
+        },
+        {
+          "id": "c7afffb9-a4b7-43b7-a49e-0b39a429d550",
+          "eventId": "c7afffb9-a4b7-43b7-a49e-e72d9c9419ba",
+          "by": "10000000-0000-4000-8000-000000000004",
+          "deviceId": "20000000-0000-4000-8000-000000000001",
+          "at": "2026-10-23T16:00:00.000Z",
+          "receivedAt": "2026-10-23T16:00:00.000Z",
+          "action": "submit_blind_count",
+          "referenceId": "c7afffb9-a4b7-43b7-a49e-e591c8729678",
+          "detail": "Conteo guardado. Reparte el efectivo para enviar el cierre."
+        },
+        {
+          "id": "725a44a3-bf27-4c82-b321-171677177c1f",
+          "eventId": "725a44a3-bf27-4c82-b321-fb024faab0f5",
+          "by": "10000000-0000-4000-8000-000000000004",
+          "deviceId": "20000000-0000-4000-8000-000000000001",
+          "at": "2026-10-23T16:00:00.000Z",
+          "receivedAt": "2026-10-23T16:00:00.000Z",
+          "action": "submit_closing",
+          "referenceId": "40000000-0000-4000-8000-000000000001",
+          "detail": "Cierre enviado para aprobación."
+        }
+      ],
+      "notifications": [
+        {
+          "id": "33935acd-cf77-4522-a26a-939c8ca822ca",
+          "channel": "mermas",
+          "text": "4 vaso(s) vacío(s) · 12 oz · Derrame · 2026-10-23T15:00:00.000Z–2026-10-23T16:00:00.000Z. Pendiente de aprobación.",
+          "at": "2026-10-23T16:00:00.000Z",
+          "status": "pending",
+          "attempts": 0,
+          "type": "reported_loss"
+        },
+        {
+          "id": "9e25597c-8da4-47f5-925a-099b44e4b377",
+          "channel": "mermas",
+          "text": "Cierre enviado · -1000 COP",
+          "at": "2026-10-23T16:00:00.000Z",
+          "status": "pending",
+          "attempts": 0,
+          "type": "cierre",
+          "referenceId": "40000000-0000-4000-8000-000000000001"
+        },
+        {
+          "id": "c7afffb9-a4b7-43b7-a49e-75face005669",
+          "channel": "mermas",
+          "text": "Cierre enviado · -1000 COP",
+          "at": "2026-10-23T16:00:00.000Z",
+          "status": "pending",
+          "attempts": 0,
+          "type": "cierre",
+          "referenceId": "40000000-0000-4000-8000-000000000001"
+        }
+      ],
+      "packages": [
+        {
+          "id": "371d16df-8f2a-447e-a47f-3de47d76cca8",
+          "sizeId": "00000000-0000-4000-8000-000000000012",
+          "units": 20,
+          "openedAt": "2026-10-23T16:00:00.000Z",
+          "recordedAt": "2026-10-23T16:00:00.000Z",
+          "shiftId": "40000000-0000-4000-8000-000000000001",
+          "by": "10000000-0000-4000-8000-000000000004",
+          "openingEffect": {
+            "eventId": "371d16df-8f2a-447e-a47f-c0e520098769",
+            "components": {
+              "package:00000000-0000-4000-8000-000000000012": -1,
+              "cup:00000000-0000-4000-8000-000000000012": 20
+            }
+          },
+          "businessDate": "2026-10-23"
+        }
+      ],
+      "bags": [],
+      "attachments": [
+        {
+          "id": "50000000-0000-4000-8000-000000000001",
+          "by": "10000000-0000-4000-8000-000000000004",
+          "createdAt": "2026-10-23T16:00:00.000Z",
+          "name": "soporte.jpg",
+          "mime": "image/jpeg",
+          "size": 100,
+          "status": "pending"
+        }
+      ],
+      "outages": []
+    }
+  }
+}
