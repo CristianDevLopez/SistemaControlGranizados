@@ -22,6 +22,7 @@ import {
   manualShifts,
   needsReview,
   statusLabels,
+  stillRunning,
   type LineShift,
 } from '../domain/payroll-week.ts';
 import { profitSource } from '../domain/profit-distributions.ts';
@@ -439,6 +440,7 @@ function WeekView({
   const lines = editable ? edited : entry.status === 'open' ? latest! : (liquidation?.lines ?? []);
   // Otro administrador republicó la semana o terminó un turno: se actualiza sin perder lo escrito.
   const stale = editable && !!latest && evidenceChanged(lines, latest);
+  const running = lines.some(stillRunning);
   const [source, setSource] = useState(liquidation?.source ?? '');
   const [extraPerson, setExtraPerson] = useState('');
   const [extraDate, setExtraDate] = useState(entry.from);
@@ -797,12 +799,14 @@ function WeekView({
                 </select>
               </label>
               <p className="plan-muted">
-                {missingNotes
-                  ? 'Faltan ' +
-                    missingNotes +
-                    (missingNotes === 1 ? ' nota' : ' notas') +
-                    ' donde lo que pasó o el valor no coincide con lo programado.'
-                  : 'Lista para enviar. La aprueba otro administrador.'}
+                {running
+                  ? 'Espera a que termine el último turno y se cierre la caja para enviar la liquidación.'
+                  : missingNotes
+                    ? 'Faltan ' +
+                      missingNotes +
+                      (missingNotes === 1 ? ' nota' : ' notas') +
+                      ' donde lo que pasó o el valor no coincide con lo programado.'
+                    : 'Lista para enviar. La aprueba otro administrador.'}
               </p>
               <ErrorMessage error={error} />
               <div className="button-row">
@@ -814,6 +818,7 @@ function WeekView({
                   disabled={
                     disabled ||
                     stale ||
+                    running ||
                     missingNotes > 0 ||
                     !total ||
                     !sources.some(({ id }) => id === source)

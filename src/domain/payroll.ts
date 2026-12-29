@@ -22,6 +22,7 @@ import { rehearsalShift } from './closing-archive.ts';
 import { cutoffMinutes, shiftBusinessDate, shiftExpiresAt } from './operating-day.ts';
 import {
   dayStart,
+  evidenceChanged,
   evidenceSignature,
   fromEvidence,
   manualShifts,
@@ -450,6 +451,10 @@ export interface WeekEntry {
   liquidation?: PayrollLiquidation;
 }
 const weekChanged = 'La semana cambió: vuelve a abrir la liquidación para ver lo último y envíala de nuevo.';
+const stillOpen = 'Espera a que termine el último turno y se cierre la caja para enviar la liquidación.';
+/** Alguna caja de la semana sigue abierta (también la de un administrador que no está en la nómina). */
+const registerOpen = (state: State, from: string, to: string, at: string) =>
+  workedRegisters(state, from, to, Date.parse(at)).some((register) => register.open);
 const paidTotal = (state: State, liquidationId: string) =>
   state.expenses
     .filter((expense) => expense.payroll?.liquidationId === liquidationId && expense.status === 'approved')
@@ -753,17 +758,14 @@ export function applyPayroll(
       const shifts: LineShift[] = found?.shifts ?? old?.shifts ?? manualShifts(defaultAmount);
       const day = readDay(raw, from, to, defaultAmount, submit, needsReview({ shifts }));
       if (submit) {
-        assert(!stillRunning({ shifts }), 'Espera a que termine el último turno para enviar la liquidación.');
+        assert(!stillRunning({ shifts }), stillOpen);
         if (day.worked) assert(!unavailable.has(key), 'Uno de los días ya está en otro pago.');
       }
       return { ...day, personId, name: person?.name ?? found?.name ?? old!.name, shifts };
     });
     if (submit) {
       // Se valida la semana completa, no solo lo que llegó: un día que falta en la lista también cuenta.
-      assert(
-        ![...evidence.values()].some(stillRunning),
-        'Espera a que termine el último turno para enviar la liquidación.',
-      );
+      assert(![...evidence.values()].some(stillRunning) && !registerOpen(state, from, to, at), stillOpen);
       assert(
         [...evidence.keys()].every((key) => seen.has(key)),
         weekChanged,
@@ -837,12 +839,16 @@ export function applyPayroll(
   // Las liquidaciones armadas con la evidencia de caja (todas desde esta versión) se comparan con lo
   // que hay al aprobar: si falta un día o cambió lo que pasó, se devuelve para actualizarla.
   if (entry.lines.some((line) => line.shifts)) {
-    const sent = new Map(entry.lines.map((line) => [payrollKey(line.personId, line.date), line]));
-    const changed = weekLines(state, profiles, entry.from, entry.to, at, entry.id).some((line) => {
-      const old = sent.get(payrollKey(line.personId, line.date));
-      return stillRunning(line) || !old || evidenceSignature(old) !== evidenceSignature(line);
-    });
-    assert(!changed, 'La semana cambió desde que se envió. Devuélvela a borrador para que se actualice.');
+    // Días agregados o quitados, otro horario aunque la tarifa sea igual o una caja abierta.
+    const fresh = weekLines(state, profiles, entry.from, entry.to, at, entry.id);
+    assert(
+      !fresh.some(stillRunning) && !registerOpen(state, entry.from, entry.to, at),
+      'Hay una caja abierta en esa semana: espera a que se cierre para aprobar.',
+    );
+    assert(
+      !evidenceChanged(entry.lines, fresh),
+      'La semana cambió desde que se envió. Devuélvela a borrador para que se actualice.',
+    );
   }
   const unavailable = unavailableDays(state, entry.id);
   assert(

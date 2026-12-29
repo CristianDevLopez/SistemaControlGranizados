@@ -237,7 +237,7 @@ test('la semana en curso sale como estimado y no se envía mientras haya un turn
   ]);
   expect(() =>
     run(state, { action: 'submit', from: week, to: sunday, source: ids.location, lines }, other, lateNight),
-  ).toThrow('Espera a que termine el último turno para enviar la liquidación.');
+  ).toThrow('Espera a que termine el último turno y se cierre la caja');
 });
 
 test('con dos administradores, la lista vieja no se envía ni se aprueba si la semana cambió', () => {
@@ -291,9 +291,7 @@ test('con dos administradores, la lista vieja no se envía ni se aprueba si la s
       admin,
       at,
     );
-  expect(() => submitOld(lateNight)).toThrow(
-    'Espera a que termine el último turno para enviar la liquidación.',
-  );
+  expect(() => submitOld(lateNight)).toThrow('Espera a que termine el último turno y se cierre la caja');
 
   // Cerrado el turno, la lista vieja sigue sin pasar: falta el domingo.
   state.shifts.at(-1)!.status = 'closed';
@@ -405,3 +403,97 @@ function payrollLineTotalOf(state: State) {
     0,
   );
 }
+
+test('revisión de Cristian: quitar un día, cambiar el horario con la misma tarifa o una caja abierta piden actualizar', () => {
+  const twoDays = plan(week, [[morning(support.id)], [morning(support.id)]]);
+  let state = run(fixture(), { action: 'publish_week', week, version: 0, days: twoDays }).state;
+  const lines = weekLines(state, profiles, week, sunday, now);
+  expect(lines.map((line) => [line.date, line.amount])).toEqual([
+    ['2026-12-28', 30000],
+    ['2026-12-29', 30000],
+  ]);
+  const sent = run(state, { action: 'submit', from: week, to: sunday, source: ids.location, lines });
+  state = sent.state;
+  const id = sent.result.referenceId!;
+
+  // Otro administrador quita un día del apoyo: aprobar la lista vieja pagaría $60.000.
+  const oneDay = run(
+    state,
+    { action: 'publish_week', week, version: 1, days: plan(week, [[morning(support.id)]]) },
+    other,
+  ).state;
+  expect(() => run(oneDay, { action: 'approve', liquidationId: id, version: 1 }, third)).toThrow(
+    'La semana cambió desde que se envió',
+  );
+
+  // Mismo turno con otro horario y la misma tarifa: también cambia.
+  const later = { ...morning(support.id), start: '14:00', end: '18:00' };
+  const moved = run(
+    state,
+    { action: 'publish_week', week, version: 1, days: plan(week, [[morning(support.id)], [later]]) },
+    other,
+  ).state;
+  expect(weekLines(moved, profiles, week, sunday, now, id).map((line) => line.amount)).toEqual([
+    30000, 30000,
+  ]);
+  expect(() => run(moved, { action: 'approve', liquidationId: id, version: 1 }, third)).toThrow(
+    'La semana cambió desde que se envió',
+  );
+  const back = run(
+    moved,
+    { action: 'reject', liquidationId: id, version: 1, reason: 'Cambió el martes' },
+    third,
+  ).state;
+  expect(() =>
+    run(back, {
+      action: 'submit',
+      from: week,
+      to: sunday,
+      source: ids.location,
+      lines,
+      liquidationId: id,
+      version: 2,
+    }),
+  ).toThrow('La semana cambió');
+
+  // Sin cambios, se aprueba lo que se envió.
+  expect(
+    run(state, { action: 'approve', liquidationId: id, version: 1 }, third)
+      .state.expenses.filter((item) => item.payroll)
+      .map((item) => item.amount),
+  ).toEqual([60000]);
+});
+
+test('revisión de Cristian: con la caja abierta después de la hora programada no se envía', () => {
+  const at = '2027-01-04T05:45:00.000Z'; // 00:45 del lunes, el turno del domingo era hasta las 00:30
+  let state = run(fixture(), {
+    action: 'publish_week',
+    week,
+    version: 0,
+    days: plan(week, [[], [], [], [], [], [], [night(cashier.id)]]),
+  }).state;
+  state.shifts = [];
+  register(state, cashier.id, sunday, '16:30');
+  const lines = weekLines(state, profiles, week, sunday, at);
+  expect(lines.flatMap((line) => line.shifts!.map((shift) => shift.status + ' ' + shift.text))).toEqual([
+    'now Abrió 4:30 pm · en turno',
+  ]);
+  expect(() =>
+    run(state, { action: 'submit', from: week, to: sunday, source: ids.location, lines }, admin, at),
+  ).toThrow('Espera a que termine el último turno y se cierre la caja');
+
+  // También cuenta la caja de un administrador que no está en la nómina.
+  state = run(fixture(), {
+    action: 'publish_week',
+    week,
+    version: 0,
+    days: plan(week, [[], [], [], [], [], [], [morning(support.id)]]),
+  }).state;
+  state.shifts = [];
+  register(state, other.id, sunday, '18:00');
+  const helper = weekLines(state, profiles, week, sunday, at);
+  expect(helper.map((line) => line.name)).toEqual(['Apoyo de prueba']);
+  expect(() =>
+    run(state, { action: 'submit', from: week, to: sunday, source: ids.location, lines: helper }, admin, at),
+  ).toThrow('Espera a que termine el último turno y se cierre la caja');
+});

@@ -63,12 +63,21 @@ export const fromEvidence = (line: { shifts?: unknown }) =>
   Array.isArray(line.shifts) &&
   line.shifts.length > 0 &&
   !(line.shifts.length === 1 && (line.shifts[0] as Partial<LineShift> | null)?.text === 'Agregado a mano');
-/** Lo que la evidencia dice de un día. Si cambia entre lo que se vio y lo que hay, hay que actualizar. */
+/**
+ * Lo que la evidencia dice de un día: valor sugerido y, por turno, estado, valor, horario y lo que
+ * pasó. Si cambia entre lo que se vio y lo que hay (aunque la tarifa sea igual), hay que actualizar.
+ */
 export const evidenceSignature = (line: { defaultAmount?: unknown; shifts?: unknown }) =>
   JSON.stringify([
     line.defaultAmount,
     Array.isArray(line.shifts)
-      ? line.shifts.map((shift: Partial<LineShift> | null) => [shift?.status, shift?.amount])
+      ? line.shifts.map((shift: Partial<LineShift> | null) => [
+          shift?.status,
+          shift?.amount,
+          shift?.kind,
+          shift?.plan,
+          shift?.text,
+        ])
       : null,
   ]);
 /** La lista que se está editando ya no coincide con la evidencia de ahora. */
@@ -152,14 +161,16 @@ export function matchShifts(input: {
       continue;
     }
     if (own.length) {
+      // Si la caja sigue abierta después de la hora programada, el turno todavía no termina.
+      const running = own.find((register) => register.open);
       add(
         shift.personId,
         shift.name,
         shift.date,
         {
           ...base,
-          status: 'ok',
-          text: registerText(own[0]),
+          status: running ? 'now' : 'ok',
+          text: registerText(running ?? own[0]),
           amount: shift.amount,
         },
         shift.start,
@@ -210,7 +221,7 @@ export function matchShifts(input: {
           shift.date,
           {
             kind: shift.kind,
-            status: 'cover',
+            status: cover.open ? 'now' : 'cover',
             plan: 'No le tocaba',
             text: 'Cubrió a ' + firstName(shift.name) + ' · ' + registerText(cover).toLowerCase(),
             amount: shift.amount,
@@ -243,7 +254,7 @@ export function matchShifts(input: {
       register.date,
       {
         kind: extra.kind,
-        status: 'extra',
+        status: register.open ? 'now' : 'extra',
         plan: extra.plan,
         text: registerText(register),
         amount: extra.amount,

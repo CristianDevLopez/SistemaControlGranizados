@@ -3,6 +3,8 @@
 -- turnos que viajan, así que con ella «Mis pagos» quedaba vacío. Ahora también envía los gastos de
 -- nómina aprobados de las 8 semanas pagadas más recientes de cada persona: la lectura sigue acotada
 -- y no depende de la hora del servidor.
+-- También conserva 'withdrawnAt' en las solicitudes (lo agrega el #71, retirar solicitud): si esa
+-- migración sale antes, esta no se lo quita. Sin el #71 la clave no existe y no cambia nada.
 -- El resto de la función no cambia.
 
 create or replace function public.dexter_branch_read_staff_compact(p_branch uuid, p_bootstrap boolean)
@@ -261,7 +263,7 @@ begin
     -- lee (de las de sincronización y cambios de configuración solo cuenta su estado).
     'requests', (select coalesce(jsonb_agg(case when r.data->>'type' = 'opening_void' then r.data
         else (select jsonb_object_agg(e.key, e.value) from jsonb_each(r.data) e
-          where e.key in ('id', 'type', 'by', 'status', 'referenceId', 'liquidAlert')
+          where e.key in ('id', 'type', 'by', 'status', 'referenceId', 'liquidAlert', 'withdrawnAt')
             or (e.key in ('at', 'notes', 'resolutionNotes') and coalesce(r.data->>'type', '') not in ('sync', 'change')))
         end order by r.updated_at, r.id), '[]')
       from request_rows r where jsonb_typeof(r.data->'liquidAlert') is distinct from 'object'),

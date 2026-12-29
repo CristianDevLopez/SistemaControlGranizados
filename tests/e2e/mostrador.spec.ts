@@ -419,9 +419,12 @@ test('Nómina avisa si otro administrador republica la semana mientras se liquid
     await editor.getByLabel('Quién').first().selectOption(ids.support);
     await editor.getByRole('button', { name: 'Quitar el turno 2', exact: true }).click();
     await expect(editor.getByLabel('Quién')).toHaveCount(1);
-    // Como publishMonday: se espera a que la pantalla se asiente antes de publicar.
+    // Como publishMonday: se espera a que la pantalla se asiente antes de publicar. En WebKit móvil
+    // (CI) el clic no publicaba con el botón en el borde: se centra antes (sugerencia de Cristian).
     await expect(other.getByText('Todo asignado y cubierto.')).toBeVisible();
-    await other.getByRole('button', { name: 'Publicar semana' }).click();
+    const publish = other.getByRole('button', { name: 'Publicar semana' });
+    await publish.evaluate((button) => button.scrollIntoView({ block: 'center' }));
+    await publish.click();
     await expect(other.locator('.plan-week-title')).toContainText('Publicada');
   } finally {
     await other.close();
