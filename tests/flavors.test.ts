@@ -175,7 +175,12 @@ describe('vasos de uno o varios sabores', () => {
     state = run(
       state,
       'request_void',
-      { orderId: order.id, notes: 'Corrección de mezcla', evidenceId: ids.photo },
+      {
+        voidReason: 'Otro',
+        orderId: order.id,
+        notes: 'Corrección de mezcla',
+        evidenceId: ids.photo,
+      },
       admin,
     ).state;
     state = run(state, 'resolve_request', { requestId: state.requests[0].id, approve: true }, other).state;

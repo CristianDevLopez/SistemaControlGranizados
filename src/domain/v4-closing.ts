@@ -28,6 +28,7 @@ import { presentations, packageArticle, reconcileSealedBags } from './v5-invento
 import { candies } from './v4-catalog.ts';
 import { purchaseAdjustedCount } from './expense-correction.ts';
 import { damageTotals, pendingDamage, rejectedAwaitingReview } from './pending-damage.ts';
+import { rejectedVoids } from './pending-void.ts';
 import { closingCupPackageHints, packageHintCorrections } from './closing-hints.ts';
 import {
   approveTurnCorrection,
@@ -160,6 +161,15 @@ export function closingProposal(ctx: V4Context) {
       ([requestId]) => !rejectedBeforeReview.includes(requestId),
     ),
   );
+  // Anulaciones que el conteo esperaba en el local y se rechazaron antes de esta revisión: la venta
+  // sigue, así que ya no se esperan. El inventario ya volvió a lo contado al rechazar (pending-void.ts).
+  const voidsRejected = rejectedVoids(state, employee);
+  for (const requestId of voidsRejected)
+    for (const [article, n] of Object.entries(employee.explainedVoids![requestId]))
+      if (Object.hasOwn(proposal.expected.items, article)) proposal.expected.items[article] -= n;
+  const explainedVoids = Object.fromEntries(
+    Object.entries(employee.explainedVoids ?? {}).filter(([requestId]) => !voidsRejected.includes(requestId)),
+  );
   const oldStock = new Set(state.stock.map((m) => m.id)),
     oldOrders = new Set(state.orders.map((o) => o.id)),
     oldPayments = new Set(state.payments.map((x) => x.id));
@@ -189,7 +199,20 @@ export function closingProposal(ctx: V4Context) {
     expectedCash: proposal.expected.cash,
     expectedItems: proposal.expected.items,
     explainedDamage: Object.keys(explainedDamage).length ? explainedDamage : undefined,
+    explainedVoids: Object.keys(explainedVoids).length ? explainedVoids : undefined,
   };
+  // Una anulación pendiente al contar que se rechazó: la venta sigue y su comprobante se espera otra vez.
+  for (const [requestId, transfers] of Object.entries(employee.voidTransfers ?? {})) {
+    if (state.requests.find((request) => request.id === requestId)?.status !== 'rejected') continue;
+    const expected = { ...proposal.count.expectedPayments };
+    const differences = { ...proposal.count.paymentDifferences };
+    for (const [key, amount] of Object.entries(transfers)) {
+      expected[key] = (expected[key] ?? 0) + amount;
+      differences[key] = (proposal.count.payments?.[key] ?? 0) - expected[key];
+    }
+    proposal.count.expectedPayments = expected;
+    proposal.count.paymentDifferences = differences;
+  }
   if (p.cash !== undefined && p.cash !== null && p.cash !== '') {
     const cash = money(p.cash, 'Conteo de efectivo', true);
     if (cash !== employee.cash) proposal.status = 'pending';

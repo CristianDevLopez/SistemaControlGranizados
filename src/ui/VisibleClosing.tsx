@@ -230,13 +230,17 @@ export function VisibleClosing({ shift, onClose }: { shift: Shift; onClose: () =
                 <h3>Movimientos del turno</h3>
                 <p>
                   Efectivo · Base {money(preview.cashFlow.base)} + ventas {money(preview.cashFlow.sales)} −
-                  gastos {money(preview.cashFlow.expenses)} − traslados netos{' '}
-                  {money(preview.cashFlow.transfers)} = {money(preview.expectedCash)}
+                  gastos {money(preview.cashFlow.expenses)}
+                  {preview.cashFlow.voids
+                    ? ` − anulaciones pendientes ${money(preview.cashFlow.voids)}`
+                    : ''}{' '}
+                  − traslados netos {money(preview.cashFlow.transfers)} = {money(preview.expectedCash)}
                 </p>
                 {Object.entries(preview.cups).map(([id, cups]) => (
                   <p key={id}>
                     {labels.get(id)} · Inicial {cups.initial} + paquetes agregados ({cups.packages} vasos) −
                     vendidos {cups.sold} − daños {cups.damage}
+                    {cups.voids ? ` + anulaciones pendientes (${cups.voids})` : ''}
                     {cups.other ? ` + otros movimientos (${cups.other})` : ''} = {preview.expectedItems[id]}
                   </p>
                 ))}

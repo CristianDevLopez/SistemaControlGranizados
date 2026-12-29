@@ -794,11 +794,10 @@ test('sube una evidencia desde la cámara o archivo y la vincula a una anulació
   await page.getByRole('button', { name: 'Cobrados', exact: true }).click();
   await page.getByRole('button', { name: 'Solicitar anulación', exact: true }).click();
   const dialog = page.getByRole('dialog');
+  await dialog.getByRole('combobox', { name: 'Motivo *', exact: true }).selectOption('Error en el pedido');
+  await expect(dialog.getByText('Si se botó algo (líquido, dulces o vaso), eso es un daño')).toBeVisible();
   await dialog
-    .getByRole('combobox', { name: 'Qué pasó *', exact: true })
-    .selectOption('No se cobró / error al digitar');
-  await dialog
-    .getByRole('textbox', { name: 'Motivo *', exact: true })
+    .getByRole('textbox', { name: 'Nota (obligatoria si el motivo es «Otro»)', exact: true })
     .fill('Corrección de prueba con fotografía de soporte');
   await dialog.locator('input[type=file]').setInputFiles('public/dexter.jpg');
   await dialog.getByRole('button', { name: 'Guardar', exact: true }).click();

@@ -314,7 +314,12 @@ describe('Operación del mostrador', () => {
   it('no permite autoanulación y corrige sin doble cobro ni doble entrega', () => {
     let { state: s, order: o } = order(fixture());
     s = run(s, 'pay', { orderId: o.id, deliver: true }).state;
-    s = run(s, 'request_void', { orderId: o.id, notes: 'Error de registro', evidenceId: ids.photo }).state;
+    s = run(s, 'request_void', {
+      voidReason: 'Otro',
+      orderId: o.id,
+      notes: 'Error de registro',
+      evidenceId: ids.photo,
+    }).state;
     const rid = s.requests[0].id;
     expect(() =>
       run(s, 'resolve_request', { requestId: rid, approve: true }, { ...admin, id: ids.cashier }),
@@ -339,6 +344,7 @@ describe('Operación del mostrador', () => {
     const tasted = run(created.state, 'taste', { orderId, flavorId: ids.flavor }).state;
     const paid = run(tasted, 'pay', { orderId, deliver: true }).state;
     const requested = run(paid, 'request_void', {
+      voidReason: 'Otro',
       orderId,
       notes: 'Error de digitación',
       evidenceId: ids.photo,
@@ -547,6 +553,7 @@ describe('Promociones y cupones', () => {
     const a = order(s);
     s = run(a.state, 'pay', { orderId: a.order.id, codes: ['ABCDEFGHJKLMNPQRSTUV'], deliver: true }).state;
     s = run(s, 'request_void', {
+      voidReason: 'Otro',
       orderId: a.order.id,
       notes: 'Corrección del ticket',
       evidenceId: ids.photo,

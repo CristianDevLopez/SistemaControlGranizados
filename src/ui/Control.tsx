@@ -565,7 +565,10 @@ function LegacyControl({
                         )}
                         {request.type === 'void' && sale && (
                           <div className="notice info">
-                            <p>{request.voidReason ?? request.notes}</p>
+                            <p>
+                              {request.voidReason ?? request.notes}
+                              {request.voidReason && request.notes ? ` · ${request.notes}` : ''}
+                            </p>
                             <p>
                               Venta {date(sale.paidAt ?? sale.createdAt)} · Solicitud {date(request.at)}
                             </p>

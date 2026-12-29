@@ -22,6 +22,7 @@ it('aprueba una anulación con reversión del pago y todos los componentes una s
   const amount = state.orders[0].total;
   expect(cashExpected(state, ids.shift)).toBe(20000 + amount);
   state = run(state, 'request_void', {
+    voidReason: 'Otro',
     orderId: created.order.id,
     notes: 'Error al digitar',
     evidenceId: ids.photo,
@@ -117,6 +118,7 @@ it('una anulación tardía recalcula el esperado del turno original conservando 
   const created = order(ready());
   let state = run(created.state, 'pay', { orderId: created.order.id, deliver: true }).state;
   state = run(state, 'request_void', {
+    voidReason: 'Otro',
     orderId: created.order.id,
     notes: 'Error al digitar',
     evidenceId: ids.photo,

@@ -452,6 +452,7 @@ it('no devuelve dulces que nunca se descontaron en una venta anterior a v4', () 
   s.settings[0].v4Enabled = true;
   const baseline = stockBalances(s);
   s = run(s, 'request_void', {
+    voidReason: 'Otro',
     orderId: created.order.id,
     notes: 'Error de venta',
     evidenceId: ids.photo,

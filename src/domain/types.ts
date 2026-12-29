@@ -377,6 +377,10 @@ export interface Shift {
 export interface Count {
   /** Daños del turno pendientes al contar el cierre: el conteo los da por explicados (principio 3). */
   explainedDamage?: Record<ID, Record<string, number>>;
+  /** Anulaciones pendientes: lo entregado que el conteo esperaba encontrar en el local (pending-void.ts). */
+  explainedVoids?: Record<ID, Record<string, number>>;
+  /** Anulaciones pendientes: los comprobantes de transferencia que el cierre no esperaba (pending-void.ts). */
+  voidTransfers?: Record<ID, Record<string, number>>;
   openingVoidEventIds?: ID[];
   businessDate?: string;
   tankReadings?: import('./tank-levels.ts').TankReading[];
@@ -460,8 +464,11 @@ export interface BlindClosingPreview {
   };
 }
 export interface VisibleClosingPreview extends ClosingPreview {
-  cashFlow: { base: number; sales: number; expenses: number; transfers: number };
-  cups: Record<string, { initial: number; packages: number; sold: number; damage: number; other: number }>;
+  cashFlow: { base: number; sales: number; expenses: number; voids: number; transfers: number };
+  cups: Record<
+    string,
+    { initial: number; packages: number; sold: number; damage: number; voids: number; other: number }
+  >;
   movements: { id: ID; at: string; label: string }[];
 }
 export interface ShipmentLine {

@@ -1,12 +1,13 @@
 import { orderedFlavors } from '../domain/flavors.ts';
 import { businessDay, periodStart } from '../domain/business-date.ts';
-import { Fragment, useState } from 'react';
+import { Fragment, useState, type ReactNode } from 'react';
 import { Check, Search, FilePlus2, Plus, Trash2, ArrowRightLeft } from 'lucide-react';
 import { useApp } from '../lib/store.tsx';
 import type { CommandType, Order, Payment } from '../domain/types.ts';
 import { canWork, hasPermission, isShiftCashier } from '../domain/access.ts';
 import { currentPayments, paymentMethod } from '../domain/engine.ts';
 import { orderPaymentLabels } from '../domain/payment-methods.ts';
+import { VOID_REASONS } from '../domain/pending-void.ts';
 import { operatingShift } from '../domain/employee-view.ts';
 import { FlavorPortions, flavorName, portionLabel } from './FlavorDetails.tsx';
 import { transferAccountName } from './payment-labels.ts';
@@ -202,6 +203,7 @@ export function Orders() {
     [error, setError] = useState(''),
     [form, setForm] = useState<{
       title: string;
+      intro?: ReactNode;
       type: CommandType;
       fields: Field[];
       extra: Record<string, unknown>;
@@ -475,30 +477,34 @@ export function Orders() {
                             onClick={() =>
                               setForm({
                                 title: 'Solicitar anulación completa',
+                                intro: (
+                                  <>
+                                    <p>
+                                      Anula una venta cuando se registró mal (dos veces, otro sabor u otro
+                                      tamaño) o el cliente no la quiso y se le devolvió la plata. Todo vuelve
+                                      al inventario y, si hay que cobrarla de nuevo, regístrala otra vez.
+                                    </p>
+                                    <p>
+                                      Si se botó algo (líquido, dulces o vaso), eso es un daño: repórtalo en
+                                      Daños.
+                                    </p>
+                                  </>
+                                ),
                                 type: 'request_void',
                                 extra: { orderId: o.id },
                                 fields: [
                                   {
                                     name: 'voidReason',
-                                    label: 'Qué pasó',
+                                    label: 'Motivo',
                                     type: 'select',
                                     required: true,
-                                    options: [
-                                      {
-                                        value: 'No se cobró / error al digitar',
-                                        label: 'No se cobró / error al digitar',
-                                      },
-                                      {
-                                        value: 'Se le devolvió al cliente',
-                                        label: 'Se le devolvió al cliente',
-                                      },
-                                      {
-                                        value: 'Se cambió por otro producto',
-                                        label: 'Se cambió por otro producto',
-                                      },
-                                    ],
+                                    options: VOID_REASONS.map((value) => ({ value, label: value })),
                                   },
-                                  { name: 'notes', label: 'Motivo', type: 'textarea', required: true },
+                                  {
+                                    name: 'notes',
+                                    label: 'Nota (obligatoria si el motivo es «Otro»)',
+                                    type: 'textarea',
+                                  },
                                   {
                                     name: 'evidenceId',
                                     label: 'Foto de soporte',
@@ -674,6 +680,7 @@ export function Orders() {
       )}
       {form && (
         <Modal title={form.title} onClose={() => setForm(null)}>
+          {form.intro && <div className="notice info">{form.intro}</div>}
           <FieldsForm
             fields={form.fields}
             onCancel={() => setForm(null)}
