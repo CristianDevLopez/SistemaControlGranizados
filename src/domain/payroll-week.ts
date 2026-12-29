@@ -54,6 +54,39 @@ export const needsReview = (line: { shifts?: LineShift[] }) =>
 export const stillRunning = (line: { shifts?: LineShift[] }) =>
   !!line.shifts?.some((shift) => shift.status === 'future' || shift.status === 'now');
 
+/** Día agregado a mano en la liquidación: no sale de la programación ni de las aperturas. */
+export const manualShifts = (amount: number): LineShift[] => [
+  { status: 'extra', plan: 'No estaba programado', text: 'Agregado a mano', amount },
+];
+/** Día que salió de la programación y las aperturas (los agregados a mano y los antiguos no). */
+export const fromEvidence = (line: { shifts?: unknown }) =>
+  Array.isArray(line.shifts) &&
+  line.shifts.length > 0 &&
+  !(line.shifts.length === 1 && (line.shifts[0] as Partial<LineShift> | null)?.text === 'Agregado a mano');
+/** Lo que la evidencia dice de un día. Si cambia entre lo que se vio y lo que hay, hay que actualizar. */
+export const evidenceSignature = (line: { defaultAmount?: unknown; shifts?: unknown }) =>
+  JSON.stringify([
+    line.defaultAmount,
+    Array.isArray(line.shifts)
+      ? line.shifts.map((shift: Partial<LineShift> | null) => [shift?.status, shift?.amount])
+      : null,
+  ]);
+/** La lista que se está editando ya no coincide con la evidencia de ahora. */
+export function evidenceChanged(
+  lines: { personId: string; date: string; defaultAmount?: unknown; shifts?: unknown }[],
+  latest: { personId: string; date: string; defaultAmount?: unknown; shifts?: unknown }[],
+) {
+  const key = (line: { personId: string; date: string }) => line.personId + ':' + line.date;
+  const current = new Map(lines.map((line) => [key(line), line]));
+  const fresh = new Set(latest.map(key));
+  return (
+    latest.some((line) => {
+      const mine = current.get(key(line));
+      return !mine || evidenceSignature(mine) !== evidenceSignature(line);
+    }) || lines.some((line) => fromEvidence(line) && !fresh.has(key(line)))
+  );
+}
+
 const hour = 3600000;
 /** Hora de Colombia (sin horario de verano) de un instante en milisegundos. */
 export function localTime(ms: number) {

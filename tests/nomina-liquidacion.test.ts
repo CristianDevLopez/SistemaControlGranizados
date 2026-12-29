@@ -239,3 +239,169 @@ test('la semana en curso sale como estimado y no se envía mientras haya un turn
     run(state, { action: 'submit', from: week, to: sunday, source: ids.location, lines }, other, lateNight),
   ).toThrow('Espera a que termine el último turno para enviar la liquidación.');
 });
+
+test('con dos administradores, la lista vieja no se envía ni se aprueba si la semana cambió', () => {
+  const midnight = '2027-01-04T05:00:00.000Z',
+    lateNight = '2027-01-04T05:45:00.000Z';
+  let state = run(fixture(), {
+    action: 'publish_week',
+    week,
+    version: 0,
+    days: plan(week, [[morning(cashier.id)]]),
+  }).state;
+  register(state, cashier.id, week, '12:58', '17:02');
+
+  // A arma la liquidación cuando solo existe el lunes.
+  const old = weekLines(state, profiles, week, sunday, midnight);
+  expect(old.map((line) => [line.date, line.amount])).toEqual([[week, 30000]]);
+  const draft = run(
+    state,
+    { action: 'save', from: week, to: sunday, source: ids.location, lines: old },
+    admin,
+    midnight,
+  );
+  state = draft.state;
+  const id = draft.result.referenceId!;
+
+  // B republica la semana con el domingo de noche, que todavía está en turno.
+  state = run(
+    state,
+    {
+      action: 'publish_week',
+      week,
+      version: 1,
+      days: plan(week, [[morning(cashier.id)], [], [], [], [], [], [night(second.id, '01:30')]]),
+    },
+    other,
+    midnight,
+  ).state;
+  register(state, second.id, sunday, '16:30');
+  const submitOld = (at: string) =>
+    run(
+      state,
+      {
+        action: 'submit',
+        from: week,
+        to: sunday,
+        source: ids.location,
+        lines: old,
+        liquidationId: id,
+        version: 1,
+      },
+      admin,
+      at,
+    );
+  expect(() => submitOld(lateNight)).toThrow(
+    'Espera a que termine el último turno para enviar la liquidación.',
+  );
+
+  // Cerrado el turno, la lista vieja sigue sin pasar: falta el domingo.
+  state.shifts.at(-1)!.status = 'closed';
+  state.shifts.at(-1)!.closedAt = new Date('2027-01-04T01:35:00-05:00').toISOString();
+  expect(() => submitOld(now)).toThrow('La semana cambió');
+  // Tampoco pasa un día que se vio con otro valor sugerido.
+  const fresh = weekLines(state, profiles, week, sunday, now, id);
+  const stale = fresh.map((line) => (line.personId === second.id ? { ...line, defaultAmount: 60000 } : line));
+  expect(() =>
+    run(state, {
+      action: 'submit',
+      from: week,
+      to: sunday,
+      source: ids.location,
+      lines: stale,
+      liquidationId: id,
+      version: 1,
+    }),
+  ).toThrow('La semana cambió');
+
+  state = run(state, {
+    action: 'submit',
+    from: week,
+    to: sunday,
+    source: ids.location,
+    lines: noted(fresh),
+    liquidationId: id,
+    version: 1,
+  }).state;
+  expect(payrollData(state).liquidations[0]).toMatchObject({ status: 'pending' });
+  expect(payrollLineTotalOf(state)).toBe(110000);
+
+  // Si después de enviarla agregan un turno, aprobar la lista incompleta tampoco pasa.
+  state = run(
+    state,
+    {
+      action: 'publish_week',
+      week,
+      version: 2,
+      days: plan(week, [
+        [morning(cashier.id)],
+        [],
+        [],
+        [],
+        [],
+        [morning(support.id)],
+        [night(second.id, '01:30')],
+      ]),
+    },
+    other,
+  ).state;
+  expect(() => run(state, { action: 'approve', liquidationId: id, version: 2 }, third)).toThrow(
+    'La semana cambió desde que se envió',
+  );
+  state = run(
+    state,
+    { action: 'reject', liquidationId: id, version: 2, reason: 'Falta el sábado' },
+    third,
+  ).state;
+  const updated = weekLines(state, profiles, week, sunday, now, id);
+  state = run(state, {
+    action: 'submit',
+    from: week,
+    to: sunday,
+    source: ids.location,
+    lines: noted(updated),
+    liquidationId: id,
+    version: 3,
+  }).state;
+  state = run(state, { action: 'approve', liquidationId: id, version: 4 }, third).state;
+  expect(state.expenses.filter((item) => item.payroll).map((item) => [item.supplier, item.amount])).toEqual([
+    ['Caja de prueba', 30000],
+    ['Apoyo de prueba', 30000],
+    ['Segunda caja', 80000],
+  ]);
+
+  // Un turno agregado después de pagar vuelve a poner la semana por liquidar, solo con ese día.
+  state = run(
+    state,
+    {
+      action: 'publish_week',
+      week,
+      version: 3,
+      days: plan(week, [
+        [morning(cashier.id)],
+        [morning(support.id)],
+        [],
+        [],
+        [],
+        [morning(support.id)],
+        [night(second.id, '01:30')],
+      ]),
+    },
+    other,
+  ).state;
+  const entries = payrollWeeks(state, profiles, now).filter((entry) => entry.from === week);
+  expect(entries.map((entry) => [entry.status, entry.total])).toEqual([
+    ['paid', 140000],
+    ['due', 30000],
+  ]);
+  expect(weekLines(state, profiles, week, sunday, now).map((line) => [line.date, line.name])).toEqual([
+    ['2026-12-29', 'Apoyo de prueba'],
+  ]);
+});
+
+function payrollLineTotalOf(state: State) {
+  return payrollData(state).liquidations[0].lines.reduce(
+    (sum, line) => sum + (line.worked ? line.amount : 0),
+    0,
+  );
+}

@@ -378,6 +378,66 @@ test('Nómina liquida la semana con las aperturas de caja, otro administrador la
   }
 });
 
+test('Nómina avisa si otro administrador republica la semana mientras se liquida y no deja enviar la lista vieja', async ({
+  page,
+  browser,
+  request,
+}) => {
+  await request.post('http://127.0.0.1:5180/reset', { data: { payrollWeek: true } });
+  await enter(page, true);
+  await nav(page, 'Nómina');
+  await page.getByRole('main').getByRole('button', { name: 'Liquidación', exact: true }).click();
+  const helper = page.getByRole('table', { name: 'Días de Apoyo de prueba' });
+  await expect(helper).toContainText('Sáb');
+  // En celular la fila de títulos no se muestra: se compara contra lo que había.
+  const rows = await helper.getByRole('row').count();
+  await page.getByLabel('Se paga desde').selectOption(ids.location);
+  const missing = page.locator('.pay-note input.missing');
+  await missing.first().fill('Revisado');
+  await missing.first().fill('Revisado');
+  await expect(missing).toHaveCount(0);
+  const send = page.getByRole('button', { name: 'Enviar para aprobación' });
+  await expect(send).toBeEnabled();
+
+  // Otro administrador abre el jueves festivo con un turno del apoyo y republica.
+  const other = await browser.newPage({ viewport: page.viewportSize() ?? undefined });
+  try {
+    await other.goto('/');
+    await other.getByRole('button', { name: 'Administrador', exact: true }).click();
+    await other.getByLabel('Correo electrónico').fill('other@test.invalid');
+    await other.getByLabel('Contraseña', { exact: true }).fill('test-password-only');
+    await other.getByRole('button', { name: 'Continuar', exact: true }).click();
+    await expect(other.getByRole('heading', { name: 'Hagamos un gran día.' })).toBeVisible();
+    await nav(other, 'Nómina');
+    await other.getByRole('button', { name: 'Semana anterior', exact: true }).click();
+    const days = other.locator('.plan-day');
+    await expect(days).toHaveCount(7);
+    await days.nth(3).click();
+    const editor = other.locator('.plan-editor');
+    await editor.getByLabel('No se abre este día').uncheck();
+    // Al abrir el día salen un turno de mañana y uno de noche sin asignar: queda solo la mañana.
+    await editor.getByLabel('Quién').first().selectOption(ids.support);
+    await editor.getByRole('button', { name: 'Quitar el turno 2', exact: true }).click();
+    await expect(editor.getByLabel('Quién')).toHaveCount(1);
+    await other.getByRole('button', { name: 'Publicar semana' }).click();
+    await expect(other.locator('.plan-week-title')).toContainText('Publicada');
+  } finally {
+    await other.close();
+  }
+
+  await expect(page.getByText('La semana cambió mientras la tenías abierta')).toBeVisible({ timeout: 20000 });
+  await expect(send).toBeDisabled();
+  await page.getByRole('button', { name: 'Actualizar con lo último' }).click();
+  await expect(page.getByText('La semana cambió mientras la tenías abierta')).toHaveCount(0);
+  await expect(helper.getByRole('row')).toHaveCount(rows + 1);
+  // Las notas ya escritas se conservan.
+  await expect(missing).toHaveCount(0);
+  await expect(send).toBeEnabled();
+  await send.click();
+  await expect(page.locator('.pay-main .pay-steps [aria-current="step"]')).toHaveText('Por aprobar');
+  await expect(page.locator('.pay-main .pay-kpi').first()).toContainText(/460[.\s]000/);
+});
+
 test('Nómina no deja que un borrador viejo pise lo que publicó otro administrador', async ({
   page,
   browser,

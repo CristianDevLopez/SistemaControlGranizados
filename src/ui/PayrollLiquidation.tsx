@@ -16,7 +16,14 @@ import {
   type WeekStatus,
 } from '../domain/payroll.ts';
 import { dayName, publishedWeek, weekDates } from '../domain/payroll-plan.ts';
-import { needsReview, statusLabels, type LineShift } from '../domain/payroll-week.ts';
+import {
+  evidenceChanged,
+  fromEvidence,
+  manualShifts,
+  needsReview,
+  statusLabels,
+  type LineShift,
+} from '../domain/payroll-week.ts';
 import { profitSource } from '../domain/profit-distributions.ts';
 import type { Expense } from '../domain/types.ts';
 import { csv, downloadFile } from '../lib/export.ts';
@@ -60,6 +67,18 @@ const rangeText = (entry: Pick<WeekEntry, 'from' | 'to' | 'weekly'>) =>
       ' ' +
       monthShort[Number(entry.to.slice(5, 7)) - 1];
 const lineKey = (line: Pick<PayrollLine, 'personId' | 'date'>) => line.personId + ':' + line.date;
+/** La evidencia de ahora con los valores y notas ya escritos; los agregados a mano se conservan. */
+function withLatest(current: PayrollLine[], latest: PayrollLine[]) {
+  const saved = new Map(current.map((line) => [lineKey(line), line]));
+  const fresh = new Set(latest.map(lineKey));
+  return [
+    ...latest.map((line) => {
+      const old = saved.get(lineKey(line));
+      return old ? { ...line, worked: old.worked, amount: old.amount, note: old.note } : line;
+    }),
+    ...current.filter((line) => !fresh.has(lineKey(line)) && !fromEvidence(line)),
+  ];
+}
 const differs = (line: PayrollLine) => (line.worked ? line.amount : 0) !== line.defaultAmount;
 const noteRequired = (line: PayrollLine) => needsReview(line) || differs(line);
 
@@ -407,21 +426,19 @@ function WeekView({
   const liquidation = entry.liquidation;
   const nameOf = (id?: string) => profiles.find((person) => person.id === id)?.name ?? 'Administrador';
   const editable = entry.status === 'due' || (entry.status === 'draft' && liquidation?.by === actor.id);
-  const [lines, setLines] = useState<PayrollLine[]>(() => {
-    if (entry.status === 'open' || entry.status === 'due')
-      return weekLines(state, profiles, entry.from, entry.to, at);
-    if (!liquidation) return [];
-    if (!editable) return liquidation.lines;
-    const fresh = weekLines(state, profiles, entry.from, entry.to, at, liquidation.id);
-    const saved = new Map(liquidation.lines.map((line) => [lineKey(line), line]));
-    return [
-      ...fresh.map((line) => {
-        const old = saved.get(lineKey(line));
-        return old ? { ...line, worked: old.worked, amount: old.amount, note: old.note } : line;
-      }),
-      ...liquidation.lines.filter((line) => !fresh.some((item) => lineKey(item) === lineKey(line))),
-    ];
+  // Lo que dicen hoy la programación y las aperturas; se recalcula en cada sincronización.
+  const latest =
+    entry.status === 'open' || editable
+      ? weekLines(state, profiles, entry.from, entry.to, at, liquidation?.id)
+      : undefined;
+  const [edited, setLines] = useState<PayrollLine[]>(() => {
+    if (!editable || !latest) return [];
+    return liquidation ? withLatest(liquidation.lines, latest) : latest;
   });
+  // Solo se guarda lo que se edita: la semana en curso y las enviadas se muestran tal como están.
+  const lines = editable ? edited : entry.status === 'open' ? latest! : (liquidation?.lines ?? []);
+  // Otro administrador republicó la semana o terminó un turno: se actualiza sin perder lo escrito.
+  const stale = editable && !!latest && evidenceChanged(lines, latest);
   const [source, setSource] = useState(liquidation?.source ?? '');
   const [extraPerson, setExtraPerson] = useState('');
   const [extraDate, setExtraDate] = useState(entry.from);
@@ -527,7 +544,7 @@ function WeekView({
         amount,
         defaultAmount: amount,
         note: '',
-        shifts: [{ status: 'extra', plan: 'No estaba programado', text: 'Agregado a mano', amount }],
+        shifts: manualShifts(amount),
       },
     ]);
   };
@@ -593,6 +610,19 @@ function WeekView({
           </div>
         ))}
       </div>
+      {stale && (
+        <div className="notice warning">
+          <p>
+            La semana cambió mientras la tenías abierta: otro administrador la republicó o terminó un turno.
+          </p>
+          <button
+            className="button secondary small"
+            onClick={() => setLines((current) => withLatest(current, latest!))}
+          >
+            Actualizar con lo último
+          </button>
+        </div>
+      )}
       {entry.status === 'draft' && liquidation?.rejections.at(-1) && (
         <p className="notice warning">
           {nameOf(liquidation.rejections.at(-1)!.by)} la devolvió: «{liquidation.rejections.at(-1)!.reason}»
@@ -782,7 +812,11 @@ function WeekView({
                 <button
                   className="button primary"
                   disabled={
-                    disabled || missingNotes > 0 || !total || !sources.some(({ id }) => id === source)
+                    disabled ||
+                    stale ||
+                    missingNotes > 0 ||
+                    !total ||
+                    !sources.some(({ id }) => id === source)
                   }
                   onClick={() => save(true)}
                 >

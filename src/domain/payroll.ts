@@ -22,6 +22,9 @@ import { rehearsalShift } from './closing-archive.ts';
 import { cutoffMinutes, shiftBusinessDate, shiftExpiresAt } from './operating-day.ts';
 import {
   dayStart,
+  evidenceSignature,
+  fromEvidence,
+  manualShifts,
   matchShifts,
   needsReview,
   planLabel,
@@ -211,6 +214,19 @@ function unavailableDays(state: State, exceptLiquidation?: string, exceptExpense
   return keys;
 }
 
+/**
+ * Días ya decididos fuera de esta liquidación: los pagados o por aprobar con valor y los que otra
+ * liquidación enviada o pagada dejó en cero. Un pago anulado deja su día libre otra vez.
+ */
+function decidedDays(state: State, exceptLiquidation?: string) {
+  const keys = unavailableDays(state, exceptLiquidation);
+  for (const entry of payrollData(state).liquidations) {
+    if (entry.id === exceptLiquidation || entry.status === 'draft') continue;
+    for (const day of entry.lines) if (!day.worked) keys.add(payrollKey(day.personId, day.date));
+  }
+  return keys;
+}
+
 /** Días programados por persona: los de semanas publicadas por turnos y, en las demás fechas, los antiguos. */
 function scheduledDays(payroll: Payroll) {
   const days = new Map<string, { personId: string; date: string; amount: number }>();
@@ -386,7 +402,7 @@ export function weekLines(
     ...people.map((person) => [person.id, person.name] as const),
   ]);
   const template = shiftTemplate(payroll);
-  const unavailable = unavailableDays(state, liquidationId);
+  const unavailable = decidedDays(state, liquidationId);
   const now = Date.parse(at);
   return matchShifts({
     planned: plannedShifts(state, payroll, from, to, payable),
@@ -433,6 +449,7 @@ export interface WeekEntry {
   total: number;
   liquidation?: PayrollLiquidation;
 }
+const weekChanged = 'La semana cambió: vuelve a abrir la liquidación para ver lo último y envíala de nuevo.';
 const paidTotal = (state: State, liquidationId: string) =>
   state.expenses
     .filter((expense) => expense.payroll?.liquidationId === liquidationId && expense.status === 'approved')
@@ -456,7 +473,11 @@ export function payrollWeeks(state: State, profiles: Profile[], at: string): Wee
   }));
   for (let week = addDays(current, -56); week <= current; week = addDays(week, 7)) {
     const to = addDays(week, 6);
-    if (entries.some((entry) => entry.weekly && entry.from === week)) continue;
+    const saved = entries.filter((entry) => entry.weekly && entry.from === week);
+    if (saved.some((entry) => entry.status !== 'paid')) continue;
+    // Una semana ya pagada vuelve a salir si le quedó un día con valor sin pagar (p. ej. un turno
+    // agregado después de aprobarla): los días pagados no vuelven a aparecer.
+    if (saved.length && week === current) continue;
     const planned =
       !!publishedWeek(payroll, week) ||
       payroll.schedule.some((day) => day.scheduled && day.date >= week && day.date <= to);
@@ -718,12 +739,18 @@ export function applyPayroll(
       assert(!seen.has(key), 'No repitas una persona en el mismo día.');
       seen.add(key);
       const found = evidence.get(key);
+      // Un día que salió de la programación y ya no está (la semana se republicó) se actualiza primero.
+      if (submit && !found) assert(!fromEvidence(Array.isArray(raw.shifts) ? raw : (old ?? {})), weekChanged);
+      if (submit && found) {
+        // Lo que se vio al armarla debe ser lo que hay ahora (otro admin pudo republicar la semana).
+        if (typeof raw.defaultAmount === 'number')
+          assert(raw.defaultAmount === found.defaultAmount, weekChanged);
+        if (Array.isArray(raw.shifts))
+          assert(evidenceSignature(raw) === evidenceSignature(found), weekChanged);
+      }
       const defaultAmount =
         found?.defaultAmount ?? old?.defaultAmount ?? assigned.get(key)?.amount ?? payrollRate(state, date);
-      const shifts: LineShift[] = found?.shifts ??
-        old?.shifts ?? [
-          { status: 'extra', plan: 'No estaba programado', text: 'Agregado a mano', amount: defaultAmount },
-        ];
+      const shifts: LineShift[] = found?.shifts ?? old?.shifts ?? manualShifts(defaultAmount);
       const day = readDay(raw, from, to, defaultAmount, submit, needsReview({ shifts }));
       if (submit) {
         assert(!stillRunning({ shifts }), 'Espera a que termine el último turno para enviar la liquidación.');
@@ -731,6 +758,17 @@ export function applyPayroll(
       }
       return { ...day, personId, name: person?.name ?? found?.name ?? old!.name, shifts };
     });
+    if (submit) {
+      // Se valida la semana completa, no solo lo que llegó: un día que falta en la lista también cuenta.
+      assert(
+        ![...evidence.values()].some(stillRunning),
+        'Espera a que termine el último turno para enviar la liquidación.',
+      );
+      assert(
+        [...evidence.keys()].every((key) => seen.has(key)),
+        weekChanged,
+      );
+    }
     const total = payrollLineTotal(lines);
     if (submit) assert(total > 0, 'Agrega al menos un día trabajado.');
     const liquidation: PayrollLiquidation = {
@@ -796,6 +834,16 @@ export function applyPayroll(
   );
   const source = profitSource(state, entry.source);
   assert(source, 'La cuenta o caja cambió. Devuelve la liquidación para actualizar el origen.');
+  // Las liquidaciones armadas con la evidencia de caja (todas desde esta versión) se comparan con lo
+  // que hay al aprobar: si falta un día o cambió lo que pasó, se devuelve para actualizarla.
+  if (entry.lines.some((line) => line.shifts)) {
+    const sent = new Map(entry.lines.map((line) => [payrollKey(line.personId, line.date), line]));
+    const changed = weekLines(state, profiles, entry.from, entry.to, at, entry.id).some((line) => {
+      const old = sent.get(payrollKey(line.personId, line.date));
+      return stillRunning(line) || !old || evidenceSignature(old) !== evidenceSignature(line);
+    });
+    assert(!changed, 'La semana cambió desde que se envió. Devuélvela a borrador para que se actualice.');
+  }
   const unavailable = unavailableDays(state, entry.id);
   assert(
     !entry.lines.some((line) => line.worked && unavailable.has(payrollKey(line.personId, line.date))),
