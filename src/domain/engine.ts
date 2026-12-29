@@ -92,6 +92,18 @@ import {
   rejectedAwaitingReview,
   rejectedShortage,
 } from './pending-damage.ts';
+import {
+  VOID_REASONS,
+  orderCash,
+  pendingVoidCash,
+  pendingVoidTransfers,
+  pendingVoidTransfersByRequest,
+  pendingVoids,
+  rejectedVoids,
+  voidArticle,
+  voidStockOut,
+  voidsRejectedSinceCount,
+} from './pending-void.ts';
 import { applyChangeApproval, type ApprovalAccess } from './change-approval.ts';
 import {
   DomainError,
@@ -483,11 +495,26 @@ export function closingPreview(state: State, shiftId: ID, original?: Count): Clo
         ),
       )
     : Object.fromEntries(countArticles(state, 'closing', shift).map((a) => [a.id, balances[a.id] ?? 0]));
+  // Una anulación pendiente que no se botó sigue en el local; una rechazada que el conteo esperaba,
+  // ya no (la venta sigue). Ver pending-void.ts.
+  const voided = damageTotals(pendingVoids(state, Object.keys(expectedItems)));
+  const rejected = damageTotals(
+    Object.fromEntries(
+      (original ? rejectedVoids(state, original) : []).map((id) => [id, original!.explainedVoids![id]]),
+    ),
+  );
+  if (!original) for (const key of Object.keys(expectedItems)) expectedItems[key] += voided[key] ?? 0;
   if (liveInventory) {
     const pending = damageTotals(pendingDamage(state, Object.keys(expectedItems)));
     for (const key of Object.keys(expectedItems))
-      expectedItems[key] = (balances[key] ?? 0) - (pending[key] ?? 0);
+      expectedItems[key] =
+        (balances[key] ?? 0) - (pending[key] ?? 0) + (voided[key] ?? 0) - (rejected[key] ?? 0);
   } else if (original) {
+    const explainedOrders = new Set(
+      Object.keys(original.explainedVoids ?? {}).map(
+        (id) => state.requests.find((request) => request.id === id)?.referenceId,
+      ),
+    );
     const included = new Set(original.stockEventIds ?? []);
     const eventTimes = new Map(state.audit.map((a) => [a.eventId, a.receivedAt]));
     const closes = new Map(state.counts.map((c) => [c.id, c]));
@@ -530,9 +557,16 @@ export function closingPreview(state: State, shiftId: ID, original?: Count): Clo
         ['open_package', 'opening_correction'].includes(movement.reason) &&
         (state.packages.some((item) => item.id === movement.referenceId && item.shiftId === shiftId) ||
           movement.referenceId === shiftId);
-      if (orders.has(movement.referenceId) || previousClosing || damage || openingCorrection)
+      // Lo que el conteo ya esperaba de una anulación no se suma otra vez al decidirla.
+      const explainedVoid = movement.reason === 'void_return' && explainedOrders.has(movement.referenceId);
+      if (
+        !explainedVoid &&
+        (orders.has(movement.referenceId) || previousClosing || damage || openingCorrection)
+      )
         expectedItems[movement.article] = (expectedItems[movement.article] ?? 0) + movement.quantity;
     }
+    for (const [key, n] of Object.entries(rejected))
+      if (Object.hasOwn(expectedItems, key)) expectedItems[key] -= n;
   }
   // El remanente entregado después del corte no es un faltante de ese cierre.
   let expectedCash = original
@@ -558,11 +592,13 @@ export function closingPreview(state: State, shiftId: ID, original?: Count): Clo
     const handoff = state.transfers.find((item) => item.id === handoffId);
     if (handoff?.executedAt && handoff.executedAt <= original.at) expectedCash += handoff.amount;
   }
+  expectedCash -= pendingVoidCash(state, shiftId);
+  const voidTransfers = pendingVoidTransfers(state, shiftId);
   return {
     expectedCash,
     expectedItems,
     expectedPayments: Object.fromEntries(
-      methods.map(({ id: key, account }) => [key, totals[account.id] ?? 0]),
+      methods.map(({ id: key, account }) => [key, (totals[account.id] ?? 0) - (voidTransfers[key] ?? 0)]),
     ),
     paymentLabels: Object.fromEntries(methods.map(({ id: key, account }) => [key, account.name])),
   };
@@ -632,7 +668,9 @@ export function visibleClosingPreview(state: State, shift: Shift): VisibleClosin
   const cashExpenses = expenses
     .filter((item) => item.source === 'cash')
     .reduce((sum, item) => sum + item.amount, 0);
-  const expectedCash = cashExpected(state, shift.id) - pending;
+  const voidCash = pendingVoidCash(state, shift.id);
+  const voidTransfers = pendingVoidTransfers(state, shift.id);
+  const expectedCash = cashExpected(state, shift.id) - pending - voidCash;
   const methods = closingPaymentMethods(state, shift.id);
   const list = visibleClosingArticles(state, shift);
   const pendingByRequest = pendingDamage(
@@ -648,29 +686,49 @@ export function visibleClosingPreview(state: State, shift: Shift): VisibleClosin
       ),
     ),
   );
+  // Las anulaciones pendientes que no se botaron siguen en el local (pending-void.ts).
+  const voidsByRequest = pendingVoids(
+    state,
+    list.map(({ id }) => id),
+  );
+  const pendingVoided = damageTotals(voidsByRequest);
+  const ownVoided = damageTotals(
+    Object.fromEntries(
+      Object.entries(voidsByRequest).filter(([requestId]) => {
+        const orderId = state.requests.find((r) => r.id === requestId)?.referenceId;
+        return orders.has(orderId!);
+      }),
+    ),
+  );
   const expectedItems = Object.fromEntries(
-    list.map(({ id }) => [id, (balances[id] ?? 0) - (pendingDamaged[id] ?? 0)]),
+    list.map(({ id }) => [id, (balances[id] ?? 0) - (pendingDamaged[id] ?? 0) + (pendingVoided[id] ?? 0)]),
   );
   const moneyLabel = (amount: number) => '$' + amount.toLocaleString('es-CO');
   return {
     expectedCash,
     expectedItems,
+    // El comprobante de una venta con anulación pendiente ya no se espera: la venta corregida trae el suyo.
     expectedPayments: Object.fromEntries(
-      methods.map(({ id, account }) => [id, totals.byAccount[account.id] ?? 0]),
+      methods.map(({ id, account }) => [id, (totals.byAccount[account.id] ?? 0) - (voidTransfers[id] ?? 0)]),
     ),
     paymentLabels: Object.fromEntries(methods.map(({ id, account }) => [id, account.name])),
     cashFlow: {
       base: shift.base,
       sales: totals.cash,
       expenses: cashExpenses,
-      transfers: shift.base + totals.cash - cashExpenses - expectedCash,
+      voids: voidCash,
+      transfers: shift.base + totals.cash - cashExpenses - voidCash - expectedCash,
     },
     cups: Object.fromEntries(
       list
         .filter(({ id }) => id.startsWith('cup:'))
         .map(({ id }) => {
           const initial =
-            (stockBalances(state, cutoff)[id] ?? 0) - (pendingDamaged[id] ?? 0) + (ownPending[id] ?? 0);
+            (stockBalances(state, cutoff)[id] ?? 0) -
+            (pendingDamaged[id] ?? 0) +
+            (ownPending[id] ?? 0) +
+            (pendingVoided[id] ?? 0) -
+            (ownVoided[id] ?? 0);
           const added = packages
             .filter((item) => item.sizeId === id.slice(4))
             .reduce((sum, item) => sum + item.units, 0);
@@ -692,7 +750,8 @@ export function visibleClosingPreview(state: State, shift: Shift): VisibleClosin
               packages: added,
               sold,
               damage,
-              other: expectedItems[id] - initial - added + sold + damage,
+              voids: ownVoided[id] ?? 0,
+              other: expectedItems[id] - initial - added + sold + damage - (ownVoided[id] ?? 0),
             },
           ];
         }),
@@ -875,7 +934,12 @@ export function closingExpectedCash(state: State, shift: Shift, count: Count) {
   const cutoff = count.cutoffAt ?? count.at;
   const handoff = state.transfers.find((item) => item.id === shift.closingFlow?.versions.at(-1)?.transferId);
   const sent = handoff?.executedAt && handoff.executedAt <= cutoff ? handoff.amount : 0;
-  return cashExpected(state, shift.id, cutoff) - pendingCashTotal(state, shift.id, cutoff) + sent;
+  return (
+    cashExpected(state, shift.id, cutoff) -
+    pendingCashTotal(state, shift.id, cutoff) -
+    pendingVoidCash(state, shift.id, cutoff) +
+    sent
+  );
 }
 
 export function recordCashExpenseCorrection(
@@ -884,13 +948,38 @@ export function recordCashExpenseCorrection(
   returnedToExpected: number,
   label: string,
 ) {
+  const shift = ctx.state.shifts.find((item) => item.id === expense.shiftId);
+  if (expense.source !== 'cash' || !shift) return 0;
+  return recordCashCorrection(
+    ctx,
+    shift,
+    expense.cashAt ?? expense.at,
+    returnedToExpected,
+    label,
+    { expenseId: expense.id },
+    expense.id,
+  );
+}
+
+/**
+ * Plata que vuelve a esperarse en un cierre ya revisado (un gasto o una anulación rechazados): lo que
+ * falte y no se haya reconocido antes queda como faltante «Efectivo» del turno.
+ */
+export function recordCashCorrection(
+  ctx: Parameters<typeof addMerma>[0],
+  shift: Shift,
+  cashAt: string,
+  returnedToExpected: number,
+  label: string,
+  reference: { expenseId: ID } | { orderId: ID },
+  sourceId: ID,
+) {
   const { state, command, actor, at } = ctx;
-  const shift = state.shifts.find((item) => item.id === expense.shiftId);
-  if (expense.source !== 'cash' || shift?.closingReview?.status !== 'approved') return 0;
+  if (shift.closingReview?.status !== 'approved') return 0;
   const count = state.counts.find(
     (item) => item.id === (shift.closingReview?.countId ?? shift.closingCountId),
   );
-  if (count?.cash === undefined || (expense.cashAt ?? expense.at) > (count.cutoffAt ?? count.at)) return 0;
+  if (count?.cash === undefined || cashAt > (count.cutoffAt ?? count.at)) return 0;
   const expected = closingExpectedCash(state, shift, count);
   const difference = count.cash - expected;
   const adjustments = state.requests
@@ -911,7 +1000,7 @@ export function recordCashExpenseCorrection(
     at,
     eventId: command.id,
     by: actor.id,
-    expenseId: expense.id,
+    ...reference,
     expected,
     difference,
     label,
@@ -924,7 +1013,7 @@ export function recordCashExpenseCorrection(
       unitCost: 1,
       saleValue: 0,
       shiftId: shift.id,
-      sourceId: expense.id,
+      sourceId,
       reason: label,
     });
   return shortage;
@@ -1514,6 +1603,15 @@ function applyCommandCore(
           )
         : {};
     const explained = damageTotals(explainedDamage);
+    // Lo entregado de una anulación pendiente que no se botó sigue en el local (pending-void.ts).
+    const explainedVoids =
+      kind === 'opening' || kind === 'closing'
+        ? pendingVoids(
+            state,
+            list.map((x) => x.id),
+          )
+        : {};
+    const voided = damageTotals(explainedVoids);
     const items: Record<string, number> = {};
     const expectedItems: Record<string, number> = {};
     const differences: Record<string, number> = {};
@@ -1524,7 +1622,7 @@ function applyCommandCore(
         'Los conteos físicos deben ser enteros.',
       );
       items[key] = counted;
-      expectedItems[key] = (balances[key] ?? 0) - (explained[key] ?? 0);
+      expectedItems[key] = (balances[key] ?? 0) - (explained[key] ?? 0) + (voided[key] ?? 0);
       differences[key] = counted - expectedItems[key];
     }
     const cash = expectedCash === undefined ? undefined : money(p.cash, 'Efectivo contado', true);
@@ -1545,6 +1643,7 @@ function applyCommandCore(
       expectedItems,
       differences,
       ...(Object.keys(explainedDamage).length && { explainedDamage }),
+      ...(Object.keys(explainedVoids).length && { explainedVoids }),
       itemLabels: Object.fromEntries(list.map((x) => [x.id, x.name])),
       notes: '',
     };
@@ -1805,7 +1904,12 @@ function applyCommandCore(
       })),
     ].filter((item) => item.amount !== 0);
   };
-  const restoreVoidedInventory = (order: Order) => {
+  /**
+   * Lo entregado de una venta anulada que vuelve al inventario. Con `request`, solo vuelve lo que el
+   * inventario todavía da por vendido: lo que un conteo ya midió sin esperarlo quedó en lo que había
+   * (pending-void.ts).
+   */
+  const voidedInventory = (order: Order, request?: Request) => {
     const stock = state.stock.filter(
       (item) =>
         item.referenceId === order.id &&
@@ -1813,8 +1917,9 @@ function applyCommandCore(
     );
     const restored = new Map<string, number>();
     const add = (article: string, amount: number) =>
-      restored.set(article, (restored.get(article) ?? 0) + amount);
-    for (const item of stock) add(item.article, -item.quantity);
+      restored.set(voidArticle(article), (restored.get(voidArticle(article)) ?? 0) + amount);
+    const out = request && voidStockOut(state, request, order);
+    for (const item of stock) if (!out || out[voidArticle(item.article)]) add(item.article, -item.quantity);
     if (order.inventoryTransferred && !stock.some((item) => item.reason === 'replacement_delivery')) {
       // Los sustitutos del flujo anterior conservaban los identificadores de las entregas del ticket original.
       const deliveries = new Map(state.deliveries.map((item) => [item.id, item]));
@@ -1829,18 +1934,60 @@ function applyCommandCore(
         if (inherited) for (const item of deliveryStock(line, inherited)) add(item.article, item.amount);
       }
     }
-    for (const [article, amount] of restored) {
-      if (amount > 0)
-        movement(
-          article === `cup:${COOLER_SIZE_ID}` ? 'nevera' : article,
-          amount,
-          'void_return',
-          order.id,
-          article,
-          receivedAt,
-        );
-    }
+    return new Map([...restored].filter(([, amount]) => amount > 0));
+  };
+  const restoreVoidedInventory = (order: Order, request?: Request) => {
+    for (const [article, amount] of voidedInventory(order, request))
+      movement(article, amount, 'void_return', order.id, article, receivedAt);
     order.voidInventoryRestoredAt = receivedAt;
+  };
+  /**
+   * Una anulación rechazada que el conteo esperaba en el local: la venta sigue, pero el conteo vio lo
+   * que había, así que el inventario vuelve a lo contado. Si ese cierre ya se revisó, su merma «Cierre»
+   * baja en lo que el conteo dio por faltante solo por esperar lo anulado.
+   */
+  const rejectVoidInventory = (order: Order, request: Request) => {
+    const shift = state.shifts.find((item) => item.id === order.shiftId);
+    for (const [article, { quantity, explainedBy }] of Object.entries(voidStockOut(state, request, order))) {
+      if (!explainedBy) continue;
+      movement(article, quantity, 'rejected_void', request.id, article, receivedAt);
+      const review = shift?.v4Reviews?.at(-1);
+      if (
+        !settings.v4Enabled ||
+        shift?.closingReview?.status !== 'approved' ||
+        shift.closingReview.countId !== explainedBy.id ||
+        review?.status !== 'approved'
+      )
+        continue;
+      const loss = state.requests.find(
+        (item) =>
+          item.merma &&
+          !item.merma.superseded &&
+          item.merma.type === 'Cierre' &&
+          item.merma.article === article &&
+          item.merma.shiftId === shift.id &&
+          item.merma.sourceId === review.id,
+      )?.merma;
+      const reduced = Math.min(quantity, loss?.quantity ?? 0);
+      if (!loss || !reduced) continue;
+      const ratio = reduced / loss.quantity;
+      for (const [key, value] of Object.entries(loss.deductedComponents ?? {}))
+        if (value * ratio) movement(key, value * ratio, 'merma_served_reversed', request.id, key, receivedAt);
+      const scale = (values: Record<string, number> = {}) =>
+        Object.fromEntries(Object.entries(values).map(([key, value]) => [key, value * (1 - ratio)]));
+      loss.components = scale(loss.components);
+      if (loss.deductedComponents) loss.deductedComponents = scale(loss.deductedComponents);
+      for (const cost of Object.values(loss.costBreakdown ?? {})) cost.quantity *= 1 - ratio;
+      loss.quantity -= reduced;
+      loss.superseded = loss.quantity === 0;
+      const recovered = loss.recoveries.reduce((sum, row) => sum + row.quantity, 0);
+      if (loss.quantity <= recovered) loss.state = 'reconciled';
+      loss.history.push({
+        by: actor.id,
+        at: receivedAt,
+        notes: `Recalculada por anulación rechazada del pedido ${order.number}: el conteo esperaba ${reduced} que sí se vendió.`,
+      });
+    }
   };
   const deliver = (order: Order, lines?: Record<string, number>) => {
     for (const line of order.lines) {
@@ -2570,6 +2717,8 @@ function applyCommandCore(
         count.visibleClosing = true;
         shift.visibleClosing = true;
         count.expectedPayments = expected.expectedPayments;
+        const voidTransfers = pendingVoidTransfersByRequest(state, shift.id);
+        if (Object.keys(voidTransfers).length) count.voidTransfers = voidTransfers;
         count.paymentLabels = expected.paymentLabels;
         count.payments = {};
         count.paymentDifferences = {};
@@ -2620,7 +2769,9 @@ function applyCommandCore(
           ? shift.blindOpening?.selection?.cash === false
             ? undefined
             : shift.base
-          : cashExpected(state, shift.id) - pendingCashTotal(state, shift.id),
+          : cashExpected(state, shift.id) -
+              pendingCashTotal(state, shift.id) -
+              pendingVoidCash(state, shift.id),
         attempt,
       );
       if (shift.blindOpening?.depth) {
@@ -3232,7 +3383,10 @@ function applyCommandCore(
                 : openingAudit
                   ? shift.base
                   : cashExpected(state, shift.id, command.at) -
-                    (kind === 'closing' ? pendingCashTotal(state, shift.id, command.at) : 0);
+                    (kind === 'closing'
+                      ? pendingCashTotal(state, shift.id, command.at) +
+                        pendingVoidCash(state, shift.id, command.at)
+                      : 0);
       if (command.configVersion !== settings.version) sourcePricing();
       const archived = state.parameters.find(
         (v) => v.version === command.configVersion && v.kind === 'catalog',
@@ -3256,8 +3410,16 @@ function applyCommandCore(
           ? pendingDamage(state, Object.keys(items))
           : {};
       const explained = damageTotals(explainedDamage);
+      const explainedVoids =
+        recordedKind === 'opening' || recordedKind === 'closing'
+          ? pendingVoids(state, Object.keys(items))
+          : {};
+      const voided = damageTotals(explainedVoids);
       const balances = Object.fromEntries(
-        Object.entries(rawBalances).map(([key, n]) => [key, n - (explained[key] ?? 0)]),
+        [...new Set([...Object.keys(rawBalances), ...Object.keys(items)])].map((key) => [
+          key,
+          (rawBalances[key] ?? 0) - (explained[key] ?? 0) + (voided[key] ?? 0),
+        ]),
       );
       const count: Count = {
         id: makeId('count'),
@@ -3276,12 +3438,16 @@ function applyCommandCore(
         difference: counted === undefined || expected === undefined ? undefined : counted - expected,
         differences: Object.fromEntries(Object.keys(items).map((k) => [k, items[k] - (balances[k] ?? 0)])),
         ...(Object.keys(explainedDamage).length && { explainedDamage }),
+        ...(Object.keys(explainedVoids).length && { explainedVoids }),
         notes: String(p.notes ?? '').slice(0, 1500),
         checklist,
       };
       if (kind === 'closing' || (kind === 'audit' && actor.role === 'admin')) {
         const methods = countPaymentMethods(state, shift.id, kind);
         const totals = paymentsByMethod(state, shift.id).byAccount;
+        const voidTransfers = kind === 'closing' ? pendingVoidTransfers(state, shift.id) : {};
+        if (kind === 'closing' && Object.keys(voidTransfers).length)
+          count.voidTransfers = pendingVoidTransfersByRequest(state, shift.id);
         count.payments = {};
         count.paymentLabels = {};
         count.expectedPayments = {};
@@ -3294,7 +3460,7 @@ function applyCommandCore(
           count.paymentLabels[key] = account.name;
           count.expectedPayments[key] = auditRequest
             ? (auditRequest.expectedPayments?.[key] ?? 0)
-            : (totals[account.id] ?? 0);
+            : (totals[account.id] ?? 0) - (voidTransfers[key] ?? 0);
           count.paymentDifferences[key] = amount - count.expectedPayments[key];
         }
       }
@@ -3558,7 +3724,9 @@ function applyCommandCore(
         pendingCashExpenses(state, shift.id).length === 0 &&
         flow.versions.length === 1 &&
         // Se rechazó un daño que el conteo daba por explicado: ya no cuadra y la merma la decide la revisión.
-        rejectedAwaitingReview(state, count).length === 0;
+        rejectedAwaitingReview(state, count).length === 0 &&
+        // Igual con una anulación que estaba pendiente al contar y se rechazó: la venta sigue (pending-void.ts).
+        voidsRejectedSinceCount(state, count).length === 0;
       shift.closingReview = automatic
         ? { status: 'approved', countId: count.id, automatic: true, at: receivedAt }
         : { status: 'pending' };
@@ -4652,6 +4820,7 @@ function applyCommandCore(
       const order = findOrder();
       assert(order.status === 'paid', 'Solo se anula una venta cobrada.');
       if (actor.role !== 'admin') cashier(actor, state, order.shiftId);
+      assert(VOID_REASONS.includes(p.voidReason), 'Selecciona el motivo de la anulación.');
       ref = makeId('request');
       state.requests.push({
         id: ref,
@@ -4660,8 +4829,11 @@ function applyCommandCore(
         by: actor.id,
         at: command.at,
         status: 'pending',
-        notes: text(p.notes, 'Motivo', 1500),
-        voidReason: p.voidReason === undefined ? undefined : text(p.voidReason, 'Qué pasó', 100),
+        notes:
+          p.voidReason === 'Otro' || (p.notes !== undefined && p.notes !== '')
+            ? text(p.notes, p.voidReason === 'Otro' ? 'Cuenta qué pasó' : 'Nota', 1500)
+            : '',
+        voidReason: p.voidReason,
         evidenceId: evidence(p.evidenceId),
       });
       order.status = 'void_requested';
@@ -4846,7 +5018,7 @@ function applyCommandCore(
             order.status === 'void_requested' && !order.voidInventoryRestoredAt,
             'La anulación ya fue procesada.',
           );
-          restoreVoidedInventory(order);
+          restoreVoidedInventory(order, request);
           if (settings.v4Enabled) {
             for (const payment of state.payments.filter(
               (item) =>
@@ -4867,9 +5039,30 @@ function applyCommandCore(
             order.resolvedAt = receivedAt;
           }
           message = 'Anulación aprobada. Inventario reintegrado y pago revertido en el turno original.';
-        }
+        } else rejectVoidInventory(order, request);
         order.status = p.approve === true ? 'voided' : 'paid';
         order.version++;
+        // La venta sigue: si el cierre ya se revisó, lo que falte de esa plata es faltante del turno.
+        if (p.approve !== true) {
+          const shift = state.shifts.find((item) => item.id === order.shiftId);
+          const count = state.counts.find(
+            (item) => item.id === (shift?.closingReview?.countId ?? shift?.closingCountId),
+          );
+          const cash = count ? orderCash(state, order, count.cutoffAt ?? count.at) : 0;
+          if (settings.v4Enabled && shift && cash > 0) {
+            const shortage = recordCashCorrection(
+              { state, command, actor, at: receivedAt },
+              shift,
+              count!.cutoffAt ?? count!.at,
+              cash,
+              `Anulación rechazada · pedido ${order.number}`,
+              { orderId: order.id },
+              request.id,
+            );
+            if (shortage)
+              message = `Anulación rechazada · Faltante de $${shortage.toLocaleString('es-CO')} en Pérdidas y recuperaciones.`;
+          }
+        }
       }
       if (request.reportedLoss) {
         assert(request.by !== actor.id, 'Otro administrador debe aprobar tu reporte.', 'FORBIDDEN');

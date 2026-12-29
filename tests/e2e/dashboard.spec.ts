@@ -148,6 +148,7 @@ test('el dashboard descuenta efectivo y transferencias cuando se aprueba la anul
           'request_void',
           {
             orderId: sale.orderId,
+            voidReason: 'Se registró dos veces',
             notes: 'Venta digitada por error',
             evidenceId: ids.photo,
           },

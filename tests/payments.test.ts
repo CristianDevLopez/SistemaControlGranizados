@@ -28,7 +28,12 @@ function transferSale(s: State = fixture(), extra: Record<string, unknown> = {},
   };
 }
 function voidApproved(s: State, orderId: string) {
-  s = run(s, 'request_void', { orderId, notes: 'Error de sabor', evidenceId: ids.photo }, admin).state;
+  s = run(
+    s,
+    'request_void',
+    { voidReason: 'Otro', orderId, notes: 'Error de sabor', evidenceId: ids.photo },
+    admin,
+  ).state;
   const request = s.requests.find((r) => r.type === 'void' && r.referenceId === orderId)!;
   return run(s, 'resolve_request', { requestId: request.id, approve: true }, other).state;
 }

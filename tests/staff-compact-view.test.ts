@@ -175,7 +175,12 @@ function history(base: State, options: Options) {
     if (d === 3) {
       const request = exec(
         'request_void',
-        { orderId: orders[0], notes: 'Sabor equivocado', evidenceId: ids.photo },
+        {
+          voidReason: 'Otro',
+          orderId: orders[0],
+          notes: 'Sabor equivocado',
+          evidenceId: ids.photo,
+        },
         admin,
         at(d, 300),
       );
@@ -185,7 +190,12 @@ function history(base: State, options: Options) {
     if (d === 5) {
       const request = exec(
         'request_void',
-        { orderId: orders[1], notes: 'Cambio de tamaño', evidenceId: ids.photo },
+        {
+          voidReason: 'Otro',
+          orderId: orders[1],
+          notes: 'Cambio de tamaño',
+          evidenceId: ids.photo,
+        },
         actor,
         at(d, 300),
       );

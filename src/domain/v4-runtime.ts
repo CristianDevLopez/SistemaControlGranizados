@@ -34,6 +34,7 @@ import { isPayrollCategory } from './payroll.ts';
 import { resolveSupplySurplus } from './supply-consumption.ts';
 import { inventoryCountedAfter } from './turn-correction.ts';
 import { lossCostBreakdown, revalueCurrentMonthLosses, totalLossCost } from './loss-valuation.ts';
+import { pendingVoidCash } from './pending-void.ts';
 import { countAlreadyAdjusted, surplusChoices } from './loss-surplus.ts';
 import { canReclassifyServedLoss, mermaDate } from './mermas.ts';
 import { cleanReceiptReview, receiptIssues, receiptLineReview } from './receipt-review.ts';
@@ -412,7 +413,10 @@ export function finishV4(before: State, state: State, command: Command, actor: A
     const shift = state.shifts.find((s) => s.id === order.shiftId && s.status === 'closed');
     const count = state.counts.find((c) => c.id === (shift?.closingReview?.countId ?? shift?.closingCountId));
     if (!shift || !count || count.cash === undefined) continue;
-    const expected = cashExpected(state, shift.id, count.cutoffAt ?? count.at);
+    // Las otras anulaciones del turno que siguen pendientes tampoco se esperan (pending-void.ts).
+    const expected =
+      cashExpected(state, shift.id, count.cutoffAt ?? count.at) -
+      pendingVoidCash(state, shift.id, count.cutoffAt ?? count.at);
     const difference = count.cash - expected;
     (shift.cashCorrections ??= []).push({
       eventId: command.id,

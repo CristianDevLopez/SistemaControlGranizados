@@ -128,7 +128,12 @@ it('una venta de cierre incluye los dulces de la adición y los devuelve al anul
   const asked = run(
     s,
     'request_void',
-    { orderId: s.orders[0].id, notes: 'La venta estaba duplicada', evidenceId: ids.photo },
+    {
+      voidReason: 'Otro',
+      orderId: s.orders[0].id,
+      notes: 'La venta estaba duplicada',
+      evidenceId: ids.photo,
+    },
     admin,
   );
   s = run(
