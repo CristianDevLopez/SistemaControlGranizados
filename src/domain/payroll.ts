@@ -29,13 +29,14 @@ import {
   matchShifts,
   needsReview,
   planLabel,
+  scheduledAt,
   stillRunning,
   type LineShift,
   type PlannedShift,
   type WorkedRegister,
 } from './payroll-week.ts';
 import { profitSource } from './profit-distributions.ts';
-import type { Actor, Command, Expense, Profile, State } from './types.ts';
+import type { Actor, Command, Expense, Profile, Shift, State } from './types.ts';
 
 export const payrollCategory = 'Personal por días (apoyo)';
 const payrollClassification = {
@@ -367,6 +368,37 @@ function plannedShifts(state: State, payroll: Payroll, from: string, to: string,
   return planned;
 }
 
+/**
+ * Lo que ve el admin al autorizar una apertura con la semana publicada: si la persona está programada
+ * a esa hora y, si no, a quién le toca. Sin semana publicada no dice nada.
+ */
+export function openingContext(state: State, shift: Shift, profiles: Profile[], at: string) {
+  const payroll = payrollData(state);
+  if (!publishedDay(payroll, shiftBusinessDate(state, { ...shift, openedAt: at }))) return undefined;
+  const planned = scheduledAt(payroll.weeks, at);
+  const own = planned.find((item) => item.personId === shift.cashierId);
+  if (own) return 'Está programado: ' + own.plan + '.';
+  const cashier =
+    profiles.find((person) => person.id === shift.cashierId)?.name.split(' ')[0] ?? 'quien abre';
+  const opens = new Set(profiles.filter((person) => person.role === 'encargado').map((person) => person.id));
+  const others = planned
+    .filter((item) => opens.has(item.personId))
+    .map(
+      (item) =>
+        (profiles.find((person) => person.id === item.personId)?.name ?? 'Otra persona') +
+        ' (' +
+        item.plan +
+        ')',
+    );
+  return others.length
+    ? 'No está programado a esta hora: le toca a ' +
+        others.join(' y ') +
+        '. Si autorizas, la nómina le paga ese turno a ' +
+        cashier +
+        ' sin pedir nota. La programación no cambia.'
+    : 'No hay nadie programado a esta hora. Si autorizas, la nómina lo cuenta como turno extra sin pedir nota.';
+}
+
 /** Aperturas de caja de verdad (sin ensayos, solicitudes ni turnos anulados) con día operativo entre las fechas. */
 function workedRegisters(state: State, from: string, to: string, now: number): WorkedRegister[] {
   return state.shifts.flatMap((shift) => {
@@ -379,7 +411,16 @@ function workedRegisters(state: State, from: string, to: string, now: number): W
     const expires = Date.parse(shiftExpiresAt(state, shift));
     const open = shift.status !== 'closed' && !shift.closedAt && now < expires;
     const end = shift.closedAt ? Date.parse(shift.closedAt) : open ? now : Math.min(expires, now);
-    return [{ personId: shift.cashierId, date, start, end: Math.max(start, end), open }];
+    return [
+      {
+        personId: shift.cashierId,
+        date,
+        start,
+        end: Math.max(start, end),
+        open,
+        ...(shift.unscheduledApproval ? { approvedBy: shift.unscheduledApproval.by } : {}),
+      },
+    ];
   });
 }
 

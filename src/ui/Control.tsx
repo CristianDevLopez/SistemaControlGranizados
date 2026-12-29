@@ -14,6 +14,7 @@ import { GlobalAuditReviewDialog, GlobalCountExpected } from './V5Inventory.tsx'
 import { auditCanReview } from '../domain/operational-audit.ts';
 import { compareRecordedOrder } from '../domain/sync-reconciliation.ts';
 import { syncOrderId } from '../domain/engine.ts';
+import { openingContext } from '../domain/payroll.ts';
 import { addDays, businessDay } from '../domain/business-date.ts';
 import { countHasDifferences } from '../domain/engine.ts';
 import { V4Mermas } from './V4Mermas.tsx';
@@ -840,6 +841,9 @@ function LegacyControl({
                   if (entry.source === 'shift') {
                     const shift = entry.item;
                     const requested = shift.status === 'requested';
+                    const context = requested
+                      ? openingContext(state, shift, profiles, new Date().toISOString())
+                      : undefined;
                     const closingCount = state.counts.find((count) => count.id === shift.closingCountId);
                     const showClosingHint = !!closingCount && shift.status === 'closed';
                     const hint =
@@ -895,30 +899,33 @@ function LegacyControl({
                         {shift.cancellation ? (
                           <p>Motivo de anulación · {shift.cancellation.notes}</p>
                         ) : requested ? (
-                          <button
-                            className="button small primary"
-                            disabled={!app.online}
-                            onClick={() =>
-                              setAction({
-                                title: 'Autorizar turno',
-                                command: 'authorize_shift',
-                                payload: { shiftId: shift.id },
-                                fields: [
-                                  {
-                                    name: 'base',
-                                    label: 'Base inicial si no hay saldo anterior',
-                                    type: 'money',
-                                    min: 0,
-                                    value: 0,
-                                    required: true,
-                                  },
-                                  openingItemsField(state),
-                                ],
-                              })
-                            }
-                          >
-                            Autorizar turno
-                          </button>
+                          <>
+                            {context && <p className="notice info">{context}</p>}
+                            <button
+                              className="button small primary"
+                              disabled={!app.online}
+                              onClick={() =>
+                                setAction({
+                                  title: 'Autorizar turno',
+                                  command: 'authorize_shift',
+                                  payload: { shiftId: shift.id },
+                                  fields: [
+                                    {
+                                      name: 'base',
+                                      label: 'Base inicial si no hay saldo anterior',
+                                      type: 'money',
+                                      min: 0,
+                                      value: 0,
+                                      required: true,
+                                    },
+                                    openingItemsField(state),
+                                  ],
+                                })
+                              }
+                            >
+                              Autorizar turno
+                            </button>
+                          </>
                         ) : (
                           <button className="button small primary" onClick={() => setShiftId(shift.id)}>
                             {isMine && shift.v4Reviews?.at(-1)?.status === 'pending'

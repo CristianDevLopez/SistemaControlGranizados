@@ -3,10 +3,13 @@ import {
   configureCutoff,
   operatingDay,
   recordBusinessDate,
+  shiftBusinessDate,
   stampBusinessDates,
 } from './operating-day.ts';
 import { applyProfitDistribution } from './profit-distributions.ts';
-import { applyPayroll, isPayrollCategory } from './payroll.ts';
+import { applyPayroll, isPayrollCategory, payrollData } from './payroll.ts';
+import { scheduledAt } from './payroll-week.ts';
+import { publishedDay } from './payroll-plan.ts';
 import { expensePaid, expensePaymentAssignee, expensePaymentPlan } from './expense-payment.ts';
 import { orderSuppliers } from './purchase-plan.ts';
 import {
@@ -2271,7 +2274,12 @@ function applyCommandCore(
       );
       const adminOpening = actor.role === 'admin' && actor.online;
       const registerOpening = actor.online && !!actor.registerAuthorizedBy && actor.role === 'encargado';
-      const directOpening = adminOpening || registerOpening;
+      // Quien está programado a esta hora (semana publicada) abre sin esperar a un admin.
+      const scheduled =
+        !adminOpening && !registerOpening && actor.online && actor.role === 'encargado'
+          ? scheduledAt(payrollData(state).weeks, receivedAt).find((item) => item.personId === actor.id)
+          : undefined;
+      const directOpening = adminOpening || registerOpening || !!scheduled;
       if (adminOpening) admin(actor);
       else
         assert(
@@ -2307,6 +2315,7 @@ function applyCommandCore(
         requestedAt: command.at,
         ...(directOpening ? { openedAt: command.at } : {}),
         ...(registerOpening && last?.deviceId === actor.deviceId ? { previousRegisterShiftId: last.id } : {}),
+        ...(scheduled ? { scheduledOpening: { date: scheduled.date, plan: scheduled.plan } } : {}),
         blindOpening: { status: 'pending', depth },
         reconcileClosingId,
         base: openingExpectedCash(state) ?? (adminOpening ? money(p.base ?? 0, 'Base', true) : 0),
@@ -2323,6 +2332,11 @@ function applyCommandCore(
         configureOpeningCount(shift, p.openingItems);
         if (registerOpening && shift.blindOpening?.selection) shift.blindOpening.selection.cash = true;
         if (registerOpening) message = 'Turno abierto. Presenta el conteo a ciegas para empezar a cobrar.';
+        if (scheduled)
+          message =
+            'Turno abierto: estás programado (' +
+            scheduled.plan +
+            '). Presenta el conteo para empezar a vender.';
       }
       break;
     }
@@ -2355,6 +2369,18 @@ function applyCommandCore(
       shift.authorizedBy = offline ? actor.offlineAdminId : actor.id;
       shift.openedAt = command.at;
       shift.status = 'open';
+      // Con la semana publicada, autorizar a alguien que no está programado a esta hora queda anotado:
+      // la programación no cambia y la liquidación le paga el turno sin pedir nota.
+      const payroll = payrollData(state);
+      if (publishedDay(payroll, shiftBusinessDate(state, shift))) {
+        const planned = scheduledAt(payroll.weeks, receivedAt);
+        if (!planned.some((item) => item.personId === shift.cashierId))
+          shift.unscheduledApproval = {
+            by: shift.authorizedBy!,
+            at: command.at,
+            scheduled: [...new Set(planned.map((item) => item.personId))],
+          };
+      }
       assignReturnedCash(state, shift);
       if (offline) {
         shift.blindOpening = { ...shift.blindOpening, status: 'authorized' };

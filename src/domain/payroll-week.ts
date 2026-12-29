@@ -1,4 +1,11 @@
-import { kindLabels, rangeLabel, timeLabel, type ShiftKind } from './payroll-plan.ts';
+import {
+  kindLabels,
+  rangeLabel,
+  shiftSpan,
+  timeLabel,
+  type PlanShift,
+  type ShiftKind,
+} from './payroll-plan.ts';
 
 /**
  * Cruza los turnos programados con las aperturas de caja para proponer la liquidación.
@@ -14,6 +21,8 @@ export interface LineShift {
   text: string;
   /** Valor sugerido para este turno; cero si no se trabajó. */
   amount: number;
+  /** Un admin autorizó al abrir que lo hiciera alguien que no estaba programado: no pide nota. */
+  approved?: true;
 }
 export interface PlannedShift {
   personId: string;
@@ -31,6 +40,8 @@ export interface WorkedRegister {
   start: number;
   end: number;
   open: boolean;
+  /** Admin que autorizó la apertura de alguien que no estaba programado a esa hora. */
+  approvedBy?: string;
 }
 export interface MatchedDay {
   personId: string;
@@ -50,7 +61,7 @@ export const statusLabels: Record<ShiftStatus, string> = {
 };
 const reviewStatuses: ShiftStatus[] = ['cover', 'missing', 'extra'];
 export const needsReview = (line: { shifts?: LineShift[] }) =>
-  !!line.shifts?.some((shift) => reviewStatuses.includes(shift.status));
+  !!line.shifts?.some((shift) => reviewStatuses.includes(shift.status) && !shift.approved);
 export const stillRunning = (line: { shifts?: LineShift[] }) =>
   !!line.shifts?.some((shift) => shift.status === 'future' || shift.status === 'now');
 
@@ -97,6 +108,54 @@ export function evidenceChanged(
 }
 
 const hour = 3600000;
+/** Desde cuánto antes de su turno programado una persona abre la caja sin esperar a un admin. */
+export const scheduledOpeningLead = hour;
+export interface ScheduledNow {
+  personId: string;
+  date: string;
+  kind: ShiftKind;
+  start: number;
+  end: number;
+  plan: string;
+}
+/**
+ * Turnos de semanas publicadas que están en curso a esa hora o empiezan dentro de la próxima hora.
+ * Sirve con la programación completa y con la que ve cada empleado («Mi horario»).
+ */
+export function scheduledAt(
+  weeks:
+    | {
+        days: {
+          date: string;
+          closed?: boolean;
+          shifts: Pick<PlanShift, 'personId' | 'kind' | 'start' | 'end'>[];
+        }[];
+      }[]
+    | undefined,
+  at: string,
+): ScheduledNow[] {
+  const now = Date.parse(at);
+  const found: ScheduledNow[] = [];
+  for (const week of weeks ?? [])
+    for (const day of week.days) {
+      if (day.closed) continue;
+      for (const shift of day.shifts) {
+        const [from, to] = shiftSpan(shift);
+        const start = dayStart(day.date) + from * 60000;
+        const end = dayStart(day.date) + to * 60000;
+        if (start - scheduledOpeningLead <= now && now < end)
+          found.push({
+            personId: shift.personId,
+            date: day.date,
+            kind: shift.kind,
+            start,
+            end,
+            plan: planLabel(shift.kind, shift.start, shift.end),
+          });
+      }
+    }
+  return found.toSorted((a, b) => a.start - b.start);
+}
 /** Hora de Colombia (sin horario de verano) de un instante en milisegundos. */
 export function localTime(ms: number) {
   return timeLabel(new Date(ms - 5 * hour).toISOString().slice(11, 16));
@@ -115,6 +174,11 @@ function registerText(register: WorkedRegister) {
 const overlap = (register: WorkedRegister, shift: PlannedShift) =>
   Math.max(0, Math.min(register.end, shift.end) - Math.max(register.start, shift.start));
 const firstName = (name: string) => name.split(' ')[0];
+const approvedText = (register: WorkedRegister, names: Map<string, string>) => {
+  if (!register.approvedBy) return '';
+  const name = names.get(register.approvedBy);
+  return ' · autorizado por ' + (name ? firstName(name) : 'un administrador') + ' al abrir';
+};
 
 export function matchShifts(input: {
   planned: PlannedShift[];
@@ -201,6 +265,7 @@ export function matchShifts(input: {
     if (cover) {
       used.add(cover);
       const coverName = input.names.get(cover.personId) ?? 'otra persona';
+      const approval = approvedText(cover, input.names);
       add(
         shift.personId,
         shift.name,
@@ -208,8 +273,9 @@ export function matchShifts(input: {
         {
           ...base,
           status: 'missing',
-          text: 'Lo cubrió ' + coverName,
+          text: 'Lo cubrió ' + coverName + approval,
           amount: 0,
+          ...(approval ? { approved: true as const } : {}),
         },
         shift.start,
       );
@@ -223,8 +289,9 @@ export function matchShifts(input: {
             kind: shift.kind,
             status: cover.open ? 'now' : 'cover',
             plan: 'No le tocaba',
-            text: 'Cubrió a ' + firstName(shift.name) + ' · ' + registerText(cover).toLowerCase(),
+            text: 'Cubrió a ' + firstName(shift.name) + ' · ' + registerText(cover).toLowerCase() + approval,
             amount: shift.amount,
+            ...(approval ? { approved: true as const } : {}),
           },
           shift.start,
         );
@@ -256,8 +323,9 @@ export function matchShifts(input: {
         kind: extra.kind,
         status: register.open ? 'now' : 'extra',
         plan: extra.plan,
-        text: registerText(register),
+        text: registerText(register) + approvedText(register, input.names),
         amount: extra.amount,
+        ...(register.approvedBy ? { approved: true as const } : {}),
       },
       register.start,
     );

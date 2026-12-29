@@ -298,6 +298,13 @@ export interface Shift {
   absentClosing?: { at: string; by: ID; notes: string; countedBy: string };
   requestedAt: string;
   openedAt?: string;
+  /** Abrió sin autorización porque estaba programado a esa hora (semana publicada). */
+  scheduledOpening?: { date: string; plan: string };
+  /**
+   * Un admin autorizó la apertura de alguien que no estaba programado a esa hora (semana publicada).
+   * La programación no cambia: la liquidación paga a quien abrió y no pide nota.
+   */
+  unscheduledApproval?: { by: ID; at: string; scheduled: ID[] };
   authorizedBy?: ID;
   openingAuthorization?: {
     mode: 'automatic' | 'admin' | 'contingency';
