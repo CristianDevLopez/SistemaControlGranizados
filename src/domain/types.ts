@@ -375,6 +375,8 @@ export interface Shift {
   };
 }
 export interface Count {
+  /** Daños del turno pendientes al contar el cierre: el conteo los da por explicados (principio 3). */
+  explainedDamage?: Record<ID, Record<string, number>>;
   openingVoidEventIds?: ID[];
   businessDate?: string;
   tankReadings?: import('./tank-levels.ts').TankReading[];

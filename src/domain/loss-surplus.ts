@@ -1,5 +1,6 @@
 import { effectiveCounts } from './effective-counts.ts';
 import { currentMerma, inLossPeriod, mermaDate } from './mermas.ts';
+import { absorbedSurplus } from './pending-damage.ts';
 import type { Count, Request, State } from './types.ts';
 
 export function openLoss(request: Request) {
@@ -54,7 +55,8 @@ export function surplusChoices(state: State, request: Request, counts = effectiv
   return counts.flatMap((count) => {
     const at = count.cutoffAt ?? count.at;
     const delta = count.differences?.[loss.article] ?? 0;
-    const remaining = delta - (used.get(count.id) ?? 0);
+    // Lo que sobró porque un daño reportado no pasó (se rechazó) no es un sobrante real.
+    const remaining = delta - (used.get(count.id) ?? 0) - absorbedSurplus(state, count, loss.article);
     if (
       pendingCounts.has(count.id) ||
       remaining <= 0 ||

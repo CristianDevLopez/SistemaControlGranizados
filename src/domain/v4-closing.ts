@@ -27,6 +27,7 @@ import { candyRecipe, additionRecipe, componentCost } from './v4-catalog.ts';
 import { presentations, packageArticle, reconcileSealedBags } from './v5-inventory.ts';
 import { candies } from './v4-catalog.ts';
 import { purchaseAdjustedCount } from './expense-correction.ts';
+import { damageTotals, pendingDamage, rejectedAwaitingReview } from './pending-damage.ts';
 import { closingCupPackageHints, packageHintCorrections } from './closing-hints.ts';
 import {
   approveTurnCorrection,
@@ -38,25 +39,39 @@ import { isConsumableSupply } from './supplies.ts';
 import { currentPayments, paymentMethod } from './payment-methods.ts';
 import { coverTurnShortage, resolvePackageLoss } from './mermas.ts';
 
-function applyLateDamage(state: State, shiftId: string, cutoff: string, expected: Record<string, number>) {
+function applyLateDamage(
+  state: State,
+  shiftId: string,
+  cutoff: string,
+  expected: Record<string, number>,
+  explained: Count['explainedDamage'] = {},
+) {
+  const late: Record<string, number> = {};
+  // Los daños que el conteo ya dio por explicados no se descuentan otra vez.
   const damageIds = new Set(
-    state.requests.filter((r) => r.type === 'damage' && r.referenceId === shiftId).map((r) => r.id),
+    state.requests
+      .filter((r) => r.type === 'damage' && r.referenceId === shiftId && !explained[r.id])
+      .map((r) => r.id),
   );
-  if (!damageIds.size) return;
+  if (!damageIds.size) return late;
   // Una referencia repetida conserva la primera recepción, igual que la búsqueda original.
   const received = new Map<string, string>();
   for (const { eventId, receivedAt } of state.audit)
     if (!received.has(eventId)) received.set(eventId, receivedAt);
   for (const movement of state.stock) {
     if (
-      movement.reason !== 'approved_damage' ||
+      !['approved_damage', 'reported_loss'].includes(movement.reason) ||
       !damageIds.has(movement.referenceId) ||
       !Object.hasOwn(expected, movement.article)
     )
       continue;
     const receivedAt = received.get(movement.eventId);
-    if (receivedAt && receivedAt > cutoff) expected[movement.article] += movement.quantity;
+    if (receivedAt && receivedAt > cutoff) {
+      expected[movement.article] += movement.quantity;
+      late[movement.article] = (late[movement.article] ?? 0) + movement.quantity;
+    }
   }
+  return late;
 }
 
 export function closingProposal(ctx: V4Context) {
@@ -111,7 +126,40 @@ export function closingProposal(ctx: V4Context) {
     adjust: p.adjust !== false,
     ...(staged?.stagedCommand ? { stagedCommand: structuredClone(staged.stagedCommand) } : {}),
   };
-  applyLateDamage(state, shift.id, employee.receivedAt ?? employee.at, proposal.expected.items);
+  // Daños aprobados después del conteo que ya bajaron el inventario.
+  const lateDamage = applyLateDamage(
+    state,
+    shift.id,
+    employee.receivedAt ?? employee.at,
+    proposal.expected.items,
+    employee.explainedDamage,
+  );
+  // Un cierre contado antes de este cambio no dio por explicados los daños del turno que ya estaban
+  // reportados y siguen pendientes: se explican ahora, igual que en un conteo nuevo.
+  const countedAt = employee.cutoffAt ?? employee.at;
+  const lateExplained = Object.fromEntries(
+    Object.entries(pendingDamage(state, Object.keys(employee.items))).filter(([requestId]) => {
+      const request = state.requests.find((item) => item.id === requestId);
+      return (
+        request?.referenceId === shift.id && !employee.explainedDamage?.[requestId] && request.at <= countedAt
+      );
+    }),
+  );
+  const nowExplained = damageTotals(lateExplained);
+  for (const [article, n] of Object.entries(nowExplained))
+    if (Object.hasOwn(proposal.expected.items, article)) proposal.expected.items[article] -= n;
+  // Daños que el conteo daba por explicados y se rechazaron antes de esta revisión: el inventario ya
+  // bajó al rechazar, pero la merma se decide aquí, con el conteo definitivo (el admin puede
+  // corregirlo). Se esperan otra vez y la merma del cierre queda en lo que de verdad falta.
+  const rejectedBeforeReview = rejectedAwaitingReview(state, employee);
+  for (const requestId of rejectedBeforeReview)
+    for (const [article, n] of Object.entries(employee.explainedDamage![requestId]))
+      if (Object.hasOwn(proposal.expected.items, article)) proposal.expected.items[article] += n;
+  const explainedDamage = Object.fromEntries(
+    Object.entries({ ...employee.explainedDamage, ...lateExplained }).filter(
+      ([requestId]) => !rejectedBeforeReview.includes(requestId),
+    ),
+  );
   const oldStock = new Set(state.stock.map((m) => m.id)),
     oldOrders = new Set(state.orders.map((o) => o.id)),
     oldPayments = new Set(state.payments.map((x) => x.id));
@@ -123,6 +171,11 @@ export function closingProposal(ctx: V4Context) {
         (proposal.expected.items[movement.article] ?? 0) + movement.quantity;
       v4Move(ctx, movement.article, -movement.quantity, 'closing_explanation', id, movement.id);
     }
+  // Sin v5 el conteo ya ajustó el inventario al cerrar el turno: se devuelve lo explicado para que
+  // el inventario quede, como en un conteo nuevo, en lo contado más lo dañado pendiente.
+  if (shift.v4EmployeeAdjusted)
+    for (const [article, n] of Object.entries(nowExplained))
+      v4Move(ctx, article, n, 'damage_pending_restored', id);
   proposal.count = {
     ...structuredClone(employee),
     id: eventId(command, 'admin-count'),
@@ -135,6 +188,7 @@ export function closingProposal(ctx: V4Context) {
     notes,
     expectedCash: proposal.expected.cash,
     expectedItems: proposal.expected.items,
+    explainedDamage: Object.keys(explainedDamage).length ? explainedDamage : undefined,
   };
   if (p.cash !== undefined && p.cash !== null && p.cash !== '') {
     const cash = money(p.cash, 'Conteo de efectivo', true);
@@ -185,8 +239,15 @@ export function closingProposal(ctx: V4Context) {
       cutoffAt: employee.cutoffAt ?? employee.at,
       expectedItems: proposal.expected.items,
     });
+    // Un daño aprobado después del conteo ya bajó el inventario: no se ajusta otra vez.
     for (const [article, delta] of Object.entries(adjustedEmployee.differences ?? {}))
-      v4Move(ctx, article, delta - (correctedBags[article] ?? 0), 'approved_employee_count', proposal.id);
+      v4Move(
+        ctx,
+        article,
+        delta - (lateDamage[article] ?? 0) + (nowExplained[article] ?? 0) - (correctedBags[article] ?? 0),
+        'approved_employee_count',
+        proposal.id,
+      );
     shift.v4EmployeeAdjusted = true;
     proposal.appliedEmployeeCount = true;
   }
