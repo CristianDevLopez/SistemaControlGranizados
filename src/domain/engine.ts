@@ -89,6 +89,7 @@ import {
   damageTotals,
   explainingCount,
   pendingDamage,
+  rejectedAwaitingReview,
   rejectedShortage,
 } from './pending-damage.ts';
 import { applyChangeApproval, type ApprovalAccess } from './change-approval.ts';
@@ -3555,7 +3556,9 @@ function applyCommandCore(
         !countHasDifferences(count) &&
         closingExpectedCash(state, shift, count) === count.cash &&
         pendingCashExpenses(state, shift.id).length === 0 &&
-        flow.versions.length === 1;
+        flow.versions.length === 1 &&
+        // Se rechazó un daño que el conteo daba por explicado: ya no cuadra y la merma la decide la revisión.
+        rejectedAwaitingReview(state, count).length === 0;
       shift.closingReview = automatic
         ? { status: 'approved', countId: count.id, automatic: true, at: receivedAt }
         : { status: 'pending' };

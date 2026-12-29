@@ -27,7 +27,7 @@ import { candyRecipe, additionRecipe, componentCost } from './v4-catalog.ts';
 import { presentations, packageArticle, reconcileSealedBags } from './v5-inventory.ts';
 import { candies } from './v4-catalog.ts';
 import { purchaseAdjustedCount } from './expense-correction.ts';
-import { damageTotals, pendingDamage } from './pending-damage.ts';
+import { damageTotals, pendingDamage, rejectedAwaitingReview } from './pending-damage.ts';
 import { closingCupPackageHints, packageHintCorrections } from './closing-hints.ts';
 import {
   approveTurnCorrection,
@@ -151,13 +151,7 @@ export function closingProposal(ctx: V4Context) {
   // Daños que el conteo daba por explicados y se rechazaron antes de esta revisión: el inventario ya
   // bajó al rechazar, pero la merma se decide aquí, con el conteo definitivo (el admin puede
   // corregirlo). Se esperan otra vez y la merma del cierre queda en lo que de verdad falta.
-  const rejectedBeforeReview = Object.keys(employee.explainedDamage ?? {}).filter(
-    (requestId) =>
-      state.requests.find((item) => item.id === requestId)?.status === 'rejected' &&
-      !state.requests.some(
-        (item) => item.merma && !item.merma.superseded && item.merma.sourceId === requestId,
-      ),
-  );
+  const rejectedBeforeReview = rejectedAwaitingReview(state, employee);
   for (const requestId of rejectedBeforeReview)
     for (const [article, n] of Object.entries(employee.explainedDamage![requestId]))
       if (Object.hasOwn(proposal.expected.items, article)) proposal.expected.items[article] += n;

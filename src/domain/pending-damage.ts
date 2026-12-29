@@ -95,3 +95,18 @@ export function rejectedShortage(state: State, count: Count, requestId: ID) {
   }
   return result;
 }
+
+/**
+ * Daños que `count` daba por explicados y se rechazaron antes de revisar ese cierre: el inventario ya
+ * bajó, pero su merma todavía no existe. La decide la revisión con el conteo definitivo, así que
+ * ese cierre ya no puede aprobarse solo.
+ */
+export function rejectedAwaitingReview(state: State, count: Count) {
+  return Object.keys(count.explainedDamage ?? {}).filter(
+    (requestId) =>
+      state.requests.find((request) => request.id === requestId)?.status === 'rejected' &&
+      !state.requests.some(
+        (request) => request.merma && !request.merma.superseded && request.merma.sourceId === requestId,
+      ),
+  );
+}

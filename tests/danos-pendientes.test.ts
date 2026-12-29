@@ -4,7 +4,7 @@ import { applyCommand, stockBalances, visibleClosingPreview } from '../src/domai
 import { surplusChoices } from '../src/domain/loss-surplus.ts';
 import { defaultCandies } from '../src/domain/v4-catalog.ts';
 import type { Actor, State } from '../src/domain/types.ts';
-import { admin, cmd, fixture, ids, NOW, other, run } from './support/fixture.ts';
+import { admin, cashier as cashierActor, cmd, fixture, ids, NOW, other, run } from './support/fixture.ts';
 
 // Principio 3: lo pendiente explica, nunca bloquea. Un daño pendiente cuenta como explicado en el
 // conteo; si se aprueba queda solo como pérdida reportada y si se rechaza pasa a merma del turno
@@ -64,9 +64,9 @@ const report = (state: State) =>
     },
   });
 
-/** Igual que la pantalla del cajero: conteo a ciegas, segundo conteo si no cuadra y entrega. */
+/** Igual que la pantalla del cajero: conteo a ciegas y segundo conteo si no cuadra. */
 let recounted = false;
-function close(state: State, cups: number, short: number) {
+function count(state: State, cups: number, short: number) {
   state = structuredClone(state);
   state.shifts[0].blindOpening = { depth: 'simple', status: 'matched' };
   const preview = visibleClosingPreview(state, state.shifts[0]);
@@ -90,17 +90,30 @@ function close(state: State, cups: number, short: number) {
       preview: visibleClosingPreview(s, s.shifts[0]),
       notes: 'Contamos otra vez',
     }).state;
-  if (s.shifts[0].closingReview?.automatic) return s;
-  return run(s, 'submit_closing', {
-    shiftId: ids.shift,
-    countId: s.shifts[0].closingCountId,
-    retained: preview.expectedCash - short,
-    sent: 0,
-    verified: true,
-    cashTotal: 0,
-    transferTotal: 0,
-  }).state;
+  return s;
 }
+
+/** El cajero deja todo el efectivo contado como base y entrega el cierre. */
+function handOver(state: State) {
+  if (state.shifts[0].closingReview?.automatic) return state;
+  const counted = state.counts.find((c) => c.id === state.shifts[0].closingCountId)!;
+  return step(
+    state,
+    'submit_closing',
+    {
+      shiftId: ids.shift,
+      countId: counted.id,
+      retained: counted.cash,
+      sent: 0,
+      verified: true,
+      cashTotal: 0,
+      transferTotal: 0,
+    },
+    cashierActor,
+  ).state;
+}
+
+const close = (state: State, cups: number, short: number) => handOver(count(state, cups, short));
 
 /**
  * Un admin propone el cierre con ajuste de inventario y, si hace falta, otro lo aprueba. Con
@@ -215,6 +228,33 @@ for (const v5 of [false, true])
       });
     });
   }
+
+// El conteo cuadró y el daño se rechaza antes de entregar el efectivo: ya no cuadra, así que el
+// cierre no se aprueba solo y la merma la registra la revisión, una sola vez.
+for (const v5 of [false, true])
+  describe(`rechazo entre el conteo y la entrega · ${v5 ? 'inventario v5' : 'sin v5'}`, () => {
+    it('rechazado antes de entregar: el cierre pasa a revisión y queda una merma de 4', () => {
+      let s = count(report(ready(v5)).state, 16, 0);
+      expect(recounted).toBe(false);
+      later();
+      s = handOver(decide(s, false));
+      expect(s.shifts[0].closingReview?.automatic).toBeFalsy();
+      expect(s.shifts[0].closingReview?.status).toBe('pending');
+      expect(mermas(s)).toEqual([]);
+      s = review(s);
+      expect(stockBalances(s)[cup()]).toBe(16);
+      expect(mermas(s)).toEqual(['Cierre:4']);
+    });
+
+    it('rechazado después de entregar: el cierre se aprobó solo y queda una merma de 4', () => {
+      let s = handOver(count(report(ready(v5)).state, 16, 0));
+      expect(s.shifts[0].closingReview?.automatic).toBe(true);
+      later();
+      s = decide(s, false);
+      expect(stockBalances(s)[cup()]).toBe(16);
+      expect(mermas(s)).toEqual(['Cierre:4']);
+    });
+  });
 
 // El admin corrige el conteo del cajero en la revisión. La merma sale del conteo definitivo, se
 // rechace el daño antes o después de revisar, y el inventario no se vuelve a mover.
