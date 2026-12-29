@@ -119,11 +119,17 @@ export function shiftAmounts(
   const left = [...(previous?.shifts ?? [])];
   const same = (old: PlanShift, shift: (typeof shifts)[number]) =>
     old.kind === shift.kind && old.start === shift.start && old.end === shift.end;
-  return shifts.map((shift) => {
-    let index = left.findIndex((old) => same(old, shift) && old.personId === shift.personId);
-    if (index < 0) index = left.findIndex((old) => same(old, shift));
-    return index >= 0 ? left.splice(index, 1)[0].amount : templateSlot(template, shift.kind, date).amount;
+  const amounts: (number | undefined)[] = shifts.map(() => undefined);
+  const take = (index: number, match: (old: PlanShift) => boolean) => {
+    const found = left.findIndex(match);
+    if (found >= 0) amounts[index] = left.splice(found, 1)[0].amount;
+  };
+  // Primero los turnos que siguen iguales con la misma persona; después los reemplazos de persona.
+  shifts.forEach((shift, index) => take(index, (old) => same(old, shift) && old.personId === shift.personId));
+  shifts.forEach((shift, index) => {
+    if (amounts[index] === undefined) take(index, (old) => same(old, shift));
   });
+  return shifts.map((shift, index) => amounts[index] ?? templateSlot(template, shift.kind, date).amount);
 }
 
 /** Días vecinos ya publicados: el domingo anterior y el lunes siguiente, para revisar cruces entre semanas. */

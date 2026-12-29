@@ -301,3 +301,36 @@ test('no deja publicar a una persona con turnos que se cruzan entre días ni ent
     blocking: true,
   });
 });
+
+test('el turno que siguió igual conserva su valor aunque otra persona quede con las mismas horas, en cualquier orden', () => {
+  const template = {
+    morning: Array.from({ length: 7 }, () => ({ start: '13:00', end: '17:00', amount: 45000 })),
+    night: Array.from({ length: 7 }, (_, index) => ({
+      start: '16:30',
+      end: index >= 4 ? '01:30' : '00:30',
+      amount: index >= 4 ? 80000 : 60000,
+    })),
+  };
+  const a = { ...morning(support.id), start: '12:00' } as DraftDay['shifts'][number];
+  const b = morning(cashier.id) as DraftDay['shifts'][number];
+  for (const order of [
+    (first: DraftDay['shifts'][number], second: DraftDay['shifts'][number]) => [first, second],
+    (first: DraftDay['shifts'][number], second: DraftDay['shifts'][number]) => [second, first],
+  ]) {
+    let state = publish(
+      fixture(),
+      plan(week, (days) => (days[0].shifts = order(a, b))),
+    ).state;
+    state = run(state, { action: 'template', template }).state;
+    state = publish(
+      state,
+      plan(week, (days) => (days[0].shifts = order({ ...a, start: '13:00' }, b))),
+      1,
+    ).state;
+    const monday = publishedWeek(payrollData(state), week)!.days[0].shifts;
+    expect(Object.fromEntries(monday.map((shift) => [shift.personId, [shift.start, shift.amount]]))).toEqual({
+      [support.id]: ['13:00', 45000],
+      [cashier.id]: ['13:00', 30000],
+    });
+  }
+});
