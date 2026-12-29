@@ -3,6 +3,7 @@ import { applyCommand, redactState } from '../src/domain/engine.ts';
 import {
   paidInMonth,
   payrollData,
+  registerOpen,
   payrollWeeks,
   weekLines,
   type PayrollLine,
@@ -493,6 +494,9 @@ test('revisión de Cristian: con la caja abierta después de la hora programada 
   register(state, other.id, sunday, '18:00');
   const helper = weekLines(state, profiles, week, sunday, at);
   expect(helper.map((line) => line.name)).toEqual(['Apoyo de prueba']);
+  // La pantalla usa la misma revisión: bloquea el envío y lo habilita cuando la caja vence (6:00).
+  expect(registerOpen(state, week, sunday, at)).toBe(true);
+  expect(registerOpen(state, week, sunday, '2027-01-04T11:30:00.000Z')).toBe(false);
   expect(() =>
     run(state, { action: 'submit', from: week, to: sunday, source: ids.location, lines: helper }, admin, at),
   ).toThrow('Espera a que termine el último turno y se cierre la caja');

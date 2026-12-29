@@ -453,7 +453,7 @@ export interface WeekEntry {
 const weekChanged = 'La semana cambió: vuelve a abrir la liquidación para ver lo último y envíala de nuevo.';
 const stillOpen = 'Espera a que termine el último turno y se cierre la caja para enviar la liquidación.';
 /** Alguna caja de la semana sigue abierta (también la de un administrador que no está en la nómina). */
-const registerOpen = (state: State, from: string, to: string, at: string) =>
+export const registerOpen = (state: State, from: string, to: string, at: string) =>
   workedRegisters(state, from, to, Date.parse(at)).some((register) => register.open);
 const paidTotal = (state: State, liquidationId: string) =>
   state.expenses

@@ -8,6 +8,7 @@ import {
   payrollRate,
   payrollReviewAllowed,
   payrollWeeks,
+  registerOpen,
   validatePayroll,
   weekLines,
   type PayrollLine,
@@ -440,7 +441,9 @@ function WeekView({
   const lines = editable ? edited : entry.status === 'open' ? latest! : (liquidation?.lines ?? []);
   // Otro administrador republicó la semana o terminó un turno: se actualiza sin perder lo escrito.
   const stale = editable && !!latest && evidenceChanged(lines, latest);
-  const running = lines.some(stillRunning);
+  // Lo mismo que revisa el servidor: un turno sin terminar o cualquier caja abierta de la semana,
+  // también la de un administrador que no está en la nómina.
+  const running = lines.some(stillRunning) || registerOpen(state, entry.from, entry.to, at);
   const [source, setSource] = useState(liquidation?.source ?? '');
   const [extraPerson, setExtraPerson] = useState('');
   const [extraDate, setExtraDate] = useState(entry.from);
