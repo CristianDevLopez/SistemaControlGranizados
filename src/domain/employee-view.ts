@@ -159,7 +159,7 @@ export function turnMoneyCards(state: State, shift: Shift) {
 /** Allowlist the operational data sent to a cashier or assistant, including the offline copy. */
 export function employeeView(full: State, actor: Actor, at = new Date().toISOString()): State {
   const safe = initialState();
-  safe.ownPayrollSchedule = ownPayrollSchedule(full, actor.id);
+  safe.ownPayrollSchedule = ownPayrollSchedule(full, actor.id, at);
   const settings = full.settings[0];
   const active = full.shifts.find((shift) => shift.status === 'open') ?? operatingShift(full);
   const orderAssistant = isOrderAssistant(actor, full);

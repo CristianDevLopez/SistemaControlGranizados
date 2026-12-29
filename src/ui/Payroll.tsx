@@ -3,7 +3,6 @@ import { addDays, businessDay, periodStart, rangeError } from '../domain/busines
 import {
   ownPayrollSchedule,
   payrollData,
-  payrollDates,
   payrollLineTotal,
   payrollPeople,
   payrollProposal,
@@ -15,6 +14,16 @@ import {
   type PayrollLine,
   type PayrollLiquidation,
 } from '../domain/payroll.ts';
+import {
+  dayName,
+  kindLabels,
+  rangeLabel,
+  shiftSpan,
+  shiftTemplate,
+  timeLabel,
+  type OwnWeek,
+  type ShiftTemplate,
+} from '../domain/payroll-plan.ts';
 import { profitSource } from '../domain/profit-distributions.ts';
 import { csv, downloadFile } from '../lib/export.ts';
 import { payrollExportRows, payrollReceipt } from '../lib/payroll-files.ts';
@@ -22,8 +31,9 @@ import { useApp } from '../lib/store.tsx';
 import type { Expense } from '../domain/types.ts';
 import { Badge, date, Empty, Modal, money, MoneyInput, Panel } from './components.tsx';
 import { ExpenseCorrectionActions } from './ExpenseCorrections.tsx';
+import { PayrollPlanner, weekTitle } from './PayrollPlanner.tsx';
+import { SchedulePoster } from './SchedulePoster.tsx';
 
-const weekdays = ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado', 'Domingo'];
 const dayFormat = new Intl.DateTimeFormat('es-CO', {
   timeZone: 'UTC',
   weekday: 'long',
@@ -79,15 +89,109 @@ function ErrorMessage({ error }: { error: string }) {
   ) : null;
 }
 
+function OwnWeekPanel({
+  plan,
+  title,
+  personId,
+  today,
+}: {
+  plan: OwnWeek;
+  title: string;
+  personId: string;
+  today: string;
+}) {
+  const [poster, setPoster] = useState(false);
+  const mine = plan.days.flatMap((day) =>
+    day.shifts
+      .filter((shift) => shift.personId === personId)
+      .map((shift) => {
+        const [start, end] = shiftSpan(shift);
+        const partner = day.shifts.find((other) => {
+          if (other.personId === personId || other.kind === shift.kind) return false;
+          const [a, b] = shiftSpan(other);
+          return Math.min(b, end) > Math.max(a, start);
+        });
+        const closes = !day.shifts.some((other) => shiftSpan(other)[1] > end);
+        const handoff = partner && timeLabel(shift.kind === 'morning' ? partner.start : shift.start);
+        const detail =
+          shift.kind === 'morning'
+            ? partner
+              ? 'Te recibe ' + partner.name + ' a las ' + handoff
+              : 'Abres tú'
+            : (partner ? 'Recibes de ' + partner.name + ' a las ' + handoff : 'Abres tú') +
+              (closes ? ' · cierras tú' : '');
+        return { day, shift, detail };
+      }),
+  );
+  const gone = plan.changed.filter((date) => !mine.some((item) => item.day.date === date));
+  return (
+    <Panel title={title + ' · ' + weekTitle(plan.week).replace('Semana del ', '')}>
+      <div className="plan-side-body my-week">
+        {plan.changed.length > 0 && (
+          <p className="notice warning" role="status">
+            Cambió tu horario
+            {mine.some((item) => plan.changed.includes(item.day.date)) &&
+              ': revisa ' +
+                [
+                  ...new Set(
+                    mine
+                      .filter((item) => plan.changed.includes(item.day.date))
+                      .map((item) => 'el ' + dayName(item.day.date)),
+                  ),
+                ].join(', ')}
+            {gone.length > 0 && '. Ya no trabajas ' + gone.map((date) => 'el ' + dayName(date)).join(', ')}.
+          </p>
+        )}
+        {mine.length ? (
+          <ul className="my-shifts">
+            {mine.map(({ day, shift, detail }) => (
+              <li key={day.date + shift.kind + shift.start} className={day.date === today ? 'is-today' : ''}>
+                <span className="my-date">
+                  <b>{Number(day.date.slice(8))}</b>
+                  {dayName(day.date).slice(0, 3)}
+                </span>
+                <span className="my-text">
+                  <strong>
+                    <i className={shift.kind} />
+                    {kindLabels[shift.kind]} · {rangeLabel(shift)}
+                  </strong>
+                  <small>{detail}</small>
+                </span>
+                {plan.changed.includes(day.date) ? (
+                  <Badge tone="orange">Cambió</Badge>
+                ) : day.reason ? (
+                  <Badge tone="red">{day.reason}</Badge>
+                ) : (
+                  day.date === today && <Badge tone="green">Hoy</Badge>
+                )}
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="plan-muted">Esta semana no tienes turnos.</p>
+        )}
+        <button className="button secondary full" onClick={() => setPoster(true)}>
+          Ver el cartel de la semana
+        </button>
+      </div>
+      {poster && <SchedulePoster week={plan} onClose={() => setPoster(false)} />}
+    </Panel>
+  );
+}
+
 export function MySchedule() {
   const { state, actor, serverAt } = useApp().data!;
-  const week = periodStart(businessDay(serverAt), 'week');
+  const today = businessDay(serverAt);
+  const week = periodStart(today, 'week');
   const own = ownPayrollSchedule(state, actor.id);
   return (
     <div className="page-stack">
       <h2>Mi horario</h2>
       {['Esta semana', 'Próxima semana'].map((title, index) => {
         const start = addDays(week, index * 7);
+        const plan = own.weeks?.find((item) => item.week === start);
+        if (plan)
+          return <OwnWeekPanel key={title} plan={plan} title={title} personId={actor.id} today={today} />;
         const days = own.days
           .filter((day) => day.date >= start && day.date <= addDays(start, 6))
           .toSorted((a, b) => a.date.localeCompare(b.date));
@@ -103,7 +207,10 @@ export function MySchedule() {
                 ))}
               </ul>
             ) : (
-              <Empty title="Sin días programados" />
+              <Empty
+                title={index ? 'Todavía no está publicada' : 'Sin turnos publicados'}
+                description="Te sale aquí cuando un administrador publique la semana."
+              />
             )}
           </Panel>
         );
@@ -112,152 +219,163 @@ export function MySchedule() {
   );
 }
 
-function PayrollSchedule() {
-  const { state, profiles, serverAt } = useApp().data!;
-  const [week, setWeek] = useState(() => periodStart(businessDay(serverAt), 'week'));
+const templateDays = ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado', 'Domingo'];
+function PayrollTemplate() {
+  const { state } = useApp().data!;
   const { act, disabled, error } = usePayrollActions();
-  const schedule = payrollData(state).schedule;
-  const people = payrollPeople(state, profiles);
+  const [template, setTemplate] = useState<ShiftTemplate>(() =>
+    structuredClone(shiftTemplate(payrollData(state))),
+  );
+  const change = (
+    kind: keyof ShiftTemplate,
+    index: number,
+    value: Partial<ShiftTemplate['morning'][number]>,
+  ) =>
+    setTemplate({
+      ...template,
+      [kind]: template[kind].map((slot, i) => (i === index ? { ...slot, ...value } : slot)),
+    });
   return (
-    <Panel title="Programación semanal">
-      <div className="button-row">
-        <button className="button secondary" onClick={() => setWeek(addDays(week, -7))}>
-          Semana anterior
-        </button>
-        <button className="button secondary" onClick={() => setWeek(addDays(week, 7))}>
-          Siguiente semana
-        </button>
+    <Panel title="Horarios y valores de cada turno">
+      <div className="plan-side-body">
+        <div className="table-wrap">
+          <table className="plan-template">
+            <thead>
+              <tr>
+                <th scope="col" rowSpan={2}>
+                  Día
+                </th>
+                <th scope="colgroup" colSpan={3}>
+                  Mañana
+                </th>
+                <th scope="colgroup" colSpan={3}>
+                  Noche
+                </th>
+              </tr>
+              <tr>
+                {['Entra', 'Sale', 'Valor', 'Entra', 'Sale', 'Valor'].map((label, index) => (
+                  <th key={index} scope="col">
+                    {label}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {templateDays.map((day, index) => (
+                <tr key={day}>
+                  <th scope="row">{day}</th>
+                  {(['morning', 'night'] as const).map((kind) => (
+                    <TemplateCells
+                      key={kind}
+                      kind={kind}
+                      day={day}
+                      slot={template[kind][index]}
+                      onChange={(value) => change(kind, index, value)}
+                    />
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <p className="plan-muted small">
+          Los cambios valen para las semanas que se publiquen después. Lo ya publicado o pagado no cambia.
+        </p>
+        <ErrorMessage error={error} />
         <button
           className="button secondary"
-          disabled={disabled}
-          onClick={() => void act('copy_week', { week })}
+          disabled={disabled || [...template.morning, ...template.night].some((slot) => !slot.amount)}
+          onClick={() => void act('template', { template })}
         >
-          Copiar la semana anterior
+          Guardar horarios y valores
         </button>
       </div>
-      <p>
-        {dayLabel(week)} al {dayLabel(addDays(week, 6))}
-      </p>
-      <ErrorMessage error={error} />
-      <div className="form-grid">
-        {payrollDates(week, addDays(week, 6)).map((date) => {
-          const chosen = schedule.filter((row) => row.date === date && row.scheduled);
-          return (
-            <article className="request-card" key={date}>
-              <h3>{dayLabel(date)}</h3>
-              {chosen.map((row) => (
-                <div key={row.personId} className="button-row">
-                  <span>
-                    {people.find(({ id }) => id === row.personId)?.name ?? 'Persona archivada'} ·{' '}
-                    {money(row.defaultAmount)}
-                  </span>
-                  <button
-                    type="button"
-                    className="text-button"
-                    disabled={disabled}
-                    onClick={() =>
-                      void act('schedule', {
-                        date,
-                        personId: row.personId,
-                        scheduled: false,
-                      })
-                    }
-                  >
-                    Quitar
-                  </button>
-                </div>
-              ))}
-              <label className="field">
-                Agregar persona
-                <select
-                  value=""
-                  disabled={disabled}
-                  onChange={(event) => {
-                    if (event.target.value)
-                      void act('schedule', { date, personId: event.target.value, scheduled: true });
-                  }}
-                >
-                  <option value="">Selecciona una persona</option>
-                  {people
-                    .filter((person) => person.active && !chosen.some((row) => row.personId === person.id))
-                    .map((person) => (
-                      <option key={person.id} value={person.id}>
-                        {person.name}
-                      </option>
-                    ))}
-                </select>
-              </label>
-            </article>
-          );
-        })}
-      </div>
     </Panel>
+  );
+}
+
+function TemplateCells({
+  kind,
+  day,
+  slot,
+  onChange,
+}: {
+  kind: keyof ShiftTemplate;
+  day: string;
+  slot: ShiftTemplate['morning'][number];
+  onChange: (value: Partial<ShiftTemplate['morning'][number]>) => void;
+}) {
+  const label = kindLabels[kind] + ' del ' + day.toLowerCase();
+  return (
+    <>
+      {(['start', 'end'] as const).map((edge) => (
+        <td key={edge}>
+          <input
+            type="time"
+            step={900}
+            aria-label={(edge === 'start' ? 'Entra · ' : 'Sale · ') + label}
+            value={slot[edge]}
+            onChange={(event) =>
+              /^\d{2}:\d{2}$/.test(event.target.value) && onChange({ [edge]: event.target.value })
+            }
+          />
+        </td>
+      ))}
+      <td>
+        <MoneyInput
+          ariaLabel={'Valor · ' + label}
+          amount={slot.amount}
+          preview={false}
+          onChange={(_text, amount) => onChange({ amount: amount ?? 0 })}
+        />
+      </td>
+    </>
   );
 }
 
 function PayrollSettings() {
   const { state, profiles } = useApp().data!;
   const { act, disabled, error } = usePayrollActions();
-  const [rates, setRates] = useState(() => [...payrollData(state).rates]);
   const [name, setName] = useState('');
   return (
-    <Panel title="Configuración de nómina">
-      <div className="form-grid">
-        {weekdays.map((day, index) => (
-          <label className="field" key={day}>
-            {day}
-            <MoneyInput
-              amount={rates[index]}
-              onChange={(_text, value) =>
-                setRates(rates.map((rate, i) => (i === index ? (value ?? 0) : rate)))
-              }
-            />
+    <Panel title="Personas">
+      <div className="plan-side-body">
+        <ul>
+          {payrollPeople(state, profiles).map((person) => (
+            <li key={person.id}>
+              {person.name} · {person.active ? 'Activa' : 'Inactiva'}{' '}
+              <button
+                className="text-button"
+                disabled={disabled}
+                onClick={() =>
+                  void act('person', {
+                    personId: person.id,
+                    active: !person.active,
+                  })
+                }
+              >
+                {person.active ? 'Inactivar' : 'Activar'}
+              </button>
+            </li>
+          ))}
+        </ul>
+        <form
+          className="button-row"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void act('person', { name }, () => setName(''));
+          }}
+        >
+          <label className="field">
+            Nombre de la persona sin usuario
+            <input value={name} onChange={(event) => setName(event.target.value)} required maxLength={100} />
           </label>
-        ))}
+          <button className="button secondary" disabled={disabled || !name.trim()}>
+            Agregar persona
+          </button>
+        </form>
+        <ErrorMessage error={error} />
       </div>
-      <button
-        className="button secondary"
-        disabled={disabled || rates.some((rate) => !rate)}
-        onClick={() => void act('rates', { rates })}
-      >
-        Guardar valores sugeridos
-      </button>
-      <h3>Personas</h3>
-      <ul>
-        {payrollPeople(state, profiles).map((person) => (
-          <li key={person.id}>
-            {person.name} · {person.active ? 'Activa' : 'Inactiva'}{' '}
-            <button
-              className="text-button"
-              disabled={disabled}
-              onClick={() =>
-                void act('person', {
-                  personId: person.id,
-                  active: !person.active,
-                })
-              }
-            >
-              {person.active ? 'Inactivar' : 'Activar'}
-            </button>
-          </li>
-        ))}
-      </ul>
-      <form
-        className="button-row"
-        onSubmit={(event) => {
-          event.preventDefault();
-          void act('person', { name }, () => setName(''));
-        }}
-      >
-        <label className="field">
-          Nombre de la persona sin usuario
-          <input value={name} onChange={(event) => setName(event.target.value)} required maxLength={100} />
-        </label>
-        <button className="button secondary" disabled={disabled || !name.trim()}>
-          Agregar persona
-        </button>
-      </form>
-      <ErrorMessage error={error} />
     </Panel>
   );
 }
@@ -685,8 +803,13 @@ export function PayrollPage() {
           </button>
         ))}
       </div>
-      {tab === 'schedule' && <PayrollSchedule />}
-      {tab === 'settings' && <PayrollSettings />}
+      {tab === 'schedule' && <PayrollPlanner />}
+      {tab === 'settings' && (
+        <>
+          <PayrollTemplate />
+          <PayrollSettings />
+        </>
+      )}
       {tab === 'payments' && (
         <Panel title="Liquidaciones">
           <div className="button-row">
