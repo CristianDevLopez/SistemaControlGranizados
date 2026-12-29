@@ -478,13 +478,75 @@ describe('anulaciones · casos puntuales', () => {
     const ask = (payload: Record<string, unknown>) =>
       step(sale.state, 'request_void', { ...base, ...payload }, cashierActor);
     expect(() => ask({})).toThrow('Selecciona el motivo');
-    expect(() => ask({ voidReason: 'Se le devolvió al cliente' })).toThrow('Selecciona el motivo');
+    expect(() => ask({ voidReason: 'Se botó' })).toThrow('Selecciona el motivo');
     expect(() => ask({ voidReason: 'Otro' })).toThrow('Cuenta qué pasó');
     const other = ask({ voidReason: 'Otro', notes: 'Pagó con otro pedido' });
     expect(other.state.requests.at(-1)).toMatchObject({ voidReason: 'Otro', notes: 'Pagó con otro pedido' });
     const plain = ask({ voidReason: 'Se registró dos veces' });
     expect(plain.state.requests.at(-1)).toMatchObject({ voidReason: 'Se registró dos veces', notes: '' });
   });
+
+  // La función se publica antes que la web: una caja con la versión anterior, o con la solicitud en
+  // cola sin conexión, manda los motivos del formulario anterior con su «Motivo» escrito.
+  const LEGACY = [
+    'No se cobró / error al digitar',
+    'Se le devolvió al cliente',
+    'Se cambió por otro producto',
+  ];
+  for (const [who, actor] of [
+    ['encargado', cashierActor],
+    ['admin', other],
+  ] as const)
+    for (const reason of LEGACY)
+      it(`formulario anterior · ${who} · «${reason}» con nota y foto, venta por Nequi: se crea y conserva el motivo`, () => {
+        const sale = sell(ready(false), 'transfer');
+        const payload = { orderId: sale.orderId, voidReason: reason, evidenceId: ids.photo };
+        expect(() => step(sale.state, 'request_void', payload, actor)).toThrow('Motivo es obligatorio');
+        expect(() =>
+          step(sale.state, 'request_void', { ...payload, evidenceId: undefined, notes: 'x' }, actor),
+        ).toThrow();
+        const s = step(sale.state, 'request_void', { ...payload, notes: 'Lo digité dos veces' }, actor).state;
+        expect(s.requests.at(-1)).toMatchObject({
+          type: 'void',
+          status: 'pending',
+          voidReason: reason,
+          notes: 'Lo digité dos veces',
+          evidenceId: ids.photo,
+        });
+        expect(s.orders.find((o) => o.id === sale.orderId)!.status).toBe('void_requested');
+      });
+
+  for (const approve of [true, false])
+    it(`formulario anterior · pendiente al contar y ${approve ? 'aprobada' : 'rechazada'} después: igual que con los motivos nuevos`, () => {
+      const first = sell(ready(false), 'transfer');
+      later();
+      const second = sell(first.state, 'transfer');
+      later();
+      let s = step(
+        second.state,
+        'request_void',
+        {
+          orderId: first.orderId,
+          voidReason: 'Se cambió por otro producto',
+          notes: 'Era otro sabor',
+          evidenceId: ids.photo,
+        },
+        cashierActor,
+      ).state;
+      const key = `transfer:${ids.location}`;
+      expect(visibleClosingPreview(s, s.shifts[0]).expectedPayments[key]).toBe(second.total);
+      later();
+      s = count(s, 19, BASE);
+      expect(recounted).toBe(false);
+      later();
+      s = review(handOver(decide(s, approve)));
+      expect(stockBalances(s)[cup()]).toBe(19);
+      expect(cupMermas(s)).toEqual([]);
+      if (!approve) {
+        const proposal = s.shifts[0].v4Reviews!.at(-1)!;
+        expect(proposal.count.paymentDifferences![key]).toBe(-first.total);
+      }
+    });
 
   it('el cliente no lo quiso y se botó: la anulación devuelve todo y el daño deja la pérdida', () => {
     const sale = sell(ready(false));

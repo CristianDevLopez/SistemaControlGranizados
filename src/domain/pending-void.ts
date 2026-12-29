@@ -27,6 +27,16 @@ export const VOID_REASONS = [
   'Otro',
 ] as const;
 
+/**
+ * Motivos del formulario anterior. El servidor los sigue aceptando, con su nota obligatoria, para que
+ * una caja que aún tenga la versión anterior (o una solicitud en cola sin conexión) pueda sincronizar.
+ */
+export const LEGACY_VOID_REASONS = [
+  'No se cobró / error al digitar',
+  'Se le devolvió al cliente',
+  'Se cambió por otro producto',
+] as const;
+
 const DELIVERY_REASONS = ['delivery', 'replacement_delivery', 'closing_sale', 'closing_product_change'];
 
 /** El artículo del inventario al que vuelve lo entregado (los vasos de nevera se cuentan como nevera). */

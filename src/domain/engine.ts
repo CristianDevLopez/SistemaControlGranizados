@@ -93,6 +93,7 @@ import {
   rejectedShortage,
 } from './pending-damage.ts';
 import {
+  LEGACY_VOID_REASONS,
   VOID_REASONS,
   orderCash,
   pendingVoidCash,
@@ -4820,7 +4821,11 @@ function applyCommandCore(
       const order = findOrder();
       assert(order.status === 'paid', 'Solo se anula una venta cobrada.');
       if (actor.role !== 'admin') cashier(actor, state, order.shiftId);
-      assert(VOID_REASONS.includes(p.voidReason), 'Selecciona el motivo de la anulación.');
+      const legacyReason = LEGACY_VOID_REASONS.includes(p.voidReason);
+      assert(VOID_REASONS.includes(p.voidReason) || legacyReason, 'Selecciona el motivo de la anulación.');
+      // El formulario anterior pedía siempre el «Motivo» escrito; el nuevo solo con «Otro».
+      const noteLabel = p.voidReason === 'Otro' ? 'Cuenta qué pasó' : legacyReason ? 'Motivo' : 'Nota';
+      const noteRequired = p.voidReason === 'Otro' || legacyReason;
       ref = makeId('request');
       state.requests.push({
         id: ref,
@@ -4830,9 +4835,7 @@ function applyCommandCore(
         at: command.at,
         status: 'pending',
         notes:
-          p.voidReason === 'Otro' || (p.notes !== undefined && p.notes !== '')
-            ? text(p.notes, p.voidReason === 'Otro' ? 'Cuenta qué pasó' : 'Nota', 1500)
-            : '',
+          noteRequired || (p.notes !== undefined && p.notes !== '') ? text(p.notes, noteLabel, 1500) : '',
         voidReason: p.voidReason,
         evidenceId: evidence(p.evidenceId),
       });
