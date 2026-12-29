@@ -102,13 +102,22 @@ function close(state: State, cups: number, short: number) {
   }).state;
 }
 
-/** Un admin propone el cierre con ajuste de inventario y, si hace falta, otro lo aprueba. */
-function review(state: State) {
+/**
+ * Un admin propone el cierre con ajuste de inventario y, si hace falta, otro lo aprueba. Con
+ * `adminCups` el primer admin corrige los vasos en «Conteo del admin».
+ */
+function review(state: State, adminCups?: number) {
   if (state.shifts[0].closingReview?.automatic) return state; // cuadró y se aprobó solo
   const staged = step(
     state,
     'v4',
-    { action: 'closing_proposal', shiftId: ids.shift, adjust: true, notes: 'Revisado' },
+    {
+      action: 'closing_proposal',
+      shiftId: ids.shift,
+      adjust: true,
+      notes: 'Revisado',
+      ...(adminCups !== undefined && { items: { [cup()]: adminCups } }),
+    },
     other,
   );
   const last = staged.state.shifts[0].v4Reviews!.at(-1)!;
@@ -207,6 +216,34 @@ for (const v5 of [false, true])
     });
   }
 
+// El admin corrige el conteo del cajero en la revisión. La merma sale del conteo definitivo, se
+// rechace el daño antes o después de revisar, y el inventario no se vuelve a mover.
+const corrections = [
+  { counted: 16, corrected: 20 },
+  { counted: 16, corrected: 18 },
+  { counted: 20, corrected: 16 },
+];
+for (const v5 of [false, true])
+  describe(`el admin corrige el conteo en la revisión · ${v5 ? 'inventario v5' : 'sin v5'}`, () => {
+    for (const { counted, corrected } of corrections) {
+      it(`de ${counted} a ${corrected}, rechazando el daño antes de revisar: merma de ${20 - corrected}`, () => {
+        let s = close(report(ready(v5)).state, counted, 1000);
+        later();
+        s = review(decide(s, false), corrected);
+        expect(stockBalances(s)[cup()]).toBe(corrected);
+        expect(mermas(s)).toEqual(cierre(20 - corrected));
+      });
+
+      it(`de ${counted} a ${corrected}, rechazando el daño después de revisar: merma de ${20 - corrected}`, () => {
+        let s = close(report(ready(v5)).state, counted, 1000);
+        later();
+        s = decide(review(s, corrected), false);
+        expect(stockBalances(s)[cup()]).toBe(corrected);
+        expect(mermas(s)).toEqual(cierre(20 - corrected));
+      });
+    }
+  });
+
 // Estado guardado por la versión anterior (main 996f93b), con sus movimientos: 20 vasos, 4
 // reportados y pendientes, y el cierre ya contado (16, 18 o 20) y enviado con $1.000 de menos.
 // Sin v5 ese conteo ya ajustó el inventario al cerrar (v4_employee_count). Lo genera el script de
@@ -244,6 +281,20 @@ for (const v5 of [false, true])
         expect(stockBalances(s)[cup()]).toBe(cups);
         expect(mermas(s)).toEqual(cierre(20 - cups));
       });
+
+      for (const { counted, corrected } of corrections.filter((item) => item.counted === cups)) {
+        it(`el admin corrige de ${counted} a ${corrected} y el daño se rechaza antes: merma de ${20 - corrected}`, () => {
+          const s = review(decide(start(), false), corrected);
+          expect(stockBalances(s)[cup()]).toBe(corrected);
+          expect(mermas(s)).toEqual(cierre(20 - corrected));
+        });
+
+        it(`el admin corrige de ${counted} a ${corrected} y el daño se rechaza después: merma de ${20 - corrected}`, () => {
+          const s = decide(review(start(), corrected), false);
+          expect(stockBalances(s)[cup()]).toBe(corrected);
+          expect(mermas(s)).toEqual(cierre(20 - corrected));
+        });
+      }
     });
   }
 

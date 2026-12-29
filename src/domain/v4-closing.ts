@@ -148,6 +148,24 @@ export function closingProposal(ctx: V4Context) {
   const nowExplained = damageTotals(lateExplained);
   for (const [article, n] of Object.entries(nowExplained))
     if (Object.hasOwn(proposal.expected.items, article)) proposal.expected.items[article] -= n;
+  // Daños que el conteo daba por explicados y se rechazaron antes de esta revisión: el inventario ya
+  // bajó al rechazar, pero la merma se decide aquí, con el conteo definitivo (el admin puede
+  // corregirlo). Se esperan otra vez y la merma del cierre queda en lo que de verdad falta.
+  const rejectedBeforeReview = Object.keys(employee.explainedDamage ?? {}).filter(
+    (requestId) =>
+      state.requests.find((item) => item.id === requestId)?.status === 'rejected' &&
+      !state.requests.some(
+        (item) => item.merma && !item.merma.superseded && item.merma.sourceId === requestId,
+      ),
+  );
+  for (const requestId of rejectedBeforeReview)
+    for (const [article, n] of Object.entries(employee.explainedDamage![requestId]))
+      if (Object.hasOwn(proposal.expected.items, article)) proposal.expected.items[article] += n;
+  const explainedDamage = Object.fromEntries(
+    Object.entries({ ...employee.explainedDamage, ...lateExplained }).filter(
+      ([requestId]) => !rejectedBeforeReview.includes(requestId),
+    ),
+  );
   const oldStock = new Set(state.stock.map((m) => m.id)),
     oldOrders = new Set(state.orders.map((o) => o.id)),
     oldPayments = new Set(state.payments.map((x) => x.id));
@@ -176,9 +194,7 @@ export function closingProposal(ctx: V4Context) {
     notes,
     expectedCash: proposal.expected.cash,
     expectedItems: proposal.expected.items,
-    ...(Object.keys(lateExplained).length && {
-      explainedDamage: { ...employee.explainedDamage, ...lateExplained },
-    }),
+    explainedDamage: Object.keys(explainedDamage).length ? explainedDamage : undefined,
   };
   if (p.cash !== undefined && p.cash !== null && p.cash !== '') {
     const cash = money(p.cash, 'Conteo de efectivo', true);

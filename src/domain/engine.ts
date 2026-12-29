@@ -4882,7 +4882,14 @@ function applyCommandCore(
           // reportado, y pasa a merma del turno que lo reportó solo lo que de verdad falta.
           for (const [article, n] of Object.entries(count.explainedDamage![request.id]))
             movement(article, -n, 'rejected_damage', request.id, article, receivedAt);
-          const shortage = rejectedShortage(state, count, request.id);
+          // Si es el cierre de su turno y aún no se revisa, la merma la calcula la revisión con el
+          // conteo definitivo (v4-closing); aquí solo baja el inventario.
+          const own = state.shifts.find((item) => item.id === request.referenceId);
+          const awaitingReview =
+            !!settings.v4Enabled &&
+            own?.closingCountId === count.id &&
+            own.closingReview?.status !== 'approved';
+          const shortage = awaitingReview ? {} : rejectedShortage(state, count, request.id);
           if (Object.keys(shortage).length)
             countMermas(
               { state, command, actor, at: receivedAt },
