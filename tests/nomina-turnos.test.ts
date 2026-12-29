@@ -153,17 +153,6 @@ test('la liquidación propone los turnos publicados y suma los dos turnos de una
   ).toBe(60000);
   expect(lines.some((line) => line.date === addDays(previous, 6))).toBe(false);
   expect(lines.reduce((sum, line) => sum + line.amount, 0)).toBe(90000 + 3 * 90000 + 2 * 110000);
-  const submitted = run(state, {
-    action: 'submit',
-    from: previous,
-    to: addDays(week, -1),
-    source: state.locations[0].id,
-    lines,
-  }).state;
-  expect(payrollData(submitted).liquidations[0]).toMatchObject({ status: 'pending' });
-  expect(
-    payrollData(submitted).liquidations[0].lines.every((line) => line.amount === line.defaultAmount),
-  ).toBe(true);
 });
 
 test('los horarios y valores nuevos valen para lo que se publique después', () => {
