@@ -166,6 +166,18 @@ describe('retirar una solicitud', () => {
     );
   });
 
+  it('sin conexión no se retira, aunque sea desde el equipo del turno', () => {
+    const asked = kinds.daño(ready());
+    const id = asked.result.referenceId!;
+    expect(() => withdraw(asked.state, id, { ...cashier, online: false })).toThrow(
+      'Retirar una solicitud requiere conexión.',
+    );
+    expect(() => withdraw(asked.state, id, cashier, { offline: true })).toThrow(
+      'Retirar una solicitud requiere conexión.',
+    );
+    expect(asked.state.requests.find((request) => request.id === id)?.status).toBe('pending');
+  });
+
   it('retirar nunca aprueba, aunque el pedido diga «approve»', () => {
     const asked = kinds['anulación de venta'](ready());
     const done = withdraw(asked.state, asked.result.referenceId!, cashier, { approve: true }).state;

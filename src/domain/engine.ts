@@ -4980,6 +4980,12 @@ function applyCommandCore(
         'Solicitud pendiente',
       );
       if (withdraw) {
+        // Con conexión siempre, también en el servidor: no depende de que la migración ya esté aplicada.
+        assert(
+          actor.online && command.payload.offline !== true,
+          'Retirar una solicitud requiere conexión.',
+          'ONLINE_REQUIRED',
+        );
         const blocked = withdrawBlock(state, actor, request);
         assert(!blocked, blocked!, 'FORBIDDEN');
         message = 'Solicitud retirada. Si te equivocaste, pide la correcta.';

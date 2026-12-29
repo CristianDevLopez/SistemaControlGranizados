@@ -46,6 +46,8 @@ declare
 begin
   select replace(pg_get_functiondef('public.dexter_branch_read_staff_compact(uuid,boolean)'::regprocedure),chr(13),'')
     into definition;
+  -- Si otra migración ya la dejó con `withdrawnAt` (por ejemplo la de nómina), no hay nada que hacer.
+  if position(withdraw_keys in definition)>0 then return; end if;
   if position(original_keys in definition)=0 then
     raise exception 'Unexpected staff compact view definition; inspect before applying AC-10';
   end if;
