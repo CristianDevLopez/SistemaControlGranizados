@@ -475,6 +475,7 @@ export const stateNames: Record<string, string> = {
   pending: 'Pendiente',
   approved: 'Aprobado',
   rejected: 'Rechazado',
+  withdrawn: 'Retirada',
   in_transit: 'En tránsito',
   confirmed: 'Confirmado',
   disputed: 'En disputa',

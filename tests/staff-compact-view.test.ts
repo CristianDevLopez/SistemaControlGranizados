@@ -582,6 +582,73 @@ describe('vista compacta del empleado', () => {
     }
   }, 120_000);
 
+  it('las solicitudes retiradas y las que el cajero aún puede retirar conservan la misma vista', async () => {
+    const { db, branch } = await seeded({ days: 7, final: 'open' }, (state, marks) => {
+      const open = state.shifts.find((item) => item.id === marks.open)!;
+      let minute = 60;
+      const exec = (type: CommandType, payload: Record<string, unknown>) => {
+        const when = new Date(Date.parse(open.openedAt!) + minute++ * 60_000).toISOString();
+        const applied = applyCommand(
+          state,
+          cmd(type, payload, cashier, { at: when, configVersion: state.settings[0].version }),
+          cashier,
+          when,
+        );
+        expect(applied.result.status, applied.result.message).toBe('accepted');
+        Object.assign(state, applied.state);
+        return applied.result.referenceId!;
+      };
+      const sales = state.orders.filter((o) => o.shiftId === marks.open && o.status === 'paid');
+      // Pendientes que el cajero aún puede retirar: una anulación de venta y una de apertura.
+      exec('request_void', {
+        orderId: sales[0].id,
+        voidReason: 'Se registró dos veces',
+        evidenceId: ids.photo,
+      });
+      const opening = state.packages.filter((item) => item.shiftId === marks.open).at(-1)!;
+      exec('v4', {
+        action: 'request_opening_void',
+        kind: 'package',
+        openingId: opening.id,
+        reason: 'Otro',
+        notes: 'Prueba',
+      });
+      // Retiradas: un daño, una anulación de venta y el cambio de medio de pago.
+      const damage = exec('report_damage', {
+        loss: {
+          kind: 'cups',
+          sizeId: state.sizes[0].id,
+          quantity: 1,
+          reasonType: 'Derrame',
+          from: open.openedAt,
+          until: new Date(Date.parse(open.openedAt!) + 60 * 60_000).toISOString(),
+          notes: 'Se cayó',
+          evidenceId: ids.photo,
+        },
+      });
+      exec('withdraw_request', { requestId: damage });
+      const voided = exec('request_void', {
+        orderId: sales[1].id,
+        voidReason: 'Error en el pedido',
+        evidenceId: ids.photo,
+      });
+      exec('withdraw_request', { requestId: voided });
+      const change = state.requests.find((r) => r.type === 'payment_change' && r.status === 'pending')!;
+      exec('withdraw_request', { requestId: change.id });
+    });
+    try {
+      const full = await expectSameViews(db, branch);
+      const { state } = await compact(db, branch, false);
+      const view = employeeView(counterState(state), cashier, NOW);
+      const own = [...(view.ownRequests ?? []), ...(view.ownPaymentChanges ?? [])];
+      expect(own.filter((item) => item.withdrawnAt).length).toBe(3);
+      expect(own.filter((item) => item.withdrawable).length).toBe(2);
+      expect(full.requests.filter((r) => r.withdrawnAt).length).toBe(3);
+    } finally {
+      await db.db.close();
+    }
+  }, 120_000);
+
   it('el caché aplica deltas del turno abierto y vuelve a leer si tocan un turno liquidado', async () => {
     const seed = await seeded({ days: 14, final: 'open' });
     const { db, branch, exec, sale, openShift, closeShift, marks } = seed;

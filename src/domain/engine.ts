@@ -71,6 +71,7 @@ import {
 } from './access.ts';
 import { lineTotal, quoteOrder } from './pricing.ts';
 import { orderedFlavors, hasAlcohol, liquidPortions, sameFlavors } from './flavors.ts';
+import { WITHDRAWABLE_REQUESTS, WITHDRAWN_NOTE, withdrawBlock } from './withdraw-request.ts';
 import {
   archivedShiftReview,
   archivedRequest,
@@ -4961,18 +4962,38 @@ function applyCommandCore(
       });
       break;
     }
+    case 'withdraw_request':
     case 'resolve_request': {
-      admin(actor);
+      // Retirar (AC-10) es un rechazo hecho por quien la pidió: sigue el mismo camino.
+      const withdraw = command.type === 'withdraw_request';
+      if (!withdraw) admin(actor);
       const request = required(
         state.requests.find(
           (x) =>
             x.id === p.requestId &&
             x.status === 'pending' &&
-            !['change', 'payment_change', 'shift_explanation'].includes(x.type) &&
+            (withdraw
+              ? WITHDRAWABLE_REQUESTS.includes(x.type)
+              : !['change', 'payment_change', 'shift_explanation'].includes(x.type)) &&
             !archivedRequest(state, x),
         ),
         'Solicitud pendiente',
       );
+      if (withdraw) {
+        const blocked = withdrawBlock(state, actor, request);
+        assert(!blocked, blocked!, 'FORBIDDEN');
+        message = 'Solicitud retirada. Si te equivocaste, pide la correcta.';
+      }
+      const approve = !withdraw && p.approve === true;
+      // El cambio de medio de pago y la anulación de apertura no mueven nada mientras están pendientes.
+      if (withdraw && (request.type === 'payment_change' || request.type === 'opening_void')) {
+        request.status = 'rejected';
+        request.withdrawnAt = request.reviewedAt = receivedAt;
+        request.reviewedBy = actor.id;
+        request.resolutionNotes = WITHDRAWN_NOTE;
+        ref = request.id;
+        break;
+      }
       const auditCount =
         request.type === 'difference'
           ? state.counts.find((count) => count.id === request.referenceId && count.auditScope)
@@ -5009,14 +5030,15 @@ function applyCommandCore(
           'Venta',
         );
         assert(
-          request.by !== actor.id &&
-            order.sellerId !== actor.id &&
-            !state.payments.some((p) => p.orderId === order.id && p.cashierId === actor.id) &&
-            order.cashierId !== actor.id,
+          withdraw ||
+            (request.by !== actor.id &&
+              order.sellerId !== actor.id &&
+              !state.payments.some((p) => p.orderId === order.id && p.cashierId === actor.id) &&
+              order.cashierId !== actor.id),
           'No puedes aprobar la anulación de tu propia venta.',
           'FORBIDDEN',
         );
-        if (p.approve === true) {
+        if (approve) {
           assert(
             order.status === 'void_requested' && !order.voidInventoryRestoredAt,
             'La anulación ya fue procesada.',
@@ -5043,10 +5065,10 @@ function applyCommandCore(
           }
           message = 'Anulación aprobada. Inventario reintegrado y pago revertido en el turno original.';
         } else rejectVoidInventory(order, request);
-        order.status = p.approve === true ? 'voided' : 'paid';
+        order.status = approve ? 'voided' : 'paid';
         order.version++;
         // La venta sigue: si el cierre ya se revisó, lo que falte de esa plata es faltante del turno.
-        if (p.approve !== true) {
+        if (!approve) {
           const shift = state.shifts.find((item) => item.id === order.shiftId);
           const count = state.counts.find(
             (item) => item.id === (shift?.closingReview?.countId ?? shift?.closingCountId),
@@ -5058,25 +5080,26 @@ function applyCommandCore(
               shift,
               count!.cutoffAt ?? count!.at,
               cash,
-              `Anulación rechazada · pedido ${order.number}`,
+              `Anulación ${withdraw ? 'retirada' : 'rechazada'} · pedido ${order.number}`,
               { orderId: order.id },
               request.id,
             );
             if (shortage)
-              message = `Anulación rechazada · Faltante de $${shortage.toLocaleString('es-CO')} en Pérdidas y recuperaciones.`;
+              message = `Anulación ${withdraw ? 'retirada' : 'rechazada'} · Faltante de $${shortage.toLocaleString('es-CO')} en Pérdidas y recuperaciones.`;
           }
         }
       }
       if (request.reportedLoss) {
-        assert(request.by !== actor.id, 'Otro administrador debe aprobar tu reporte.', 'FORBIDDEN');
-        if (p.approve === true)
+        if (!withdraw)
+          assert(request.by !== actor.id, 'Otro administrador debe aprobar tu reporte.', 'FORBIDDEN');
+        if (approve)
           for (const [article, n] of Object.entries(request.reportedLoss.components))
             movement(article, -n, 'reported_loss', request.id, article, receivedAt);
-      } else if (request.type === 'damage' && p.approve === true)
+      } else if (request.type === 'damage' && approve)
         movement(request.article!, -request.quantity!, 'approved_damage', request.id);
       if (request.type === 'damage') {
         const count = explainingCount(state, request);
-        if (p.approve !== true && count) {
+        if (!approve && count) {
           // Un conteo ya lo dio por explicado: el inventario todavía lo incluía, así que baja lo
           // reportado, y pasa a merma del turno que lo reportó solo lo que de verdad falta.
           for (const [article, n] of Object.entries(count.explainedDamage![request.id]))
@@ -5109,7 +5132,7 @@ function applyCommandCore(
         const shift = state.shifts.find((item) => item.id === request.referenceId);
         const closing = shift && state.counts.find((item) => item.id === shift.closingCountId);
         if (
-          p.approve === true &&
+          approve &&
           !count &&
           closing &&
           shift.v4EmployeeAdjusted &&
@@ -5122,9 +5145,9 @@ function applyCommandCore(
       if (request.type === 'courtesy_excess')
         assert(request.by !== actor.id, 'Otra persona debe autorizar el exceso de cortesías.');
       if (request.type === 'sync') {
-        request.resolutionAction = p.approve === true ? 'linked' : 'discard';
+        request.resolutionAction = approve ? 'linked' : 'discard';
         request.resolutionNotes = text(p.resolutionNotes, 'Explicación de la conciliación', 1500);
-        if (p.approve === true) {
+        if (approve) {
           const target = id(p.resolutionId, 'Registro sustituto');
           const source = request.originalCommand;
           assert(
@@ -5134,9 +5157,13 @@ function applyCommandCore(
           request.resolutionId = target;
         }
       }
-      request.status = p.approve === true ? 'approved' : 'rejected';
+      request.status = approve ? 'approved' : 'rejected';
       request.reviewedBy = actor.id;
       request.reviewedAt = receivedAt;
+      if (withdraw) {
+        request.withdrawnAt = receivedAt;
+        request.resolutionNotes = WITHDRAWN_NOTE;
+      }
       ref = request.id;
       break;
     }
