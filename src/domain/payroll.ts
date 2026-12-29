@@ -1,5 +1,19 @@
 import { addDays, businessDay, periodStart, rangeError } from './business-date.ts';
 import { assert, eventId, id, money } from './engine.ts';
+import {
+  assignColors,
+  ownWeeks,
+  publishedDay,
+  publishedWeek,
+  readTemplate,
+  readWeek,
+  shiftTemplate,
+  weekChanges,
+  weekNeighbors,
+  type OwnWeek,
+  type PayrollWeek,
+  type ShiftTemplate,
+} from './payroll-plan.ts';
 import { profitSource } from './profit-distributions.ts';
 import type { Actor, Command, Expense, Profile, State } from './types.ts';
 
@@ -83,10 +97,16 @@ export interface Payroll {
   schedule: ScheduleDay[];
   scheduleHistory: ScheduleDay[];
   liquidations: PayrollLiquidation[];
+  /** Horario y valor de cada turno; sin configurar, la noche usa `rates`. */
+  template?: ShiftTemplate;
+  /** Semanas publicadas por turnos. Reemplazan a `schedule` en sus fechas. */
+  weeks?: PayrollWeek[];
+  colors?: Record<string, string>;
 }
 export interface OwnPayrollSchedule {
   personId: string;
   days: Pick<ScheduleDay, 'date' | 'scheduled' | 'changed'>[];
+  weeks?: OwnWeek[];
 }
 
 export function payrollData(state: State): Payroll {
@@ -163,13 +183,35 @@ function unavailableDays(state: State, exceptLiquidation?: string, exceptExpense
   return keys;
 }
 
+/** Días programados por persona: los de semanas publicadas por turnos y, en las demás fechas, los antiguos. */
+function scheduledDays(payroll: Payroll) {
+  const days = new Map<string, { personId: string; date: string; amount: number }>();
+  for (const day of payroll.schedule)
+    if (day.scheduled && !publishedWeek(payroll, periodStart(day.date, 'week')))
+      days.set(payrollKey(day.personId, day.date), {
+        personId: day.personId,
+        date: day.date,
+        amount: day.defaultAmount,
+      });
+  for (const week of payroll.weeks ?? [])
+    for (const day of week.days)
+      for (const shift of day.shifts) {
+        const key = payrollKey(shift.personId, day.date);
+        const current = days.get(key);
+        days.set(key, {
+          personId: shift.personId,
+          date: day.date,
+          amount: (current?.amount ?? 0) + shift.amount,
+        });
+      }
+  return [...days.values()];
+}
+
 export function payrollProposal(state: State, today: string) {
   const to = addDays(today, -1);
   const unavailable = unavailableDays(state);
-  const pending = payrollData(state)
-    .schedule.filter(
-      (day) => day.scheduled && day.date <= to && !unavailable.has(payrollKey(day.personId, day.date)),
-    )
+  const pending = scheduledDays(payrollData(state))
+    .filter((day) => day.date <= to && !unavailable.has(payrollKey(day.personId, day.date)))
     .map((day) => day.date)
     .sort();
   return { from: pending[0] ?? periodStart(to, 'week'), to };
@@ -184,15 +226,12 @@ export function scheduledPayrollLines(
 ) {
   const unavailable = unavailableDays(state, liquidationId);
   const people = new Map(payrollPeople(state, profiles).map(({ id, name }) => [id, name]));
-  return payrollData(state).schedule.flatMap((day): PayrollLine[] => {
-    const name = people.get(day.personId);
-    if (
-      !name ||
-      !day.scheduled ||
-      day.date < from ||
-      day.date > to ||
-      unavailable.has(payrollKey(day.personId, day.date))
-    )
+  const payroll = payrollData(state);
+  return scheduledDays(payroll).flatMap((day): PayrollLine[] => {
+    const name =
+      people.get(day.personId) ??
+      publishedDay(payroll, day.date)?.shifts.find((shift) => shift.personId === day.personId)?.name;
+    if (!name || day.date < from || day.date > to || unavailable.has(payrollKey(day.personId, day.date)))
       return [];
     return [
       {
@@ -200,22 +239,24 @@ export function scheduledPayrollLines(
         name,
         date: day.date,
         worked: true,
-        amount: day.defaultAmount,
-        defaultAmount: day.defaultAmount,
+        amount: day.amount,
+        defaultAmount: day.amount,
         note: '',
       },
     ];
   });
 }
 
-export function ownPayrollSchedule(state: State, actorId: string): OwnPayrollSchedule {
+export function ownPayrollSchedule(state: State, actorId: string, at?: string): OwnPayrollSchedule {
   const own = state.ownPayrollSchedule;
   if (!state.settings[0].payroll && own?.personId === actorId) return own;
+  const payroll = payrollData(state);
   return {
     personId: actorId,
-    days: payrollData(state)
-      .schedule.filter((day) => day.personId === actorId)
+    days: payroll.schedule
+      .filter((day) => day.personId === actorId)
       .map(({ date, scheduled, changed }) => ({ date, scheduled, changed })),
+    weeks: ownWeeks(payroll, actorId, businessDay(at)),
   };
 }
 
@@ -309,6 +350,46 @@ export function applyPayroll(
     return { ref: state.settings[0].id, message: 'Valores de nómina guardados.' };
   }
 
+  if (p.action === 'template') {
+    payroll.template = readTemplate(p.template);
+    payroll.rates = payroll.template.night.map((slot) => slot.amount);
+    return { ref: state.settings[0].id, message: 'Horarios y valores guardados.' };
+  }
+
+  if (p.action === 'publish_week') {
+    const week = payrollDate(p.week);
+    assert(periodStart(week, 'week') === week, 'Selecciona el lunes de la semana.');
+    const previous = publishedWeek(payroll, week);
+    assert(
+      p.version === (previous?.version ?? 0),
+      'Otro administrador publicó esta semana. Recarga para ver sus cambios.',
+    );
+    const days = readWeek(
+      p.days,
+      week,
+      people,
+      shiftTemplate(payroll),
+      previous,
+      weekNeighbors(payroll, week),
+    );
+    const entry: PayrollWeek = {
+      week,
+      days,
+      version: (previous?.version ?? 0) + 1,
+      publishedAt: at,
+      publishedBy: actor.id,
+      changed: weekChanges(previous?.days, days),
+    };
+    payroll.weeks = [...(payroll.weeks ?? []).filter((item) => item.week !== week), entry].toSorted((a, b) =>
+      a.week.localeCompare(b.week),
+    );
+    payroll.colors = assignColors(
+      payroll.colors ?? {},
+      days.flatMap((day) => day.shifts.map((shift) => shift.personId)),
+    );
+    return { ref: state.settings[0].id, message: 'Semana publicada. Cada persona ya ve su horario.' };
+  }
+
   if (p.action === 'person') {
     const personId = p.personId === undefined ? eventId(command, 'payroll-person') : id(p.personId);
     const external = payroll.people.find((person) => person.id === personId);
@@ -379,9 +460,7 @@ export function applyPayroll(
     if (submit) assert(source, 'Selecciona una cuenta o la caja del turno activo.');
     assert(Array.isArray(p.lines), 'Revisa los días de la liquidación.');
     const unavailable = unavailableDays(state, entry?.id);
-    const assigned = new Map(
-      payroll.schedule.filter((day) => day.scheduled).map((day) => [payrollKey(day.personId, day.date), day]),
-    );
+    const assigned = new Map(scheduledDays(payroll).map((day) => [payrollKey(day.personId, day.date), day]));
     const previous = new Map(entry?.lines.map((day) => [payrollKey(day.personId, day.date), day]));
     const seen = new Set<string>();
     const lines = p.lines.map((raw): PayrollLine => {
@@ -399,7 +478,7 @@ export function applyPayroll(
         raw,
         from,
         to,
-        old?.defaultAmount ?? assigned.get(key)?.defaultAmount ?? payrollRate(state, date),
+        old?.defaultAmount ?? assigned.get(key)?.amount ?? payrollRate(state, date),
         submit,
       );
       if (submit && day.worked) assert(!unavailable.has(key), 'Uno de los días ya está en otro pago.');

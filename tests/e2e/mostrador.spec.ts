@@ -257,31 +257,100 @@ test('la caja avisa cuando se acaban los vasos y registra un paquete en un toque
   expect(after.state.stock).toEqual([]);
 });
 
-test('Nómina programa dos personas y Mi horario solo muestra los días propios', async ({ page, browser }) => {
+async function publishMonday(page: Page) {
+  const days = page.locator('.plan-day');
+  await expect(days).toHaveCount(7);
+  await days.first().click();
+  const editor = page.locator('.plan-editor');
+  await editor.getByRole('button', { name: '+ Turno de mañana' }).click();
+  await editor.getByRole('button', { name: '+ Turno de noche' }).click();
+  await editor.getByLabel('Quién').nth(0).selectOption(ids.cashier);
+  await editor.getByLabel('Quién').nth(1).selectOption(ids.support);
+  await expect(page.locator('.plan-bar')).toHaveCount(2);
+  for (let index = 1; index < 7; index++) {
+    await days.nth(index).click();
+    await editor.getByLabel('No se abre este día').check();
+  }
+  await expect(page.getByText('Todo asignado y cubierto.')).toBeVisible();
+  await expect(page.locator('.plan-total')).toContainText(/90[.\s]000/);
+  await page.getByRole('button', { name: 'Publicar semana' }).click();
+  await expect(page.locator('.plan-week-title')).toContainText('Publicada');
+}
+
+test('Nómina publica la semana por turnos y Mi horario muestra solo lo propio, sin valores', async ({
+  page,
+  browser,
+}) => {
   await enter(page, true);
   await nav(page, 'Nómina');
-  await expect(page.getByRole('heading', { name: 'Programación semanal' })).toBeVisible();
-  const day = page.locator('.request-card').first();
-  await day.getByLabel('Agregar persona').selectOption(ids.cashier);
-  await expect(day).toContainText('Caja de prueba');
-  await day.getByLabel('Agregar persona').selectOption(ids.support);
-  await expect(day).toContainText('Apoyo de prueba');
-  await page.getByRole('button', { name: 'Siguiente semana' }).click();
-  await page.getByRole('button', { name: 'Copiar la semana anterior' }).click();
-  await expect(day).toContainText('Caja de prueba');
-  await expect(day).toContainText('Apoyo de prueba');
+  await publishMonday(page);
+  await page.getByRole('button', { name: 'Cartel para el grupo' }).click();
+  await expect(page.getByRole('img', { name: 'Cartel con los turnos de la semana' })).toBeVisible();
+  await page.getByRole('dialog').getByRole('button', { name: 'Cerrar', exact: true }).click();
+
+  // Subir la tarifa no cambia lo que ya se publicó.
+  await page.getByRole('main').getByRole('button', { name: 'Configuración', exact: true }).click();
+  await page.getByLabel('Valor · Mañana del lunes').fill('45000');
+  await page.getByRole('button', { name: 'Guardar horarios y valores' }).click();
+  await expect(page.getByText('Horarios y valores guardados.')).toBeVisible();
+  await page.getByRole('main').getByRole('button', { name: 'Programación', exact: true }).click();
+  await page.getByRole('button', { name: 'Semana anterior', exact: true }).click();
+  await expect(page.locator('.plan-week-title')).toContainText('Publicada');
+  await expect(page.locator('.plan-total')).toContainText(/90[.\s]000/);
 
   const staff = await browser.newPage({ viewport: page.viewportSize() ?? undefined });
   try {
     await enter(staff);
     await nav(staff, 'Mi horario');
     const current = staff.locator('main');
-    await expect(current.getByRole('listitem').filter({ hasText: 'Programado' })).toHaveCount(2);
-    await expect(current).not.toContainText('Apoyo de prueba');
-    await expect(current).not.toContainText(/60[.\s]000|80[.\s]000/);
+    await expect(current.locator('.my-shifts li')).toHaveCount(1);
+    await expect(current.locator('.my-shifts')).toContainText('Mañana · 1 – 5 pm');
+    await expect(current.locator('.my-shifts')).toContainText('Te recibe Apoyo de prueba a las 4:30 pm');
+    await expect(current).not.toContainText(/30[.\s]000|60[.\s]000|80[.\s]000/);
   } finally {
     await staff.close();
   }
+});
+
+test('Nómina no deja que un borrador viejo pise lo que publicó otro administrador', async ({
+  page,
+  browser,
+}) => {
+  await enter(page, true);
+  await nav(page, 'Nómina');
+  await publishMonday(page);
+  const days = page.locator('.plan-day');
+  const editor = page.locator('.plan-editor');
+  const reason = editor.getByLabel('Motivo en el cartel (opcional)');
+  await days.first().click();
+  await reason.fill('Cumpleaños');
+  await expect(page.locator('.plan-week-title')).toContainText('1 día con cambios');
+
+  const second = await browser.newPage({ viewport: page.viewportSize() ?? undefined });
+  try {
+    await enter(second, true);
+    await nav(second, 'Nómina');
+    await second.getByRole('button', { name: 'Semana anterior', exact: true }).click();
+    await second.locator('.plan-day').first().click();
+    await second.locator('.plan-editor').getByLabel('Motivo en el cartel (opcional)').fill('Fiesta');
+    await second.getByRole('button', { name: 'Publicar semana' }).click();
+    await expect(second.getByText('Semana publicada. Cada persona ya ve su horario.')).toBeVisible();
+  } finally {
+    await second.close();
+  }
+
+  await page.reload();
+  await nav(page, 'Nómina');
+  await page.getByRole('button', { name: 'Semana anterior', exact: true }).click();
+  const notice = page.getByText('Otro administrador publicó esta semana');
+  await expect(notice).toBeVisible();
+  await days.nth(2).click();
+  await reason.fill('Reunión');
+  await expect(notice).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Publicar semana' })).toBeDisabled();
+  await page.getByRole('button', { name: 'Descartar mis cambios' }).click();
+  await expect(notice).toBeHidden();
+  await expect(days.first()).toContainText('Fiesta');
 });
 
 test('el encargado registra aperturas y solo ve las del turno, sin saldos ni diferencias', async ({
