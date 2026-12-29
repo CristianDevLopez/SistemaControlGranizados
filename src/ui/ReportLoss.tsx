@@ -118,7 +118,16 @@ export function ReportLoss({ onClose }: { onClose: () => void }) {
       required: true,
       options: state.sizes.filter((s) => s.active).map((s) => ({ value: s.id, label: s.name })),
     });
-  if (kind === 'served') fields.push({ name: 'withCandy', label: 'Tenía dulces', type: 'checkbox' });
+  if (kind === 'served')
+    fields.push(
+      { name: 'withCandy', label: 'Tenía dulces', type: 'checkbox' },
+      {
+        name: 'keptCup',
+        label: 'Se conservó el vaso',
+        type: 'checkbox',
+        hint: 'Se botó el líquido (y los dulces) y se volvió a servir en el mismo vaso: solo se pierde lo que se botó.',
+      },
+    );
   if (kind === 'open_bag')
     fields.push({
       name: 'fraction',
