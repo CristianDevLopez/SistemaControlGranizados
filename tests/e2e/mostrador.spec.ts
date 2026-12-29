@@ -312,6 +312,72 @@ test('Nómina publica la semana por turnos y Mi horario muestra solo lo propio, 
   }
 });
 
+test('Nómina liquida la semana con las aperturas de caja, otro administrador la paga y la caja ve su pago', async ({
+  page,
+  browser,
+  request,
+}) => {
+  await request.post('http://127.0.0.1:5180/reset', { data: { payrollWeek: true } });
+  await enter(page, true);
+  await nav(page, 'Nómina');
+  await page.getByRole('main').getByRole('button', { name: 'Liquidación', exact: true }).click();
+  const week = page.locator('.pay-main');
+  await expect(week.getByText('Por liquidar', { exact: true })).toBeVisible();
+  const caja = week.getByRole('table', { name: 'Días de Caja de prueba' });
+  await expect(caja.getByRole('row').filter({ hasText: 'Lo cubrió Administrador de prueba' })).toBeVisible();
+  await expect(caja.getByRole('row').filter({ hasText: 'Extra' })).toContainText('No estaba programado');
+  await expect(week.getByRole('table', { name: 'Días de Apoyo de prueba' })).toContainText(
+    'No abre caja: se toma lo programado',
+  );
+  await expect(week.locator('.pay-kpi').first()).toContainText(/430[.\s]000/);
+
+  // Sin las notas donde no coincide no se puede enviar.
+  await page.getByLabel('Se paga desde').selectOption(ids.location);
+  const send = page.getByRole('button', { name: 'Enviar para aprobación' });
+  await expect(page.getByText('Faltan 2 notas')).toBeVisible();
+  await expect(send).toBeDisabled();
+  const missing = week.locator('.pay-note input.missing');
+  await missing.first().fill('La cubrió el administrador');
+  await missing.first().fill('Abrió en la mañana para recibir el pedido');
+  await expect(page.getByText('Lista para enviar. La aprueba otro administrador.')).toBeVisible();
+  await send.click();
+  await expect(week.locator('.pay-steps [aria-current="step"]')).toHaveText('Por aprobar');
+  await expect(page.getByText('Tú la armaste: la aprueba otro administrador.')).toBeVisible();
+
+  const reviewer = await browser.newPage({ viewport: page.viewportSize() ?? undefined });
+  try {
+    await reviewer.goto('/');
+    await reviewer.getByRole('button', { name: 'Administrador', exact: true }).click();
+    await reviewer.getByLabel('Correo electrónico').fill('other@test.invalid');
+    await reviewer.getByLabel('Contraseña', { exact: true }).fill('test-password-only');
+    await reviewer.getByRole('button', { name: 'Continuar', exact: true }).click();
+    await expect(reviewer.getByRole('heading', { name: 'Hagamos un gran día.' })).toBeVisible();
+    await nav(reviewer, 'Nómina');
+    await reviewer.getByRole('main').getByRole('button', { name: 'Liquidación', exact: true }).click();
+    await reviewer.getByRole('button', { name: 'Aprobar y registrar pago' }).click();
+    const paid = reviewer.locator('.pay-paid');
+    await expect(paid).toContainText(/Caja de prueba · \$\s?280[.\s]000/);
+    await expect(paid).toContainText(/Apoyo de prueba · \$\s?150[.\s]000/);
+    await expect(reviewer.locator('.pay-summary')).toContainText(/Total: \$\s?430[.\s]000/);
+  } finally {
+    await reviewer.close();
+  }
+
+  const staff = await browser.newPage({ viewport: page.viewportSize() ?? undefined });
+  try {
+    await enter(staff);
+    await nav(staff, 'Mi horario');
+    const payments = staff.locator('.my-payments > li');
+    await expect(payments).toHaveCount(1);
+    await expect(payments).toContainText(/280[.\s]000/);
+    await payments.locator('summary').click();
+    await expect(payments).toContainText('Abrió en la mañana para recibir el pedido');
+    await expect(staff.locator('main')).not.toContainText(/150[.\s]000/);
+  } finally {
+    await staff.close();
+  }
+});
+
 test('Nómina no deja que un borrador viejo pise lo que publicó otro administrador', async ({
   page,
   browser,
