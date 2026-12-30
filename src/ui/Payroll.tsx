@@ -1,18 +1,10 @@
 import { useState } from 'react';
-import { addDays, businessDay, periodStart, rangeError } from '../domain/business-date.ts';
+import { addDays, businessDay, periodStart } from '../domain/business-date.ts';
 import {
   ownPayrollSchedule,
   payrollData,
-  payrollLineTotal,
   payrollPeople,
-  payrollProposal,
-  payrollRate,
-  payrollReviewAllowed,
-  scheduledPayrollLines,
-  validatePayroll,
-  type PayrollDay,
-  type PayrollLine,
-  type PayrollLiquidation,
+  type OwnPayrollSchedule,
 } from '../domain/payroll.ts';
 import {
   dayName,
@@ -24,15 +16,13 @@ import {
   type OwnWeek,
   type ShiftTemplate,
 } from '../domain/payroll-plan.ts';
-import { profitSource } from '../domain/profit-distributions.ts';
-import { csv, downloadFile } from '../lib/export.ts';
-import { payrollExportRows, payrollReceipt } from '../lib/payroll-files.ts';
 import { useApp } from '../lib/store.tsx';
-import type { Expense } from '../domain/types.ts';
-import { Badge, date, Empty, Modal, money, MoneyInput, Panel } from './components.tsx';
-import { ExpenseCorrectionActions } from './ExpenseCorrections.tsx';
+import { Badge, Empty, money, MoneyInput, Panel } from './components.tsx';
+import { dateLabel, ErrorMessage, PayrollLiquidations, usePayrollActions } from './PayrollLiquidation.tsx';
 import { PayrollPlanner, weekTitle } from './PayrollPlanner.tsx';
 import { SchedulePoster } from './SchedulePoster.tsx';
+
+export { PayrollApproval } from './PayrollLiquidation.tsx';
 
 const dayFormat = new Intl.DateTimeFormat('es-CO', {
   timeZone: 'UTC',
@@ -41,53 +31,6 @@ const dayFormat = new Intl.DateTimeFormat('es-CO', {
   day: 'numeric',
 });
 const dayLabel = (value: string) => dayFormat.format(new Date(value + 'T12:00:00Z'));
-
-function groupLines(lines: PayrollLine[]) {
-  const groups = new Map<string, PayrollLine[]>();
-  for (const line of lines) {
-    const group = groups.get(line.personId);
-    if (group) group.push(line);
-    else groups.set(line.personId, [line]);
-  }
-  return groups;
-}
-
-function usePayrollActions() {
-  const app = useApp();
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-  const act = async (action: string, payload: Record<string, unknown>, done?: () => void) => {
-    setBusy(true);
-    setError('');
-    try {
-      const { actor, state, profiles, serverAt } = app.data!;
-      const input = { action, ...payload };
-      validatePayroll(
-        state,
-        input,
-        { ...actor, online: app.online },
-        serverAt ?? new Date().toISOString(),
-        profiles,
-      );
-      const result = await app.run('payroll', input, { onlineOnly: true });
-      app.toast(result.message);
-      done?.();
-    } catch (issue) {
-      setError((issue as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  };
-  return { act, disabled: busy || !app.online, error };
-}
-
-function ErrorMessage({ error }: { error: string }) {
-  return error ? (
-    <p className="form-error" role="alert">
-      {error}
-    </p>
-  ) : null;
-}
 
 function OwnWeekPanel({
   plan,
@@ -215,7 +158,47 @@ export function MySchedule() {
           </Panel>
         );
       })}
+      <OwnPayments payments={own.payments ?? []} />
     </div>
+  );
+}
+
+/** Pagos de la propia persona: solo lo suyo, con el detalle de cada día. */
+function OwnPayments({ payments }: { payments: NonNullable<OwnPayrollSchedule['payments']> }) {
+  return (
+    <Panel title="Mis pagos">
+      {payments.length ? (
+        <ul className="my-payments">
+          {payments.map((payment) => (
+            <li key={payment.liquidationId + payment.paidOn}>
+              <details>
+                <summary>
+                  <span>
+                    <strong>{weekTitle(payment.from)}</strong>
+                    <small>Pagado el {dateLabel(payment.paidOn)}</small>
+                  </span>
+                  <strong>{money(payment.total)}</strong>
+                </summary>
+                <ul>
+                  {payment.days.map((day) => (
+                    <li key={day.date}>
+                      <span>{dateLabel(day.date)}</span>
+                      <span>{money(day.amount)}</span>
+                      {day.note && <small>{day.note}</small>}
+                    </li>
+                  ))}
+                </ul>
+              </details>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <Empty
+          title="Todavía no hay pagos"
+          description="Te salen aquí cuando un administrador aprueba la nómina."
+        />
+      )}
+    </Panel>
   );
 }
 
@@ -380,416 +363,20 @@ function PayrollSettings() {
   );
 }
 
-type EditDay = Pick<PayrollDay, 'worked' | 'amount' | 'note'>;
-function PayDayInputs({ line, onChange }: { line: PayrollDay; onChange: (value: Partial<EditDay>) => void }) {
-  return (
-    <>
-      <td>
-        <label>
-          <input
-            type="checkbox"
-            checked={line.worked}
-            onChange={(event) => onChange({ worked: event.target.checked })}
-          />{' '}
-          Trabajó
-        </label>
-      </td>
-      <td>
-        <MoneyInput
-          ariaLabel={'Valor del ' + line.date}
-          amount={line.amount}
-          onChange={(_text, amount) => onChange({ amount: amount ?? 0 })}
-        />
-        {line.worked && line.amount !== line.defaultAmount && (
-          <small>Sugerido {money(line.defaultAmount)}</small>
-        )}
-      </td>
-      <td>
-        <input
-          aria-label={'Nota del ' + line.date}
-          value={line.note}
-          maxLength={300}
-          onChange={(event) => onChange({ note: event.target.value })}
-        />
-      </td>
-    </>
-  );
-}
-
-function LiquidationEditor({ entry, close }: { entry?: PayrollLiquidation; close: () => void }) {
-  const { state, profiles, serverAt } = useApp().data!;
-  const { act, disabled, error } = usePayrollActions();
-  const today = businessDay(serverAt);
-  const yesterday = addDays(today, -1);
-  const [range, setRange] = useState(() => entry ?? payrollProposal(state, today));
-  const [source, setSource] = useState(entry?.source ?? '');
-  const [lines, setLines] = useState(
-    () => entry?.lines ?? scheduledPayrollLines(state, profiles, range.from, range.to),
-  );
-  const [extraPerson, setExtraPerson] = useState('');
-  const [extraDate, setExtraDate] = useState(range.from);
-  const people = payrollPeople(state, profiles).filter((person) => person.active);
-  const rangeIssue =
-    rangeError(range) || (range.to > yesterday ? 'La liquidación puede incluir días hasta ayer.' : '');
-  const total = payrollLineTotal(lines);
-  const noNote = lines.some((line) => line.worked && line.amount !== line.defaultAmount && !line.note.trim());
-  const invalidAmount = lines.some((line) => line.worked && !line.amount);
-  const active = state.shifts.find((shift) => shift.status === 'open');
-  const sources = [...state.locations.map(({ id }) => id), ...(active ? ['cash:' + active.id] : [])].flatMap(
-    (id) => profitSource(state, id) ?? [],
-  );
-  const groups = groupLines(lines);
-  const setDate = (key: 'from' | 'to', value: string) => {
-    const next = { ...range, [key]: value };
-    setRange(next);
-    if (rangeError(next)) return;
-    setLines((existing) => {
-      const keep = existing.filter((day) => day.date >= next.from && day.date <= next.to);
-      return [
-        ...keep,
-        ...scheduledPayrollLines(state, profiles, next.from, next.to, entry?.id).filter(
-          (day) => !keep.some((line) => line.date === day.date && line.personId === day.personId),
-        ),
-      ];
-    });
-  };
-  const save = (submit: boolean) =>
-    void act(
-      submit ? 'submit' : 'save',
-      {
-        from: range.from,
-        to: range.to,
-        source,
-        lines,
-        liquidationId: entry?.id,
-        version: entry?.version,
-      },
-      close,
-    );
-  const add = () => {
-    const person = people.find(({ id }) => id === extraPerson);
-    if (
-      !person ||
-      !extraDate ||
-      extraDate < range.from ||
-      extraDate > range.to ||
-      lines.some((line) => line.personId === extraPerson && line.date === extraDate)
-    )
-      return;
-    const amount = payrollRate(state, extraDate);
-    setLines([
-      ...lines,
-      {
-        personId: person.id,
-        name: person.name,
-        date: extraDate,
-        amount,
-        defaultAmount: amount,
-        worked: true,
-        note: '',
-      },
-    ]);
-  };
-  return (
-    <Modal title="Liquidar nómina" onClose={close}>
-      <div className="fields-form">
-        <div className="form-grid">
-          <label className="field">
-            Desde{' '}
-            <input
-              type="date"
-              value={range.from}
-              max={yesterday}
-              onChange={(event) => setDate('from', event.target.value)}
-            />
-          </label>
-          <label className="field">
-            Hasta{' '}
-            <input
-              type="date"
-              value={range.to}
-              max={yesterday}
-              onChange={(event) => setDate('to', event.target.value)}
-            />
-          </label>
-        </div>
-        {entry?.rejections.at(-1) && (
-          <p className="notice warning">Devuelta a borrador · {entry.rejections.at(-1)!.reason}</p>
-        )}
-        {[...groups].map(([personId, rows]) => (
-          <section key={personId}>
-            <h3>
-              {rows[0].name} · {money(payrollLineTotal(rows))}
-            </h3>
-            <div className="table-wrap">
-              <table>
-                <thead>
-                  <tr>
-                    <th>Día</th>
-                    <th>Asistencia</th>
-                    <th>Valor</th>
-                    <th>Nota</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {rows
-                    .toSorted((a, b) => a.date.localeCompare(b.date))
-                    .map((line) => (
-                      <tr key={line.date}>
-                        <td>{dayLabel(line.date)}</td>
-                        <PayDayInputs
-                          line={line}
-                          onChange={(change) =>
-                            setLines(lines.map((row) => (row === line ? { ...row, ...change } : row)))
-                          }
-                        />
-                      </tr>
-                    ))}
-                </tbody>
-              </table>
-            </div>
-          </section>
-        ))}
-        <div className="form-grid">
-          <label className="field">
-            Persona que trabajó
-            <select value={extraPerson} onChange={(event) => setExtraPerson(event.target.value)}>
-              <option value="">Selecciona una persona</option>
-              {people.map((person) => (
-                <option key={person.id} value={person.id}>
-                  {person.name}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="field">
-            Día trabajado
-            <input
-              type="date"
-              value={extraDate}
-              min={range.from}
-              max={range.to}
-              onChange={(event) => setExtraDate(event.target.value)}
-            />
-          </label>
-          <button
-            className="button secondary"
-            disabled={
-              !extraPerson ||
-              !extraDate ||
-              extraDate < range.from ||
-              extraDate > range.to ||
-              !!rangeIssue ||
-              lines.some((line) => line.personId === extraPerson && line.date === extraDate)
-            }
-            onClick={add}
-          >
-            Agregar día
-          </button>
-        </div>
-        <label className="field">
-          Origen del pago
-          <select value={source} onChange={(event) => setSource(event.target.value)}>
-            <option value="">Selecciona una cuenta o caja</option>
-            {sources.map((item) => (
-              <option key={item.id} value={item.id}>
-                {item.name}
-              </option>
-            ))}
-            {source && !sources.some(({ id }) => id === source) && (
-              <option value={source}>Origen ya no disponible</option>
-            )}
-          </select>
-        </label>
-        <p>
-          <strong>Total de la liquidación · {money(total)}</strong>
-        </p>
-        <ErrorMessage
-          error={
-            error ||
-            rangeIssue ||
-            (invalidAmount
-              ? 'Ingresa un valor para cada día trabajado.'
-              : noNote
-                ? 'Escribe una nota por cada valor distinto al sugerido.'
-                : '')
-          }
-        />
-        <div className="button-row">
-          <button
-            className="button secondary"
-            disabled={disabled || !!rangeIssue}
-            onClick={() => save(false)}
-          >
-            Guardar borrador
-          </button>
-          <button
-            className="button primary"
-            disabled={
-              disabled ||
-              !!rangeIssue ||
-              noNote ||
-              invalidAmount ||
-              !total ||
-              !sources.some(({ id }) => id === source)
-            }
-            onClick={() => save(true)}
-          >
-            Enviar para aprobación
-          </button>
-        </div>
-      </div>
-    </Modal>
-  );
-}
-
-export function PayrollApproval({ liquidation }: { liquidation: PayrollLiquidation }) {
-  const { actor, state, profiles } = useApp().data!;
-  const { act, disabled, error } = usePayrollActions();
-  const [rejecting, setRejecting] = useState(false);
-  const [reason, setReason] = useState('');
-  const allowed = actor.role === 'admin' && payrollReviewAllowed(state, liquidation, actor.id);
-  const sourceName = liquidation.source.startsWith('cash:')
-    ? 'Caja del turno'
-    : (state.locations.find((item) => item.id === liquidation.source)?.name ?? 'Cuenta');
-  return (
-    <article className="request-card">
-      <h3>
-        Nómina · {liquidation.from} al {liquidation.to}
-      </h3>
-      <p>
-        {money(payrollLineTotal(liquidation.lines))} · {sourceName}
-      </p>
-      <p>La aprobación registra el pago completo desde el origen elegido.</p>
-      <p>
-        Envió {profiles.find((person) => person.id === liquidation.by)?.name ?? 'Administrador'} ·{' '}
-        {date(liquidation.submittedAt)}
-      </p>
-      <details>
-        <summary>Revisar días y valores</summary>
-        {[...groupLines(liquidation.lines)].map(([id, lines]) => (
-          <div key={id}>
-            <h4>
-              {lines[0].name} · {money(payrollLineTotal(lines))}
-            </h4>
-            <ul>
-              {lines
-                .toSorted((a, b) => a.date.localeCompare(b.date))
-                .map((line) => (
-                  <li key={line.date}>
-                    {dayLabel(line.date)} · {line.worked ? money(line.amount) : 'No trabajó'}
-                    {line.worked && line.amount !== line.defaultAmount && (
-                      <>
-                        {' '}
-                        <Badge tone="orange">Sugerido {money(line.defaultAmount)}</Badge>
-                      </>
-                    )}
-                    {line.note && ' · ' + line.note}
-                  </li>
-                ))}
-            </ul>
-          </div>
-        ))}
-      </details>
-      {!allowed && <p>Espera la decisión de otro administrador que pueda autorizar el pago.</p>}
-      {actor.role === 'admin' && liquidation.status === 'pending' && liquidation.by !== actor.id && (
-        <div className="fields-form">
-          {rejecting && (
-            <label className="field">
-              Motivo de rechazo
-              <textarea maxLength={1000} value={reason} onChange={(event) => setReason(event.target.value)} />
-            </label>
-          )}
-          <div className="button-row">
-            {allowed && (
-              <button
-                className="button primary"
-                disabled={disabled}
-                onClick={() =>
-                  void act('approve', {
-                    liquidationId: liquidation.id,
-                    version: liquidation.version,
-                  })
-                }
-              >
-                Aprobar y registrar pago
-              </button>
-            )}
-            <button
-              className="button secondary"
-              disabled={disabled || (rejecting && !reason.trim())}
-              onClick={() => {
-                if (rejecting)
-                  void act('reject', { liquidationId: liquidation.id, version: liquidation.version, reason });
-                else setRejecting(true);
-              }}
-            >
-              {rejecting ? 'Devolver a borrador' : 'Rechazar'}
-            </button>
-          </div>
-        </div>
-      )}
-      <ErrorMessage error={error} />
-    </article>
-  );
-}
-
-function Receipt({ expense }: { expense: Expense }) {
-  const [feedback, setFeedback] = useState('');
-  const share = async (send: boolean) => {
-    try {
-      setFeedback('');
-      const file = payrollReceipt(expense);
-      if (send && navigator.canShare?.({ files: [file] })) {
-        await navigator.share({ files: [file], title: 'Comprobante de nómina' });
-      } else {
-        downloadFile(file, file.name, file.type);
-        if (send) setFeedback('Comprobante descargado. Puedes adjuntarlo en un mensaje.');
-      }
-    } catch (problem) {
-      if ((problem as Error).name !== 'AbortError') setFeedback((problem as Error).message);
-    }
-  };
-  return (
-    <>
-      <button className="text-button" onClick={() => void share(true)}>
-        Compartir comprobante
-      </button>
-      <button className="text-button" onClick={() => void share(false)}>
-        Descargar comprobante
-      </button>
-      {feedback && <small role="status">{feedback}</small>}
-    </>
-  );
-}
-
 export function PayrollPage() {
-  const app = useApp();
-  const { state, actor } = app.data!;
-  const [editor, setEditor] = useState<PayrollLiquidation | 'new'>();
+  const { actor } = useApp().data!;
   const [tab, setTab] = useState<'schedule' | 'payments' | 'settings'>('schedule');
   if (actor.role !== 'admin') return null;
-  const entries = payrollData(state).liquidations.toReversed();
-  const exportFile = (file: 'nomina_dias' | 'nomina_liquidaciones') => {
-    const columns =
-      file === 'nomina_dias'
-        ? ['fecha', 'persona', 'valor', 'nota', 'liquidacion']
-        : ['liquidacion', 'desde', 'hasta', 'estado', 'fecha_pago', 'origen', 'total'];
-    downloadFile(csv(payrollExportRows(state)[file], columns), file + '.csv', 'text/csv;charset=utf-8');
-  };
   return (
     <div className="page-stack">
       <div className="page-toolbar">
         <h2>Nómina</h2>
-        <button className="button primary" disabled={!app.online} onClick={() => setEditor('new')}>
-          Liquidar
-        </button>
       </div>
       <div className="button-row">
         {(
           [
             ['schedule', 'Programación'],
-            ['payments', 'Liquidaciones'],
+            ['payments', 'Liquidación'],
             ['settings', 'Configuración'],
           ] as const
         ).map(([key, label]) => (
@@ -810,67 +397,7 @@ export function PayrollPage() {
           <PayrollSettings />
         </>
       )}
-      {tab === 'payments' && (
-        <Panel title="Liquidaciones">
-          <div className="button-row">
-            <button className="button secondary" onClick={() => exportFile('nomina_dias')}>
-              Exportar días liquidados
-            </button>
-            <button className="button secondary" onClick={() => exportFile('nomina_liquidaciones')}>
-              Exportar liquidaciones
-            </button>
-          </div>
-          {!entries.length && <Empty title="Sin liquidaciones todavía" />}
-          {entries.map((entry) =>
-            entry.status === 'pending' ? (
-              <PayrollApproval key={entry.id} liquidation={entry} />
-            ) : (
-              <article key={entry.id} className="request-card">
-                <h3>
-                  {entry.from} al {entry.to} · {entry.status === 'draft' ? 'Borrador' : 'Pagada'}
-                </h3>
-                {entry.status === 'draft' ? (
-                  <>
-                    <p>{money(payrollLineTotal(entry.lines))}</p>
-                    {entry.by === actor.id && (
-                      <button className="text-button" disabled={!app.online} onClick={() => setEditor(entry)}>
-                        Editar borrador
-                      </button>
-                    )}
-                  </>
-                ) : (
-                  <>
-                    <p>Pago registrado el {date(entry.paidAt)}</p>
-                    {state.expenses
-                      .filter((expense) => expense.payroll?.liquidationId === entry.id)
-                      .map((expense) => (
-                        <div key={expense.id}>
-                          <p>
-                            {expense.supplier} ·{' '}
-                            {expense.status === 'approved' ? money(expense.amount) : 'Pago anulado'}
-                          </p>
-                          <div className="button-row">
-                            {expense.status === 'approved' && <Receipt expense={expense} />}
-                            <ExpenseCorrectionActions expense={expense} />
-                          </div>
-                        </div>
-                      ))}
-                  </>
-                )}
-              </article>
-            ),
-          )}
-        </Panel>
-      )}
-      {editor && (
-        <LiquidationEditor
-          entry={editor === 'new' ? undefined : editor}
-          close={() => {
-            setEditor(undefined);
-            setTab('payments');
-          }}
-        />
-      )}
+      {tab === 'payments' && <PayrollLiquidations />}
     </div>
   );
 }

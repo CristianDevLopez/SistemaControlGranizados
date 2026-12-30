@@ -1,6 +1,7 @@
 import { globalArticles } from '../../src/domain/v5-inventory.ts';
 import { operatingDay, cutoffMinutes, cutoffTime } from '../../src/domain/operating-day.ts';
-import { addDays } from '../../src/domain/business-date.ts';
+import { addDays, periodStart } from '../../src/domain/business-date.ts';
+import { weekDates } from '../../src/domain/payroll-plan.ts';
 // Isolated loopback fixture server. This file is never included in a production build.
 import { createServer } from 'node:http';
 import { PgBackend } from './backend.ts';
@@ -37,6 +38,87 @@ async function alignShiftClock(openedAt?: string) {
     },
   ]);
 }
+/**
+ * Semana pasada publicada por turnos con aperturas de caja reales: un turno como se programó,
+ * uno que cubrió un administrador, una apertura sin programar y turnos del apoyo (que no abre caja).
+ */
+async function seedPayrollWeek() {
+  const state = (await backend.load()).state;
+  const settings = state.settings[0];
+  const week = periodStart(addDays(operatingDay(settings, new Date(testNow ?? Date.now())), -7), 'week');
+  const at = (day: number, time: string) =>
+    new Date(addDays(week, day) + 'T' + time + ':00-05:00').toISOString();
+  const shift = (personId: string, kind: 'morning' | 'night', day: number) => {
+    const late = day >= 4;
+    return {
+      personId,
+      name: personId === cashier.id ? cashier.name : support.name,
+      kind,
+      start: kind === 'morning' ? '13:00' : '16:30',
+      end: kind === 'morning' ? '17:00' : late ? '01:30' : '00:30',
+      amount: kind === 'morning' ? 30000 : late ? 80000 : 60000,
+    };
+  };
+  const plan: Record<number, ReturnType<typeof shift>[]> = {
+    0: [shift(cashier.id, 'morning', 0), shift(support.id, 'night', 0)],
+    1: [shift(support.id, 'morning', 1), shift(cashier.id, 'night', 1)],
+    2: [shift(support.id, 'morning', 2), shift(cashier.id, 'night', 2)],
+    4: [shift(cashier.id, 'night', 4)],
+    5: [shift(support.id, 'morning', 5), shift(cashier.id, 'night', 5)],
+  };
+  const payroll = {
+    rates: [60000, 60000, 60000, 60000, 80000, 80000, 80000],
+    people: [],
+    availability: [],
+    schedule: [],
+    scheduleHistory: [],
+    liquidations: [],
+    weeks: [
+      {
+        week,
+        days: weekDates(week).map((date, index) => ({
+          date,
+          closed: !plan[index],
+          reason: index === 3 ? 'Festivo' : '',
+          shifts: plan[index] ?? [],
+        })),
+        version: 1,
+        publishedAt: at(-3, '10:00'),
+        publishedBy: admin.id,
+        changed: [],
+      },
+    ],
+    colors: { [cashier.id]: '#c2255c', [support.id]: '#0f7d76' },
+  };
+  await backend.db.query('update public.settings set data=data||$1', [{ payroll }]);
+  const openings: [string, number, string, string, number][] = [
+    [cashier.id, 0, '12:58', '17:02', 0],
+    [admin.id, 1, '16:35', '00:40', 1],
+    [cashier.id, 2, '16:28', '00:31', 1],
+    [cashier.id, 4, '10:00', '12:00', 0],
+    [cashier.id, 4, '16:30', '01:40', 1],
+    [cashier.id, 5, '16:31', '01:35', 1],
+  ];
+  for (const [personId, day, from, to, nextDay] of openings) {
+    const id = crypto.randomUUID();
+    await backend.db.query('insert into public.shifts(id,data) values($1,$2)', [
+      id,
+      {
+        id,
+        cashierId: personId,
+        deviceId: personId === admin.id ? admin.deviceId : cashier.deviceId,
+        status: 'closed',
+        requestedAt: at(day, from),
+        openedAt: at(day, from),
+        closedAt: at(day + nextDay, to),
+        businessDate: addDays(week, day),
+        base: 0,
+        openingSkipped: false,
+      },
+    ]);
+  }
+}
+
 await alignShiftClock();
 createServer(async (req, res) => {
   try {
@@ -138,6 +220,7 @@ createServer(async (req, res) => {
           shift.id,
         ]);
       }
+      if (options.payrollWeek === true) await seedPayrollWeek();
       for (const expense of options.historicalExpenses ?? [])
         await backend.db.query('insert into public.expenses(id,data) values($1,$2)', [expense.id, expense]);
       if (options.v63 === true) {

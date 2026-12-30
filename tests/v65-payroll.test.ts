@@ -67,6 +67,18 @@ test('el pago sale al aprobar y los costos y exportes siguen los días trabajado
     at: '2026-12-30T16:00:00.000Z',
   });
   state = run(state, { action: 'schedule', date: from, personId: cashier.id, scheduled: true }).state;
+  // El cajero abrió la caja ese día: la liquidación lo propone como programado.
+  state.shifts.push({
+    id: crypto.randomUUID(),
+    cashierId: cashier.id,
+    deviceId: cashier.deviceId,
+    status: 'closed',
+    requestedAt: '2026-12-28T18:00:00.000Z',
+    openedAt: '2026-12-28T18:00:00.000Z',
+    closedAt: '2026-12-29T04:00:00.000Z',
+    base: 0,
+    openingSkipped: false,
+  });
   expect(payrollProposal(state, '2027-01-04')).toEqual({ from, to });
   const submission = { action: 'submit', from, to, source: ids.location, lines };
   expect(() => run(state, { ...submission, lines: [{ ...lines[0], note: '' }] })).toThrow(/nota/);

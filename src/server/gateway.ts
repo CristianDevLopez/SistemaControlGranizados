@@ -686,7 +686,8 @@ export function createGateway(options: GatewayOptions) {
           } else if (
             (command.type === 'profit_distribution' && command.payload.action === 'request') ||
             (command.type === 'payroll' &&
-              ['person', 'schedule', 'copy_week', 'publish_week', 'save', 'submit'].includes(
+              // Al aprobar se recalcula la semana con las aperturas: necesita las mismas personas.
+              ['person', 'schedule', 'copy_week', 'publish_week', 'save', 'submit', 'approve'].includes(
                 String(command.payload.action),
               ))
           ) {
