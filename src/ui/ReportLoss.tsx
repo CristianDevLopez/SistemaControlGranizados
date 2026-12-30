@@ -190,6 +190,8 @@ export function ReportLoss({ onClose }: { onClose: () => void }) {
     options: lossReasons(kind, values.article),
   });
   const otherReason = values.reasonType === 'Otro';
+  // AC-06: la foto es obligatoria; si no hay foto, la nota lo es. La hora aproximada, siempre.
+  const noPhoto = values.noPhoto === true;
   fields.push(
     {
       name: 'day',
@@ -202,18 +204,21 @@ export function ReportLoss({ onClose }: { onClose: () => void }) {
         { value: 'yesterday', label: 'Ayer' },
       ],
     },
-    { name: 'occurredTime', label: 'Hora aproximada (Colombia)', type: 'time', required: true },
+    { name: 'occurredTime', label: 'Hora aproximada de lo sucedido', type: 'time', required: true },
+    ...(noPhoto
+      ? []
+      : [{ name: 'evidenceId', label: 'Foto obligatoria', type: 'photo', required: true } as Field]),
     {
-      name: 'evidenceId',
-      label: (costPreview?.photoRequired ?? actor.role !== 'admin') ? 'Foto obligatoria' : 'Foto (opcional)',
-      type: 'photo',
-      required: costPreview?.photoRequired ?? actor.role !== 'admin',
+      name: 'noPhoto',
+      label: 'No hay foto',
+      type: 'checkbox',
+      hint: 'Si no se pudo tomar la foto, cuéntalo en la nota.',
     },
     {
       name: 'notes',
-      label: otherReason ? 'Nota del motivo' : 'Nota (obligatoria si no hay foto)',
+      label: otherReason ? 'Nota del motivo' : noPhoto ? 'Nota (obligatoria sin foto)' : 'Nota (opcional)',
       type: 'textarea',
-      required: otherReason || !values.evidenceId,
+      required: otherReason || noPhoto,
     },
   );
   return (
@@ -222,7 +227,7 @@ export function ReportLoss({ onClose }: { onClose: () => void }) {
       {costPreview && (
         <p role="status">
           Costo estimado al precio de compra: {money(Math.round(costPreview.estimatedCost))}
-          {costPreview.costMissing ? ' · Hay costos pendientes; se requiere foto.' : ''}
+          {costPreview.costMissing ? ' · Hay costos pendientes.' : ''}
         </p>
       )}
       <FieldsForm
@@ -234,12 +239,11 @@ export function ReportLoss({ onClose }: { onClose: () => void }) {
           setKind(v.kind);
           setMode(v.candyMode ?? 'closed');
         }}
-        onSubmit={async ({ day, ...v }) => {
-          if (actor.role !== 'admin' && app.online && !costPreview)
-            throw new Error('Espera el cálculo del costo antes de enviar.');
+        onSubmit={async ({ day, noPhoto: without, evidenceId, ...v }) => {
           const at = new Date().toISOString();
           const loss = {
             ...v,
+            ...(without ? {} : { evidenceId }),
             quantity: v.quantity ?? 1,
             occurredOn: addDays(businessDay(at), day === 'yesterday' ? -1 : 0),
           };
