@@ -6,7 +6,8 @@ import {
   stampBusinessDates,
 } from './operating-day.ts';
 import { applyProfitDistribution } from './profit-distributions.ts';
-import { applyPayroll, isPayrollCategory } from './payroll.ts';
+import { applyPayroll, isPayrollCategory, payrollData, unscheduledApproval } from './payroll.ts';
+import { scheduledAt } from './payroll-week.ts';
 import { expensePaid, expensePaymentAssignee, expensePaymentPlan } from './expense-payment.ts';
 import { orderSuppliers } from './purchase-plan.ts';
 import {
@@ -71,6 +72,7 @@ import {
 } from './access.ts';
 import { lineTotal, quoteOrder } from './pricing.ts';
 import { orderedFlavors, hasAlcohol, liquidPortions, sameFlavors } from './flavors.ts';
+import { WITHDRAWABLE_REQUESTS, WITHDRAWN_NOTE, withdrawBlock } from './withdraw-request.ts';
 import {
   archivedShiftReview,
   archivedRequest,
@@ -2271,7 +2273,13 @@ function applyCommandCore(
       );
       const adminOpening = actor.role === 'admin' && actor.online;
       const registerOpening = actor.online && !!actor.registerAuthorizedBy && actor.role === 'encargado';
-      const directOpening = adminOpening || registerOpening;
+      // Quien está programado a esta hora (semana publicada) abre sin esperar a un admin. Por cualquier
+      // ruta, si abre su turno programado, el turno es del día programado (también antes del corte).
+      const scheduled = actor.online
+        ? scheduledAt(payrollData(state).weeks, receivedAt).find((item) => item.personId === actor.id)
+        : undefined;
+      const scheduledOnly = !adminOpening && !registerOpening && !!scheduled && actor.role === 'encargado';
+      const directOpening = adminOpening || registerOpening || scheduledOnly;
       if (adminOpening) admin(actor);
       else
         assert(
@@ -2307,12 +2315,16 @@ function applyCommandCore(
         requestedAt: command.at,
         ...(directOpening ? { openedAt: command.at } : {}),
         ...(registerOpening && last?.deviceId === actor.deviceId ? { previousRegisterShiftId: last.id } : {}),
+        ...(scheduled && directOpening
+          ? { scheduledOpening: { date: scheduled.date, plan: scheduled.plan } }
+          : {}),
         blindOpening: { status: 'pending', depth },
         reconcileClosingId,
         base: openingExpectedCash(state) ?? (adminOpening ? money(p.base ?? 0, 'Base', true) : 0),
         openingSkipped: false,
       };
       state.shifts.push(shift);
+      if (!directOpening) message = 'Solicitud enviada. Un administrador debe autorizar el turno.';
       if (directOpening) {
         for (const other of state.shifts)
           if (other.id !== shift.id && other.status === 'requested') {
@@ -2323,6 +2335,11 @@ function applyCommandCore(
         configureOpeningCount(shift, p.openingItems);
         if (registerOpening && shift.blindOpening?.selection) shift.blindOpening.selection.cash = true;
         if (registerOpening) message = 'Turno abierto. Presenta el conteo a ciegas para empezar a cobrar.';
+        if (scheduledOnly)
+          message =
+            'Turno abierto: estás programado (' +
+            scheduled.plan +
+            '). Presenta el conteo para empezar a vender.';
       }
       break;
     }
@@ -2355,6 +2372,23 @@ function applyCommandCore(
       shift.authorizedBy = offline ? actor.offlineAdminId : actor.id;
       shift.openedAt = command.at;
       shift.status = 'open';
+      // Con la semana publicada: si quien abre está programado a esta hora, el turno es del día programado
+      // (también si se autoriza antes del corte). Si no lo está, queda anotado con lo programado en ese
+      // momento: la programación no cambia y, mientras siga igual, la liquidación le paga sin pedir nota.
+      const planned = scheduledAt(payrollData(state).weeks, command.at).find(
+        (item) => item.personId === shift.cashierId,
+      );
+      if (planned) shift.scheduledOpening = { date: planned.date, plan: planned.plan };
+      else {
+        const approval = unscheduledApproval(
+          state,
+          shift.cashierId,
+          shift.authorizedBy!,
+          command.at,
+          access?.profiles ?? [],
+        );
+        if (approval) shift.unscheduledApproval = approval;
+      }
       assignReturnedCash(state, shift);
       if (offline) {
         shift.blindOpening = { ...shift.blindOpening, status: 'authorized' };
@@ -4961,18 +4995,44 @@ function applyCommandCore(
       });
       break;
     }
+    case 'withdraw_request':
     case 'resolve_request': {
-      admin(actor);
+      // Retirar (AC-10) es un rechazo hecho por quien la pidió: sigue el mismo camino.
+      const withdraw = command.type === 'withdraw_request';
+      if (!withdraw) admin(actor);
       const request = required(
         state.requests.find(
           (x) =>
             x.id === p.requestId &&
             x.status === 'pending' &&
-            !['change', 'payment_change', 'shift_explanation'].includes(x.type) &&
+            (withdraw
+              ? WITHDRAWABLE_REQUESTS.includes(x.type)
+              : !['change', 'payment_change', 'shift_explanation'].includes(x.type)) &&
             !archivedRequest(state, x),
         ),
         'Solicitud pendiente',
       );
+      if (withdraw) {
+        // Con conexión siempre, también en el servidor: no depende de que la migración ya esté aplicada.
+        assert(
+          actor.online && command.payload.offline !== true,
+          'Retirar una solicitud requiere conexión.',
+          'ONLINE_REQUIRED',
+        );
+        const blocked = withdrawBlock(state, actor, request);
+        assert(!blocked, blocked!, 'FORBIDDEN');
+        message = 'Solicitud retirada. Si te equivocaste, pide la correcta.';
+      }
+      const approve = !withdraw && p.approve === true;
+      // El cambio de medio de pago y la anulación de apertura no mueven nada mientras están pendientes.
+      if (withdraw && (request.type === 'payment_change' || request.type === 'opening_void')) {
+        request.status = 'rejected';
+        request.withdrawnAt = request.reviewedAt = receivedAt;
+        request.reviewedBy = actor.id;
+        request.resolutionNotes = WITHDRAWN_NOTE;
+        ref = request.id;
+        break;
+      }
       const auditCount =
         request.type === 'difference'
           ? state.counts.find((count) => count.id === request.referenceId && count.auditScope)
@@ -5009,14 +5069,15 @@ function applyCommandCore(
           'Venta',
         );
         assert(
-          request.by !== actor.id &&
-            order.sellerId !== actor.id &&
-            !state.payments.some((p) => p.orderId === order.id && p.cashierId === actor.id) &&
-            order.cashierId !== actor.id,
+          withdraw ||
+            (request.by !== actor.id &&
+              order.sellerId !== actor.id &&
+              !state.payments.some((p) => p.orderId === order.id && p.cashierId === actor.id) &&
+              order.cashierId !== actor.id),
           'No puedes aprobar la anulación de tu propia venta.',
           'FORBIDDEN',
         );
-        if (p.approve === true) {
+        if (approve) {
           assert(
             order.status === 'void_requested' && !order.voidInventoryRestoredAt,
             'La anulación ya fue procesada.',
@@ -5043,10 +5104,10 @@ function applyCommandCore(
           }
           message = 'Anulación aprobada. Inventario reintegrado y pago revertido en el turno original.';
         } else rejectVoidInventory(order, request);
-        order.status = p.approve === true ? 'voided' : 'paid';
+        order.status = approve ? 'voided' : 'paid';
         order.version++;
         // La venta sigue: si el cierre ya se revisó, lo que falte de esa plata es faltante del turno.
-        if (p.approve !== true) {
+        if (!approve) {
           const shift = state.shifts.find((item) => item.id === order.shiftId);
           const count = state.counts.find(
             (item) => item.id === (shift?.closingReview?.countId ?? shift?.closingCountId),
@@ -5058,25 +5119,26 @@ function applyCommandCore(
               shift,
               count!.cutoffAt ?? count!.at,
               cash,
-              `Anulación rechazada · pedido ${order.number}`,
+              `Anulación ${withdraw ? 'retirada' : 'rechazada'} · pedido ${order.number}`,
               { orderId: order.id },
               request.id,
             );
             if (shortage)
-              message = `Anulación rechazada · Faltante de $${shortage.toLocaleString('es-CO')} en Pérdidas y recuperaciones.`;
+              message = `Anulación ${withdraw ? 'retirada' : 'rechazada'} · Faltante de $${shortage.toLocaleString('es-CO')} en Pérdidas y recuperaciones.`;
           }
         }
       }
       if (request.reportedLoss) {
-        assert(request.by !== actor.id, 'Otro administrador debe aprobar tu reporte.', 'FORBIDDEN');
-        if (p.approve === true)
+        if (!withdraw)
+          assert(request.by !== actor.id, 'Otro administrador debe aprobar tu reporte.', 'FORBIDDEN');
+        if (approve)
           for (const [article, n] of Object.entries(request.reportedLoss.components))
             movement(article, -n, 'reported_loss', request.id, article, receivedAt);
-      } else if (request.type === 'damage' && p.approve === true)
+      } else if (request.type === 'damage' && approve)
         movement(request.article!, -request.quantity!, 'approved_damage', request.id);
       if (request.type === 'damage') {
         const count = explainingCount(state, request);
-        if (p.approve !== true && count) {
+        if (!approve && count) {
           // Un conteo ya lo dio por explicado: el inventario todavía lo incluía, así que baja lo
           // reportado, y pasa a merma del turno que lo reportó solo lo que de verdad falta.
           for (const [article, n] of Object.entries(count.explainedDamage![request.id]))
@@ -5109,7 +5171,7 @@ function applyCommandCore(
         const shift = state.shifts.find((item) => item.id === request.referenceId);
         const closing = shift && state.counts.find((item) => item.id === shift.closingCountId);
         if (
-          p.approve === true &&
+          approve &&
           !count &&
           closing &&
           shift.v4EmployeeAdjusted &&
@@ -5122,9 +5184,9 @@ function applyCommandCore(
       if (request.type === 'courtesy_excess')
         assert(request.by !== actor.id, 'Otra persona debe autorizar el exceso de cortesías.');
       if (request.type === 'sync') {
-        request.resolutionAction = p.approve === true ? 'linked' : 'discard';
+        request.resolutionAction = approve ? 'linked' : 'discard';
         request.resolutionNotes = text(p.resolutionNotes, 'Explicación de la conciliación', 1500);
-        if (p.approve === true) {
+        if (approve) {
           const target = id(p.resolutionId, 'Registro sustituto');
           const source = request.originalCommand;
           assert(
@@ -5134,9 +5196,13 @@ function applyCommandCore(
           request.resolutionId = target;
         }
       }
-      request.status = p.approve === true ? 'approved' : 'rejected';
+      request.status = approve ? 'approved' : 'rejected';
       request.reviewedBy = actor.id;
       request.reviewedAt = receivedAt;
+      if (withdraw) {
+        request.withdrawnAt = receivedAt;
+        request.resolutionNotes = WITHDRAWN_NOTE;
+      }
       ref = request.id;
       break;
     }

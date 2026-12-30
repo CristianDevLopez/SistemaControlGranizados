@@ -112,9 +112,17 @@ export const LOSS_QUOTE_WHAT = 'descripción';
  */
 export function lossQuoteInput(values: Record<string, any>, kind: string, candyMode: string) {
   const input: Record<string, unknown> = Object.fromEntries(
-    ['sizeId', 'flavorIds', 'flavorId', 'fraction', 'quantity', 'withCandy', 'presentationId', 'article'].map(
-      (key) => [key, values[key]],
-    ),
+    [
+      'sizeId',
+      'flavorIds',
+      'flavorId',
+      'fraction',
+      'quantity',
+      'withCandy',
+      'keptCup',
+      'presentationId',
+      'article',
+    ].map((key) => [key, values[key]]),
   );
   input.what = typeof values.what === 'string' && values.what.trim() ? LOSS_QUOTE_WHAT : values.what;
   return { ...input, kind, candyMode };
@@ -176,15 +184,20 @@ export function lossPreview(state: State, input: Record<string, any>, at: string
         ids.every((id) => state.flavors.some((f) => f.id === id && f.active)),
       'Selecciona tamaño y uno o dos sabores.',
     );
-    add('cup:' + size.id, size.cups * qty);
+    // E-05: se botó el líquido (y los dulces) y se volvió a servir en el mismo vaso. El vaso no se
+    // pierde y la venta sigue, así que no cuenta como venta perdida.
+    const keptCup = input.keptCup === true;
+    if (!keptCup) add('cup:' + size.id, size.cups * qty);
     for (const id of ids) add('liquid:' + id, (size.ounces * qty) / ids.length);
     const alcohol = ids.some((id) => state.flavors.find((f) => f.id === id)?.alcohol);
-    saleArticle = 'cup:' + size.id;
-    saleValue = ((alcohol ? size.alcoholPrice : size.plainPrice) ?? 0) / size.cups;
-    saleBasis = `Precio de ${size.name} ${alcohol ? 'con licor' : 'sin licor'}`;
+    if (!keptCup) {
+      saleArticle = 'cup:' + size.id;
+      saleValue = ((alcohol ? size.alcoholPrice : size.plainPrice) ?? 0) / size.cups;
+      saleBasis = `Precio de ${size.name} ${alcohol ? 'con licor' : 'sin licor'}`;
+    }
     if (input.withCandy === true)
       for (const [id, n] of Object.entries(candyRecipe(state, size.id))) add(id, n * qty);
-    description = `${qty} granizado(s) ${size.name} · ${ids.map((id) => state.flavors.find((f) => f.id === id)!.name).join(' / ')}${input.withCandy ? ' · con dulces' : ''}`;
+    description = `${qty} granizado(s) ${size.name} · ${ids.map((id) => state.flavors.find((f) => f.id === id)!.name).join(' / ')}${input.withCandy ? ' · con dulces' : ''}${keptCup ? ' · se conservó el vaso' : ''}`;
   } else if (input.kind === 'open_bag') {
     const fraction = Number(input.fraction);
     check(flavor && [1 / 8, 0.25, 0.5, 7 / 8].includes(fraction), 'Selecciona sabor y fracción derramada.');
@@ -304,14 +317,13 @@ export function prepareReportedLoss(
       String(input.what ?? '').length <= 500,
     'La descripción o nota es demasiado larga.',
   );
-  const notes = String(input.notes ?? '').trim(),
+  // Solo texto cuenta como nota: un objeto, false, 0 o una lista no explican la falta de foto.
+  const notes = typeof input.notes === 'string' ? input.notes.trim() : '',
     evidenceId = input.evidenceId ? String(input.evidenceId) : undefined;
   if (timed && input.reasonType === lossReasonLabels.other)
     check(typeof input.notes === 'string' && notes, 'Escribe una nota para el motivo Otro.');
-  check(
-    (timed && options?.employeePreview) || !preview.photoRequired || evidenceId,
-    'Esta pérdida requiere fotografía.',
-  );
+  // AC-06 (29-dic): la foto se pide siempre, pero hay casos sin foto; entonces la nota es obligatoria.
+  // Vale también para las pérdidas grandes, que antes exigían foto sí o sí.
   check(evidenceId || notes, 'Escribe una nota si no adjuntas foto.');
   return {
     ...preview,

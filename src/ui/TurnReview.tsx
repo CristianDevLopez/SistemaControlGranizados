@@ -1,4 +1,5 @@
 import { ExpenseCorrectionActions, ShiftExpenseCorrections } from './ExpenseCorrections.tsx';
+import { requestStatus } from '../domain/withdraw-request.ts';
 import { OpeningVoidReview } from './OpeningVoids.tsx';
 import { GlobalCountExpected } from './V5Inventory.tsx';
 import { operatingDay, shiftBusinessDate, OPERATING_DAY_LABEL } from '../domain/operating-day.ts';
@@ -855,7 +856,7 @@ export function TurnReview({
                   .map((item) => (
                     <div className="list-row" key={item.id}>
                       <span>
-                        Daño · {item.notes} · {stateNames[item.status]}
+                        Daño · {item.notes} · {stateNames[requestStatus(item)]}
                       </span>
                       {!archived && item.status === 'pending' && (
                         <div className="button-row">

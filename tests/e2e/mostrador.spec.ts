@@ -312,6 +312,137 @@ test('Nómina publica la semana por turnos y Mi horario muestra solo lo propio, 
   }
 });
 
+test('Nómina liquida la semana con las aperturas de caja, otro administrador la paga y la caja ve su pago', async ({
+  page,
+  browser,
+  request,
+}) => {
+  await request.post('http://127.0.0.1:5180/reset', { data: { payrollWeek: true } });
+  await enter(page, true);
+  await nav(page, 'Nómina');
+  await page.getByRole('main').getByRole('button', { name: 'Liquidación', exact: true }).click();
+  const week = page.locator('.pay-main');
+  await expect(week.getByText('Por liquidar', { exact: true })).toBeVisible();
+  const caja = week.getByRole('table', { name: 'Días de Caja de prueba' });
+  await expect(caja.getByRole('row').filter({ hasText: 'Lo cubrió Administrador de prueba' })).toBeVisible();
+  await expect(caja.getByRole('row').filter({ hasText: 'Extra' })).toContainText('No estaba programado');
+  await expect(week.getByRole('table', { name: 'Días de Apoyo de prueba' })).toContainText(
+    'No abre caja: se toma lo programado',
+  );
+  await expect(week.locator('.pay-kpi').first()).toContainText(/430[.\s]000/);
+
+  // Sin las notas donde no coincide no se puede enviar.
+  await page.getByLabel('Se paga desde').selectOption(ids.location);
+  const send = page.getByRole('button', { name: 'Enviar para aprobación' });
+  await expect(page.getByText('Faltan 2 notas')).toBeVisible();
+  await expect(send).toBeDisabled();
+  const missing = week.locator('.pay-note input.missing');
+  await missing.first().fill('La cubrió el administrador');
+  await missing.first().fill('Abrió en la mañana para recibir el pedido');
+  await expect(page.getByText('Lista para enviar. La aprueba otro administrador.')).toBeVisible();
+  await send.click();
+  await expect(week.locator('.pay-steps [aria-current="step"]')).toHaveText('Por aprobar');
+  await expect(page.getByText('Tú la armaste: la aprueba otro administrador.')).toBeVisible();
+
+  const reviewer = await browser.newPage({ viewport: page.viewportSize() ?? undefined });
+  try {
+    await reviewer.goto('/');
+    await reviewer.getByRole('button', { name: 'Administrador', exact: true }).click();
+    await reviewer.getByLabel('Correo electrónico').fill('other@test.invalid');
+    await reviewer.getByLabel('Contraseña', { exact: true }).fill('test-password-only');
+    await reviewer.getByRole('button', { name: 'Continuar', exact: true }).click();
+    await expect(reviewer.getByRole('heading', { name: 'Hagamos un gran día.' })).toBeVisible();
+    await nav(reviewer, 'Nómina');
+    await reviewer.getByRole('main').getByRole('button', { name: 'Liquidación', exact: true }).click();
+    await reviewer.getByRole('button', { name: 'Aprobar y registrar pago' }).click();
+    const paid = reviewer.locator('.pay-paid');
+    await expect(paid).toContainText(/Caja de prueba · \$\s?280[.\s]000/);
+    await expect(paid).toContainText(/Apoyo de prueba · \$\s?150[.\s]000/);
+    await expect(reviewer.locator('.pay-summary')).toContainText(/Total: \$\s?430[.\s]000/);
+  } finally {
+    await reviewer.close();
+  }
+
+  const staff = await browser.newPage({ viewport: page.viewportSize() ?? undefined });
+  try {
+    await enter(staff);
+    await nav(staff, 'Mi horario');
+    const payments = staff.locator('.my-payments > li');
+    await expect(payments).toHaveCount(1);
+    await expect(payments).toContainText(/280[.\s]000/);
+    await payments.locator('summary').click();
+    await expect(payments).toContainText('Abrió en la mañana para recibir el pedido');
+    await expect(staff.locator('main')).not.toContainText(/150[.\s]000/);
+  } finally {
+    await staff.close();
+  }
+});
+
+test('Nómina avisa si otro administrador republica la semana mientras se liquida y no deja enviar la lista vieja', async ({
+  page,
+  browser,
+  request,
+}) => {
+  await request.post('http://127.0.0.1:5180/reset', { data: { payrollWeek: true } });
+  await enter(page, true);
+  await nav(page, 'Nómina');
+  await page.getByRole('main').getByRole('button', { name: 'Liquidación', exact: true }).click();
+  const helper = page.getByRole('table', { name: 'Días de Apoyo de prueba' });
+  await expect(helper).toContainText('Sáb');
+  // En celular la fila de títulos no se muestra: se compara contra lo que había.
+  const rows = await helper.getByRole('row').count();
+  await page.getByLabel('Se paga desde').selectOption(ids.location);
+  const missing = page.locator('.pay-note input.missing');
+  await missing.first().fill('Revisado');
+  await missing.first().fill('Revisado');
+  await expect(missing).toHaveCount(0);
+  const send = page.getByRole('button', { name: 'Enviar para aprobación' });
+  await expect(send).toBeEnabled();
+
+  // Otro administrador abre el jueves festivo con un turno del apoyo y republica.
+  const other = await browser.newPage({ viewport: page.viewportSize() ?? undefined });
+  try {
+    await other.goto('/');
+    await other.getByRole('button', { name: 'Administrador', exact: true }).click();
+    await other.getByLabel('Correo electrónico').fill('other@test.invalid');
+    await other.getByLabel('Contraseña', { exact: true }).fill('test-password-only');
+    await other.getByRole('button', { name: 'Continuar', exact: true }).click();
+    await expect(other.getByRole('heading', { name: 'Hagamos un gran día.' })).toBeVisible();
+    await nav(other, 'Nómina');
+    await other.getByRole('button', { name: 'Semana anterior', exact: true }).click();
+    const days = other.locator('.plan-day');
+    await expect(days).toHaveCount(7);
+    await days.nth(3).click();
+    const editor = other.locator('.plan-editor');
+    await editor.getByLabel('No se abre este día').uncheck();
+    // Al abrir el día salen un turno de mañana y uno de noche sin asignar: queda solo la mañana.
+    await editor.getByLabel('Quién').first().selectOption(ids.support);
+    await editor.getByRole('button', { name: 'Quitar el turno 2', exact: true }).click();
+    await expect(editor.getByLabel('Quién')).toHaveCount(1);
+    // Como publishMonday: se espera a que la pantalla se asiente antes de publicar. En WebKit móvil
+    // (CI) el clic no publicaba con el botón en el borde: se centra antes (sugerencia de Cristian).
+    await expect(other.getByText('Todo asignado y cubierto.')).toBeVisible();
+    const publish = other.getByRole('button', { name: 'Publicar semana' });
+    await publish.evaluate((button) => button.scrollIntoView({ block: 'center' }));
+    await publish.click();
+    await expect(other.locator('.plan-week-title')).toContainText('Publicada');
+  } finally {
+    await other.close();
+  }
+
+  await expect(page.getByText('La semana cambió mientras la tenías abierta')).toBeVisible({ timeout: 20000 });
+  await expect(send).toBeDisabled();
+  await page.getByRole('button', { name: 'Actualizar con lo último' }).click();
+  await expect(page.getByText('La semana cambió mientras la tenías abierta')).toHaveCount(0);
+  await expect(helper.getByRole('row')).toHaveCount(rows + 1);
+  // Las notas ya escritas se conservan.
+  await expect(missing).toHaveCount(0);
+  await expect(send).toBeEnabled();
+  await send.click();
+  await expect(page.locator('.pay-main .pay-steps [aria-current="step"]')).toHaveText('Por aprobar');
+  await expect(page.locator('.pay-main .pay-kpi').first()).toContainText(/460[.\s]000/);
+});
+
 test('Nómina no deja que un borrador viejo pise lo que publicó otro administrador', async ({
   page,
   browser,
@@ -821,4 +952,19 @@ test('sube una evidencia desde la cámara o archivo y la vincula a una anulació
     )
     .toBe(1);
   await expect(page.getByRole('button', { name: 'Estado de sincronización' })).toContainText('Sincronizado');
+
+  // AC-10: la pidió por error, la retira antes de entregar el cierre y queda tachada como «Retirada».
+  await nav(page, 'Solicitudes');
+  const card = page.locator('.request-card').filter({ hasText: 'Corrección de prueba con fotografía' });
+  await card.getByRole('button', { name: 'Retirar', exact: true }).click();
+  const confirm = page.getByRole('dialog');
+  await expect(confirm.getByText('Queda como «Retirada» y no cambia nada')).toBeVisible();
+  await confirm.getByRole('button', { name: 'Retirar solicitud', exact: true }).click();
+  await expect(page.getByText('Solicitud retirada. Si te equivocaste, pide la correcta.')).toBeVisible();
+  await expect(card).toHaveClass(/withdrawn/);
+  await expect(card).toContainText('Retirada');
+  await expect(card.getByRole('button', { name: 'Retirar', exact: true })).toHaveCount(0);
+  await nav(page, 'Pedidos');
+  await page.getByRole('button', { name: 'Cobrados', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Solicitar anulación', exact: true })).toBeVisible();
 });

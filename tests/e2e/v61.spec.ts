@@ -135,11 +135,15 @@ test('reportar pérdida muestra costo, valida evidencia y descuenta al aprobar o
   await dialog.getByLabel('Tamaño', { exact: false }).selectOption('00000000-0000-4000-8000-000000000016');
   await expect(dialog.getByLabel('Fecha de la pérdida')).toHaveValue('today');
   await dialog.getByLabel('Fecha de la pérdida').selectOption('yesterday');
-  await dialog.getByLabel('Hora aproximada (Colombia)').fill('00:30');
+  await dialog.getByLabel('Hora aproximada de lo sucedido').fill('00:30');
   await dialog.getByLabel('Motivo', { exact: false }).selectOption('Otro');
   await expect(dialog.getByText(/Revisar cámaras/)).toHaveCount(0);
   await expect(dialog.getByLabel('Nota del motivo')).toHaveAttribute('required', '');
   await dialog.getByLabel('Nota del motivo', { exact: false }).fill('Granizado regado de prueba');
+  // AC-06: la foto es obligatoria; sin foto se marca «No hay foto» y la nota explica.
+  await expect(dialog.getByLabel('Foto obligatoria', { exact: false })).toHaveAttribute('required', '');
+  await dialog.getByRole('checkbox', { name: /^No hay foto/ }).check();
+  await expect(dialog.getByLabel('Foto obligatoria', { exact: false })).toHaveCount(0);
   await expect(dialog.getByText(/Costo estimado al precio de compra/)).toBeVisible();
   await dialog.getByRole('button', { name: 'Enviar reporte', exact: true }).click();
   await expect(dialog).toHaveCount(0);
@@ -164,6 +168,16 @@ test('reportar pérdida muestra costo, valida evidencia y descuenta al aprobar o
     'required',
     '',
   );
+  // Sin foto, la nota pasa a ser obligatoria.
+  await expect(page.getByRole('dialog').getByLabel('Nota (opcional)')).not.toHaveAttribute('required', '');
+  await page
+    .getByRole('dialog')
+    .getByRole('checkbox', { name: /^No hay foto/ })
+    .check();
+  await expect(page.getByRole('dialog').getByLabel('Nota (obligatoria sin foto)')).toHaveAttribute(
+    'required',
+    '',
+  );
   await page.getByRole('dialog').getByRole('button', { name: 'Cancelar' }).click();
   await page.getByRole('tab', { name: 'Mermas y rendimiento', exact: true }).click();
   await expect(
@@ -174,6 +188,47 @@ test('reportar pérdida muestra costo, valida evidencia y descuenta al aprobar o
   await label.click();
   await grouped.getByText('Historia completa', { exact: true }).click();
   await expect(grouped.getByText(/Revisar cámaras ±1 h/)).toBeVisible();
+});
+test('E-05: granizado servido con «Se conservó el vaso» solo descuenta el líquido', async ({
+  page,
+  request,
+}) => {
+  test.setTimeout(90000);
+  // Con el costo de la bolsa, el costo del líquido se conoce y no hace falta foto.
+  await execute(request, 'create_shipment', {
+    from: 'Medellín',
+    supplier: 'Costos de prueba',
+    notes: 'Costos',
+    items: [{ article: 'sealed_bag:' + ids.flavor, quantity: 1, unitCost: 10000 }],
+  });
+  await login(page);
+  await nav(page, 'Inventario');
+  await page.getByRole('button', { name: 'Reportar pérdida', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('checkbox', { name: 'Sabor de prueba con licor', exact: true }).check();
+  await dialog.getByLabel('Tamaño', { exact: false }).selectOption('00000000-0000-4000-8000-000000000016');
+  const kept = dialog.getByRole('checkbox', { name: /^Se conservó el vaso/ });
+  await expect(kept).not.toBeChecked();
+  await expect(dialog.getByText(/se volvió a servir en el mismo vaso/)).toBeVisible();
+  await kept.check();
+  await dialog.getByLabel('Hora aproximada de lo sucedido').fill('00:30');
+  await dialog.getByLabel('Fecha de la pérdida').selectOption('yesterday');
+  await dialog.getByLabel('Motivo', { exact: false }).selectOption('Otro');
+  await dialog.getByLabel('Nota del motivo', { exact: false }).fill('El cliente quería otro sabor');
+  await dialog.getByRole('checkbox', { name: /^No hay foto/ }).check();
+  await dialog.getByRole('button', { name: 'Enviar reporte', exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  let report: any;
+  await expect
+    .poll(async () => {
+      report = (await snapshot(request)).state.requests.find((r: any) =>
+        r.reportedLoss?.description?.includes('se conservó el vaso'),
+      );
+      return !!report;
+    })
+    .toBe(true);
+  expect(Object.keys(report.reportedLoss.components)).toEqual(['liquid:' + ids.flavor]);
+  expect(report.reportedLoss.saleArticle).toBeUndefined();
 });
 test('apertura pide lectura matutina y guarda medición sin ajustar líquido', async ({ page, request }) => {
   test.setTimeout(90000);

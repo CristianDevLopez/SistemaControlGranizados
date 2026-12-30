@@ -1,4 +1,6 @@
 import { TurnCorrectionButton } from './TurnCorrection.tsx';
+import { requestStatus, withdrawBlock } from '../domain/withdraw-request.ts';
+import { WithdrawButton } from './WithdrawButton.tsx';
 import { closingCupPackageHints, openingCupPackageHints } from '../domain/closing-hints.ts';
 import { legacyOpeningNeedsReview } from '../domain/turn-review.ts';
 import { isProfitLine } from '../domain/profit-distributions.ts';
@@ -14,6 +16,7 @@ import { GlobalAuditReviewDialog, GlobalCountExpected } from './V5Inventory.tsx'
 import { auditCanReview } from '../domain/operational-audit.ts';
 import { compareRecordedOrder } from '../domain/sync-reconciliation.ts';
 import { syncOrderId } from '../domain/engine.ts';
+import { openingContext } from '../domain/payroll.ts';
 import { addDays, businessDay } from '../domain/business-date.ts';
 import { countHasDifferences } from '../domain/engine.ts';
 import { V4Mermas } from './V4Mermas.tsx';
@@ -500,7 +503,7 @@ function LegacyControl({
                                 ? liquidAlertLabels[request.liquidAlert.kind]
                                 : requestLabels[request.type]
                         }
-                        status={request.status}
+                        status={requestStatus(request)}
                         at={request.at}
                       >
                         <p>{request.notes}</p>
@@ -676,6 +679,9 @@ function LegacyControl({
                                 {entry.pending && !own ? 'Revisar arqueo' : 'Ver arqueo'}
                               </button>
                             )}
+                            {entry.pending && !withdrawBlock(state, actor, request) && (
+                              <WithdrawButton requestId={request.id} label={requestLabels[request.type]} />
+                            )}
                             {ordinary &&
                               !auditCount?.global &&
                               entry.pending &&
@@ -840,6 +846,9 @@ function LegacyControl({
                   if (entry.source === 'shift') {
                     const shift = entry.item;
                     const requested = shift.status === 'requested';
+                    const context = requested
+                      ? openingContext(state, shift, profiles, new Date().toISOString())
+                      : undefined;
                     const closingCount = state.counts.find((count) => count.id === shift.closingCountId);
                     const showClosingHint = !!closingCount && shift.status === 'closed';
                     const hint =
@@ -895,30 +904,33 @@ function LegacyControl({
                         {shift.cancellation ? (
                           <p>Motivo de anulación · {shift.cancellation.notes}</p>
                         ) : requested ? (
-                          <button
-                            className="button small primary"
-                            disabled={!app.online}
-                            onClick={() =>
-                              setAction({
-                                title: 'Autorizar turno',
-                                command: 'authorize_shift',
-                                payload: { shiftId: shift.id },
-                                fields: [
-                                  {
-                                    name: 'base',
-                                    label: 'Base inicial si no hay saldo anterior',
-                                    type: 'money',
-                                    min: 0,
-                                    value: 0,
-                                    required: true,
-                                  },
-                                  openingItemsField(state),
-                                ],
-                              })
-                            }
-                          >
-                            Autorizar turno
-                          </button>
+                          <>
+                            {context && <p className="notice info">{context}</p>}
+                            <button
+                              className="button small primary"
+                              disabled={!app.online}
+                              onClick={() =>
+                                setAction({
+                                  title: 'Autorizar turno',
+                                  command: 'authorize_shift',
+                                  payload: { shiftId: shift.id },
+                                  fields: [
+                                    {
+                                      name: 'base',
+                                      label: 'Base inicial si no hay saldo anterior',
+                                      type: 'money',
+                                      min: 0,
+                                      value: 0,
+                                      required: true,
+                                    },
+                                    openingItemsField(state),
+                                  ],
+                                })
+                              }
+                            >
+                              Autorizar turno
+                            </button>
+                          </>
                         ) : (
                           <button className="button small primary" onClick={() => setShiftId(shift.id)}>
                             {isMine && shift.v4Reviews?.at(-1)?.status === 'pending'
@@ -1053,6 +1065,11 @@ function LegacyControl({
                       Ver arqueo
                     </button>
                   )}
+                  {entry.source === 'request' && !withdrawBlock(state, actor, entry.item) && (
+                    <div className="button-row">
+                      <WithdrawButton requestId={entry.item.id} label={title} />
+                    </div>
+                  )}
                 </article>
               );
             })}
@@ -1174,7 +1191,7 @@ function RequestCard({
   children: import('react').ReactNode;
 }) {
   return (
-    <article className="request-card">
+    <article className={status === 'withdrawn' ? 'request-card withdrawn' : 'request-card'}>
       <div className="request-head">
         <div>
           <Badge tone={pending ? 'orange' : 'neutral'}>

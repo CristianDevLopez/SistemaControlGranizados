@@ -116,6 +116,7 @@ export function useApp() {
 }
 const ONLINE_TYPES = new Set<CommandType>([
   'v4',
+  'withdraw_request',
   'record_paper',
   'send_order',
   'save_flavor',

@@ -57,6 +57,7 @@ const staffCommands = new Set([
   'request_transfer',
   'execute_transfer',
   'answer_shift_review',
+  'withdraw_request',
   'open_package',
   'open_supply',
   'open_bag',
@@ -684,9 +685,12 @@ export function createGateway(options: GatewayOptions) {
             const [profiles, devices] = await Promise.all([store.profiles(), store.devices()]);
             approvalAccess = { profiles, devices, privateOwnerId: ownerId };
           } else if (
+            // Al autorizar una apertura con la semana publicada se anota qué turno cubre: necesita las personas.
+            command.type === 'authorize_shift' ||
             (command.type === 'profit_distribution' && command.payload.action === 'request') ||
             (command.type === 'payroll' &&
-              ['person', 'schedule', 'copy_week', 'publish_week', 'save', 'submit'].includes(
+              // Al aprobar se recalcula la semana con las aperturas: necesita las mismas personas.
+              ['person', 'schedule', 'copy_week', 'publish_week', 'save', 'submit', 'approve'].includes(
                 String(command.payload.action),
               ))
           ) {

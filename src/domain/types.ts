@@ -260,6 +260,16 @@ export interface BlindClosing {
 }
 export type ClosingCountMode = 'cash' | 'simple' | 'full';
 
+/** Un turno de la programación publicada, tal como estaba cuando un admin autorizó una apertura. */
+export interface ApprovedPlan {
+  personId: ID;
+  date: string;
+  kind: 'morning' | 'night';
+  /** Inicio y fin del turno programado (ISO). */
+  start: string;
+  end: string;
+  amount: number;
+}
 export interface Shift {
   operationalCutoffMinutes?: number;
   operationalExpiresAt?: string;
@@ -298,6 +308,26 @@ export interface Shift {
   absentClosing?: { at: string; by: ID; notes: string; countedBy: string };
   requestedAt: string;
   openedAt?: string;
+  /**
+   * Abrió su turno programado (semana publicada): el turno es del día programado. Si no tiene
+   * `authorizedBy`, abrió sin esperar a un admin.
+   */
+  scheduledOpening?: { date: string; plan: string };
+  /**
+   * Un admin autorizó la apertura de alguien que no estaba programado a esa hora (semana publicada).
+   * La programación no cambia: la liquidación paga a quien abrió y no pide nota, mientras lo
+   * programado y los valores sigan como estaban al autorizar.
+   */
+  unscheduledApproval?: {
+    by: ID;
+    at: string;
+    /** Lo programado a esa hora al autorizar: turno, titular y valor. Si cambia, se pide revisión. */
+    planned: ApprovedPlan[];
+    /** El turno que el aviso dijo que cubre sin nota. Sin él (relevo o cobertura parcial), pide nota. */
+    covers?: ApprovedPlan;
+    /** El turno extra que se sugería al autorizar, por si no había nadie programado. */
+    extra: { kind: 'morning' | 'night'; amount: number };
+  };
   authorizedBy?: ID;
   openingAuthorization?: {
     mode: 'automatic' | 'admin' | 'contingency';
@@ -724,6 +754,8 @@ export interface Request {
   evidenceId?: ID;
   reviewedBy?: ID;
   reviewedAt?: string;
+  /** Retirada por quien la pidió (AC-10): se guarda como rechazada, con el mismo efecto. */
+  withdrawnAt?: string;
   amount?: number;
   diagnosis?: string;
   checklist?: boolean;
@@ -923,11 +955,18 @@ export interface State {
       status: Transfer['status'];
     }[];
   }[];
-  ownPaymentChanges?: (Pick<Request, 'id' | 'status' | 'notes' | 'resolutionNotes'> & {
+  ownPaymentChanges?: (Pick<Request, 'id' | 'status' | 'notes' | 'resolutionNotes' | 'withdrawnAt'> & {
     at?: string;
     orderNumber?: string;
+    /** El cajero aún puede retirarla (AC-10). */
+    withdrawable?: boolean;
   })[];
-  ownRequests?: Pick<Request, 'id' | 'type' | 'at' | 'status' | 'notes' | 'resolutionNotes'>[];
+  ownRequests?: (Pick<
+    Request,
+    'id' | 'type' | 'at' | 'status' | 'notes' | 'resolutionNotes' | 'withdrawnAt'
+  > & {
+    withdrawable?: boolean;
+  })[];
   cashHandoffs?: (Pick<Transfer, 'id' | 'to' | 'amount' | 'status' | 'notes'> & { at?: string })[];
   cashProfitShares?: {
     id: ID;
@@ -1073,6 +1112,7 @@ export type CommandType =
   | 'request_void'
   | 'replace_order'
   | 'resolve_request'
+  | 'withdraw_request'
   | 'unpaid'
   | 'create_shipment'
   | 'receive_shipment'

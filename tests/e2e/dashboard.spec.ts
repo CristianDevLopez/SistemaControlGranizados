@@ -176,3 +176,50 @@ test('el dashboard descuenta efectivo y transferencias cuando se aprueba la anul
   await expect(accountRow).toHaveCount(0);
   await expect(rows.filter({ hasText: 'Devoluciones realizadas' }).locator('strong')).toHaveText(/\$\s?0/);
 });
+
+test('el administrador retira la anulación que pidió y queda tachada como «Retirada»', async ({
+  page,
+  request,
+}) => {
+  const sale = await seedSale(request);
+  await send(
+    request,
+    cmd(
+      'request_void',
+      {
+        orderId: sale.orderId,
+        voidReason: 'Error en el pedido',
+        notes: 'Anulación pedida por error',
+        evidenceId: ids.photo,
+      },
+      admin,
+      sale.extra,
+    ),
+    admin,
+  );
+  await login(page);
+  if ((page.viewportSize()?.width ?? 1280) <= 900) {
+    await page.getByRole('button', { name: 'Abrir menú', exact: true }).click();
+    await expect(page.locator('.sidebar')).toHaveClass(/mobile-open/);
+  }
+  // Para el administrador, Solicitudes se llama «Revisiones» (con el número de pendientes).
+  await page
+    .getByRole('navigation')
+    .getByRole('button', { name: /^Revisiones/ })
+    .click();
+  // Entra a «Para mí»: su propia solicitud está en «Esperando a otros», y desde ahí la puede retirar.
+  const waiting = page.locator('article').filter({ hasText: 'Le toca a' }).filter({ hasText: 'Anulación' });
+  await expect(waiting).toHaveCount(1);
+  await waiting.getByRole('button', { name: 'Retirar', exact: true }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Retirar solicitud', exact: true }).click();
+  await expect(page.getByText('Solicitud retirada. Si te equivocaste, pide la correcta.')).toBeVisible();
+  await expect(waiting).toHaveCount(0);
+  // En «Caja» sale de las pendientes y en «Todas» queda tachada como «Retirada».
+  await page.getByRole('button', { name: /^Caja · / }).click();
+  const card = page.locator('.request-card').filter({ hasText: 'Anulación pedida por error' });
+  await expect(card).toHaveCount(0);
+  await page.getByRole('combobox', { name: 'Estado de la solicitud' }).selectOption('all');
+  await expect(card).toHaveClass(/withdrawn/);
+  await expect(card).toContainText('Retirada');
+  await expect(card.getByRole('button', { name: 'Retirar', exact: true })).toHaveCount(0);
+});

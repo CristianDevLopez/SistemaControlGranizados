@@ -459,6 +459,57 @@ describe('vista compacta del empleado', () => {
     }
   }, 120_000);
 
+  it('«Mis pagos» sale igual con la vista compacta: viajan las 8 semanas pagadas más recientes', async () => {
+    const monday = (weeks: number) => new Date(Date.parse('2026-11-30T12:00:00Z') - weeks * 7 * DAY);
+    const date = (at: Date) => at.toISOString().slice(0, 10);
+    const pay = (personId: string, weeks: number, amount: number, status = 'approved' as const) => {
+      const from = monday(weeks),
+        to = new Date(from.getTime() + 6 * DAY),
+        paid = new Date(to.getTime() + DAY);
+      return {
+        id: crypto.randomUUID(),
+        by: other.id,
+        at: paid.toISOString(),
+        businessDate: date(paid),
+        category: 'Nómina',
+        amount,
+        source: 'treasury' as const,
+        locationId: safeId,
+        status,
+        supplier: '',
+        notes: '',
+        payroll: {
+          liquidationId: crypto.randomUUID(),
+          personId,
+          from: date(from),
+          to: date(to),
+          days: [{ date: date(from), worked: true, amount, defaultAmount: amount, note: '' }],
+        },
+      };
+    };
+    const { db, branch } = await seeded({ days: 21, final: 'open' }, (state) => {
+      for (let weeks = 0; weeks < 10; weeks++)
+        state.expenses.push(pay(cashier.id, weeks, 60000 + weeks * 1000));
+      // Un pago anulado no cuenta ni ocupa lugar; otra persona tiene su propia cuenta de semanas.
+      state.expenses.push({ ...pay(cashier.id, 0, 99000), status: 'voided' } as never);
+      for (let weeks = 0; weeks < 3; weeks++) state.expenses.push(pay(cashier2.id, weeks, 30000));
+    });
+    try {
+      await expectSameViews(db, branch);
+      const bounded = counterState((await compact(db, branch, true)).state);
+      const sent = bounded.expenses.filter((item) => item.payroll);
+      expect(sent.filter((item) => item.payroll!.personId === cashier.id)).toHaveLength(8);
+      expect(sent.filter((item) => item.payroll!.personId === cashier2.id)).toHaveLength(3);
+      expect(sent.every((item) => item.status === 'approved')).toBe(true);
+      const own = employeeView(bounded, cashier, NOW).ownPayrollSchedule!;
+      expect(own.payments?.map((item) => item.total)).toEqual([60000, 61000, 62000, 63000, 64000, 65000]);
+      expect(employeeView(bounded, cashier2, NOW).ownPayrollSchedule!.payments).toHaveLength(3);
+      expect(employeeView(bounded, support, NOW).ownPayrollSchedule!.payments).toEqual([]);
+    } finally {
+      await db.db.close();
+    }
+  }, 120_000);
+
   it('con referencia de inventario y datos fuera de formato, lo dudoso viaja completo', async () => {
     let edits: Record<string, string> = {};
     const { db, branch } = await seeded({ days: 21, final: 'open', baselineDay: 6 }, (state, marks) => {
@@ -577,6 +628,73 @@ describe('vista compacta del empleado', () => {
       const view = employeeView(counterState(state), cashier2, NOW);
       expect(view.merchandiseArrivals).toHaveLength(1);
       expect(view.shipments).toHaveLength(1);
+    } finally {
+      await db.db.close();
+    }
+  }, 120_000);
+
+  it('las solicitudes retiradas y las que el cajero aún puede retirar conservan la misma vista', async () => {
+    const { db, branch } = await seeded({ days: 7, final: 'open' }, (state, marks) => {
+      const open = state.shifts.find((item) => item.id === marks.open)!;
+      let minute = 60;
+      const exec = (type: CommandType, payload: Record<string, unknown>) => {
+        const when = new Date(Date.parse(open.openedAt!) + minute++ * 60_000).toISOString();
+        const applied = applyCommand(
+          state,
+          cmd(type, payload, cashier, { at: when, configVersion: state.settings[0].version }),
+          cashier,
+          when,
+        );
+        expect(applied.result.status, applied.result.message).toBe('accepted');
+        Object.assign(state, applied.state);
+        return applied.result.referenceId!;
+      };
+      const sales = state.orders.filter((o) => o.shiftId === marks.open && o.status === 'paid');
+      // Pendientes que el cajero aún puede retirar: una anulación de venta y una de apertura.
+      exec('request_void', {
+        orderId: sales[0].id,
+        voidReason: 'Se registró dos veces',
+        evidenceId: ids.photo,
+      });
+      const opening = state.packages.filter((item) => item.shiftId === marks.open).at(-1)!;
+      exec('v4', {
+        action: 'request_opening_void',
+        kind: 'package',
+        openingId: opening.id,
+        reason: 'Otro',
+        notes: 'Prueba',
+      });
+      // Retiradas: un daño, una anulación de venta y el cambio de medio de pago.
+      const damage = exec('report_damage', {
+        loss: {
+          kind: 'cups',
+          sizeId: state.sizes[0].id,
+          quantity: 1,
+          reasonType: 'Derrame',
+          from: open.openedAt,
+          until: new Date(Date.parse(open.openedAt!) + 60 * 60_000).toISOString(),
+          notes: 'Se cayó',
+          evidenceId: ids.photo,
+        },
+      });
+      exec('withdraw_request', { requestId: damage });
+      const voided = exec('request_void', {
+        orderId: sales[1].id,
+        voidReason: 'Error en el pedido',
+        evidenceId: ids.photo,
+      });
+      exec('withdraw_request', { requestId: voided });
+      const change = state.requests.find((r) => r.type === 'payment_change' && r.status === 'pending')!;
+      exec('withdraw_request', { requestId: change.id });
+    });
+    try {
+      const full = await expectSameViews(db, branch);
+      const { state } = await compact(db, branch, false);
+      const view = employeeView(counterState(state), cashier, NOW);
+      const own = [...(view.ownRequests ?? []), ...(view.ownPaymentChanges ?? [])];
+      expect(own.filter((item) => item.withdrawnAt).length).toBe(3);
+      expect(own.filter((item) => item.withdrawable).length).toBe(2);
+      expect(full.requests.filter((r) => r.withdrawnAt).length).toBe(3);
     } finally {
       await db.db.close();
     }
