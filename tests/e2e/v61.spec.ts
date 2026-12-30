@@ -175,6 +175,46 @@ test('reportar pérdida muestra costo, valida evidencia y descuenta al aprobar o
   await grouped.getByText('Historia completa', { exact: true }).click();
   await expect(grouped.getByText(/Revisar cámaras ±1 h/)).toBeVisible();
 });
+test('E-05: granizado servido con «Se conservó el vaso» solo descuenta el líquido', async ({
+  page,
+  request,
+}) => {
+  test.setTimeout(90000);
+  // Con el costo de la bolsa, el costo del líquido se conoce y no hace falta foto.
+  await execute(request, 'create_shipment', {
+    from: 'Medellín',
+    supplier: 'Costos de prueba',
+    notes: 'Costos',
+    items: [{ article: 'sealed_bag:' + ids.flavor, quantity: 1, unitCost: 10000 }],
+  });
+  await login(page);
+  await nav(page, 'Inventario');
+  await page.getByRole('button', { name: 'Reportar pérdida', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('checkbox', { name: 'Sabor de prueba con licor', exact: true }).check();
+  await dialog.getByLabel('Tamaño', { exact: false }).selectOption('00000000-0000-4000-8000-000000000016');
+  const kept = dialog.getByRole('checkbox', { name: /^Se conservó el vaso/ });
+  await expect(kept).not.toBeChecked();
+  await expect(dialog.getByText(/se volvió a servir en el mismo vaso/)).toBeVisible();
+  await kept.check();
+  await dialog.getByLabel('Hora aproximada (Colombia)').fill('00:30');
+  await dialog.getByLabel('Fecha de la pérdida').selectOption('yesterday');
+  await dialog.getByLabel('Motivo', { exact: false }).selectOption('Otro');
+  await dialog.getByLabel('Nota del motivo', { exact: false }).fill('El cliente quería otro sabor');
+  await dialog.getByRole('button', { name: 'Enviar reporte', exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  let report: any;
+  await expect
+    .poll(async () => {
+      report = (await snapshot(request)).state.requests.find((r: any) =>
+        r.reportedLoss?.description?.includes('se conservó el vaso'),
+      );
+      return !!report;
+    })
+    .toBe(true);
+  expect(Object.keys(report.reportedLoss.components)).toEqual(['liquid:' + ids.flavor]);
+  expect(report.reportedLoss.saleArticle).toBeUndefined();
+});
 test('apertura pide lectura matutina y guarda medición sin ajustar líquido', async ({ page, request }) => {
   test.setTimeout(90000);
   await request.post('http://127.0.0.1:5180/reset', { data: { v4: true, emptyCash: true } });

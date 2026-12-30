@@ -112,9 +112,17 @@ export const LOSS_QUOTE_WHAT = 'descripción';
  */
 export function lossQuoteInput(values: Record<string, any>, kind: string, candyMode: string) {
   const input: Record<string, unknown> = Object.fromEntries(
-    ['sizeId', 'flavorIds', 'flavorId', 'fraction', 'quantity', 'withCandy', 'presentationId', 'article'].map(
-      (key) => [key, values[key]],
-    ),
+    [
+      'sizeId',
+      'flavorIds',
+      'flavorId',
+      'fraction',
+      'quantity',
+      'withCandy',
+      'keptCup',
+      'presentationId',
+      'article',
+    ].map((key) => [key, values[key]]),
   );
   input.what = typeof values.what === 'string' && values.what.trim() ? LOSS_QUOTE_WHAT : values.what;
   return { ...input, kind, candyMode };
@@ -176,15 +184,20 @@ export function lossPreview(state: State, input: Record<string, any>, at: string
         ids.every((id) => state.flavors.some((f) => f.id === id && f.active)),
       'Selecciona tamaño y uno o dos sabores.',
     );
-    add('cup:' + size.id, size.cups * qty);
+    // E-05: se botó el líquido (y los dulces) y se volvió a servir en el mismo vaso. El vaso no se
+    // pierde y la venta sigue, así que no cuenta como venta perdida.
+    const keptCup = input.keptCup === true;
+    if (!keptCup) add('cup:' + size.id, size.cups * qty);
     for (const id of ids) add('liquid:' + id, (size.ounces * qty) / ids.length);
     const alcohol = ids.some((id) => state.flavors.find((f) => f.id === id)?.alcohol);
-    saleArticle = 'cup:' + size.id;
-    saleValue = ((alcohol ? size.alcoholPrice : size.plainPrice) ?? 0) / size.cups;
-    saleBasis = `Precio de ${size.name} ${alcohol ? 'con licor' : 'sin licor'}`;
+    if (!keptCup) {
+      saleArticle = 'cup:' + size.id;
+      saleValue = ((alcohol ? size.alcoholPrice : size.plainPrice) ?? 0) / size.cups;
+      saleBasis = `Precio de ${size.name} ${alcohol ? 'con licor' : 'sin licor'}`;
+    }
     if (input.withCandy === true)
       for (const [id, n] of Object.entries(candyRecipe(state, size.id))) add(id, n * qty);
-    description = `${qty} granizado(s) ${size.name} · ${ids.map((id) => state.flavors.find((f) => f.id === id)!.name).join(' / ')}${input.withCandy ? ' · con dulces' : ''}`;
+    description = `${qty} granizado(s) ${size.name} · ${ids.map((id) => state.flavors.find((f) => f.id === id)!.name).join(' / ')}${input.withCandy ? ' · con dulces' : ''}${keptCup ? ' · se conservó el vaso' : ''}`;
   } else if (input.kind === 'open_bag') {
     const fraction = Number(input.fraction);
     check(flavor && [1 / 8, 0.25, 0.5, 7 / 8].includes(fraction), 'Selecciona sabor y fracción derramada.');
