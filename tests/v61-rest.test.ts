@@ -261,9 +261,14 @@ test('pérdida de granizado descuenta receta, vaso y dulces solo al aprobar otra
 });
 test('foto por cantidad, costo estricto y fechas/nota validan también en servidor', () => {
   const s = priced();
-  expect(() =>
-    prepareReportedLoss(s, { ...lossInput(), kind: 'open_bag', flavorId: ids.flavor, fraction: 0.5 }, at),
-  ).toThrow(/fotografía/);
+  // AC-06 (29-dic): una pérdida grande sin foto se acepta con nota; sin foto ni nota, no.
+  const half = { ...lossInput(), kind: 'open_bag', flavorId: ids.flavor, fraction: 0.5 };
+  expect(lossPreview(s, half, at).photoRequired).toBe(true);
+  expect(prepareReportedLoss(s, half, at)).toMatchObject({
+    notes: 'Se regó al servir',
+    evidenceId: undefined,
+  });
+  expect(() => prepareReportedLoss(s, { ...half, notes: '' }, at)).toThrow(/nota si no adjuntas foto/);
   expect(() => prepareReportedLoss(s, { ...lossInput(), notes: '' }, at)).toThrow(/nota/);
   expect(() => prepareReportedLoss(s, { ...lossInput(), from: '2026-11-29T00:00:00Z' }, at)).toThrow(
     /24 horas/,

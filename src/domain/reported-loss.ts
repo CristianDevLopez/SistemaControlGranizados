@@ -317,14 +317,13 @@ export function prepareReportedLoss(
       String(input.what ?? '').length <= 500,
     'La descripción o nota es demasiado larga.',
   );
-  const notes = String(input.notes ?? '').trim(),
+  // Solo texto cuenta como nota: un objeto, false, 0 o una lista no explican la falta de foto.
+  const notes = typeof input.notes === 'string' ? input.notes.trim() : '',
     evidenceId = input.evidenceId ? String(input.evidenceId) : undefined;
   if (timed && input.reasonType === lossReasonLabels.other)
     check(typeof input.notes === 'string' && notes, 'Escribe una nota para el motivo Otro.');
-  check(
-    (timed && options?.employeePreview) || !preview.photoRequired || evidenceId,
-    'Esta pérdida requiere fotografía.',
-  );
+  // AC-06 (29-dic): la foto se pide siempre, pero hay casos sin foto; entonces la nota es obligatoria.
+  // Vale también para las pérdidas grandes, que antes exigían foto sí o sí.
   check(evidenceId || notes, 'Escribe una nota si no adjuntas foto.');
   return {
     ...preview,
