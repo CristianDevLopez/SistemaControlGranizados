@@ -23,6 +23,8 @@ export interface LineShift {
   amount: number;
   /** Un admin autorizó al abrir que lo hiciera alguien que no estaba programado: no pide nota. */
   approved?: true;
+  /** Pide nota aunque el estado no la pida: la programación cambió después de autorizar la apertura. */
+  review?: true;
 }
 export interface PlannedShift {
   personId: string;
@@ -69,7 +71,7 @@ export const statusLabels: Record<ShiftStatus, string> = {
 };
 const reviewStatuses: ShiftStatus[] = ['cover', 'missing', 'extra'];
 export const needsReview = (line: { shifts?: LineShift[] }) =>
-  !!line.shifts?.some((shift) => reviewStatuses.includes(shift.status) && !shift.approved);
+  !!line.shifts?.some((shift) => shift.review || (reviewStatuses.includes(shift.status) && !shift.approved));
 export const stillRunning = (line: { shifts?: LineShift[] }) =>
   !!line.shifts?.some((shift) => shift.status === 'future' || shift.status === 'now');
 
@@ -192,7 +194,9 @@ const approvedText = (register: WorkedRegister, names: Map<string, string>) => {
 };
 /** El turno sigue igual que cuando el admin autorizó: mismo día, titular, tipo, horario y valor. */
 const samePlan = (approved: RegisterApproval['planned'][number], shift: PlannedShift) =>
-  approved.personId === shift.personId &&
+  approved.personId === shift.personId && sameSlot(approved, shift);
+/** Mismo día, tipo, horario y valor (sin mirar quién es el titular). */
+const sameSlot = (approved: RegisterApproval['planned'][number], shift: PlannedShift) =>
   approved.date === shift.date &&
   approved.kind === shift.kind &&
   approved.start === shift.start &&
@@ -247,12 +251,33 @@ export function matchShifts(input: {
   };
   const half = (shift: PlannedShift) => (shift.end - shift.start) / 2;
   const lead = scheduledOpeningLead;
-  for (const shift of input.planned.toSorted((a, b) => a.start - b.start)) {
+  const planned = input.planned.toSorted((a, b) => a.start - b.start);
+  // Primero cada quien reserva lo de sus propios turnos; solo lo que sobre de una caja puede cubrir a otro.
+  const owned = new Map(
+    planned.map((shift) => {
+      const own = input.registers
+        .filter((register) => register.personId === shift.personId && overlap(register, shift) > 0)
+        .toSorted((a, b) => overlap(b, shift) - overlap(a, shift));
+      own.forEach((register) => claim(register, shift));
+      return [shift, own] as const;
+    }),
+  );
+  /**
+   * Una apertura autorizada cuando la persona no estaba programada y que ahora cae en un turno suyo
+   * (la republicaron como titular): sin nota solo si ese turno es el que se autorizó (mismo día, tipo,
+   * horario y valor) o el extra que se sugería.
+   */
+  const changedSince = (register: WorkedRegister, shift: PlannedShift) =>
+    !!register.approval &&
+    !register.approval.planned.some((item) => sameSlot(item, shift)) &&
+    !(
+      !register.approval.planned.some((item) => input.canOpen.has(item.personId)) &&
+      register.approval.extra.kind === shift.kind &&
+      register.approval.extra.amount === shift.amount
+    );
+  for (const shift of planned) {
     const base = { kind: shift.kind, plan: shift.plan };
-    const own = input.registers
-      .filter((register) => register.personId === shift.personId && overlap(register, shift) > 0)
-      .toSorted((a, b) => overlap(b, shift) - overlap(a, shift));
-    own.forEach((register) => claim(register, shift));
+    const own = owned.get(shift)!;
     if (shift.end > input.now) {
       const running = own.find((register) => register.open);
       add(
@@ -272,6 +297,7 @@ export function matchShifts(input: {
     if (own.length) {
       // Si la caja sigue abierta después de la hora programada, el turno todavía no termina.
       const running = own.find((register) => register.open);
+      const changed = !running && own.some((register) => changedSince(register, shift));
       add(
         shift.personId,
         shift.name,
@@ -279,8 +305,11 @@ export function matchShifts(input: {
         {
           ...base,
           status: running ? 'now' : 'ok',
-          text: registerText(running ?? own[0]),
+          text:
+            registerText(running ?? own[0]) +
+            (changed ? ' · la programación cambió después de autorizar la apertura' : ''),
           amount: shift.amount,
+          ...(changed ? { review: true as const } : {}),
         },
         shift.start,
       );

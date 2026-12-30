@@ -251,3 +251,101 @@ test('4 · sin semana publicada, la solicitud avisa que la debe autorizar un adm
   expect(requested.state.shifts.at(-1)!.status).toBe('requested');
   expect(requested.result.message).toBe('Solicitud enviada. Un administrador debe autorizar el turno.');
 });
+
+// Segunda revisión de Cristian (29-dic, sobre 0628db9).
+
+test('1b · si después agregan al reemplazo en el mismo horario, su caja no paga también el turno cubierto', () => {
+  let { state } = relief(
+    publish(empty(), [night(cashier.id)]),
+    second,
+    local(week, '17:00'),
+    local('2027-01-05', '00:30'),
+  );
+  // Republican dejando a la caja de prueba y agregando a la segunda caja en el mismo horario.
+  state = publish(state, [night(cashier.id), night(second.id)], 1);
+  const rows = lines(state);
+  expect(view(rows)).toEqual([
+    [
+      'Caja de prueba',
+      week,
+      0,
+      ['missing La caja la tenía Segunda, que ya cuenta para otro turno a esa hora'],
+    ],
+    ['Segunda caja', week, 60000, ['ok Abrió 5 pm · cerró 12:30 am']],
+  ]);
+  expect(rows.reduce((sum, line) => sum + line.amount, 0)).toBe(60000);
+  expect(rows.map((line) => needsReview(line))).toEqual([true, false]);
+});
+
+test('1b · con dos programados desde el principio, si abre el segundo de la lista se paga un solo turno', () => {
+  let state = publish(empty(), [night(cashier.id), night(second.id)]);
+  state = request(state, second, local(week, '16:30')).state;
+  expect(state.shifts.at(-1)!.status).toBe('open');
+  close(state, state.shifts.at(-1)!.id, local('2027-01-05', '00:30'));
+  const rows = lines(state);
+  expect(view(rows)).toEqual([
+    [
+      'Caja de prueba',
+      week,
+      0,
+      ['missing La caja la tenía Segunda, que ya cuenta para otro turno a esa hora'],
+    ],
+    ['Segunda caja', week, 60000, ['ok Abrió 4:30 pm · cerró 12:30 am']],
+  ]);
+  expect(rows.reduce((sum, line) => sum + line.amount, 0)).toBe(60000);
+});
+
+test('2b · si el reemplazo pasa a titular con otro tipo o valor, la liquidación pide revisión', () => {
+  const morning: Shift = { personId: cashier.id, kind: 'morning', start: '13:00', end: '17:00' };
+  const { state } = relief(publish(empty(), [morning]), second, local(week, '13:00'), local(week, '17:00'));
+
+  // Lo republican solo con la segunda caja, como noche a las mismas horas ($60.000 en vez de $30.000).
+  const changed = publish(structuredClone(state), [{ ...morning, personId: second.id, kind: 'night' }], 1);
+  let rows = lines(changed);
+  expect(view(rows)).toEqual([
+    [
+      'Segunda caja',
+      week,
+      60000,
+      ['ok Abrió 1 pm · cerró 5 pm · la programación cambió después de autorizar la apertura'],
+    ],
+  ]);
+  expect(needsReview(rows[0])).toBe(true);
+
+  // Si solo cambia el titular (mismo turno y valor que se autorizó), no pide nota.
+  const same = publish(structuredClone(state), [{ ...morning, personId: second.id }], 1);
+  rows = lines(same);
+  expect(view(rows)).toEqual([['Segunda caja', week, 30000, ['ok Abrió 1 pm · cerró 5 pm']]]);
+  expect(needsReview(rows[0])).toBe(false);
+});
+
+test('3b · el turno de 6 am autorizado a las 5:30, o abierto desde la Caja del local, queda en el lunes', () => {
+  const morning6: Shift = { personId: cashier.id, kind: 'morning', start: '06:00', end: '10:00' };
+  // El titular pide a las 4:55 (antes de la hora previa) y el admin autoriza a las 5:30.
+  let state = request(publish(empty(), [morning6]), cashier, local(week, '04:55')).state;
+  const requested = state.shifts.at(-1)!;
+  expect(requested.status).toBe('requested');
+  state = authorize(state, requested.id, local(week, '05:30'));
+  const authorized = state.shifts.find((item) => item.id === requested.id)!;
+  expect(authorized).toMatchObject({
+    status: 'open',
+    authorizedBy: admin.id,
+    businessDate: week,
+    operationalExpiresAt: '2027-01-05T06:00:00-05:00',
+    scheduledOpening: { date: week, plan: 'Mañana · 6 – 10 am' },
+  });
+  expect(authorized.unscheduledApproval).toBeUndefined();
+  close(state, authorized.id, local(week, '10:00'));
+  expect(view(lines(state))).toEqual([['Caja de prueba', week, 30000, ['ok Abrió 5:30 am · cerró 10 am']]]);
+  expect(lines(state, '2026-12-28', '2027-01-03')).toEqual([]);
+
+  // Desde la Caja del local (registrada antes del 15-dic) abre directo a las 5:30.
+  const register = { ...cashier, registerAuthorizedBy: admin.id, online: true };
+  const opened = request(publish(empty(), [morning6]), register, local(week, '05:30'));
+  expect(opened.state.shifts.at(-1)).toMatchObject({
+    status: 'open',
+    businessDate: week,
+    operationalExpiresAt: '2027-01-05T06:00:00-05:00',
+  });
+  expect(opened.result.message).toBe('Turno abierto. Presenta el conteo a ciegas para empezar a cobrar.');
+});

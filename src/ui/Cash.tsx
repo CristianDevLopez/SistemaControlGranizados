@@ -761,7 +761,7 @@ function EmployeeCash() {
                 <p className="notice info">
                   {active.previousRegisterShiftId
                     ? 'Relevo de caja. Cuenta la apertura de tu turno antes de cobrar.'
-                    : active.scheduledOpening
+                    : active.scheduledOpening && !active.authorizedBy
                       ? 'Abriste tu turno programado. Presenta el conteo para empezar a vender.'
                       : 'Apertura autorizada. Presenta el conteo para empezar a vender.'}
                 </p>

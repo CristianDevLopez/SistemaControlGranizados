@@ -308,7 +308,10 @@ export interface Shift {
   absentClosing?: { at: string; by: ID; notes: string; countedBy: string };
   requestedAt: string;
   openedAt?: string;
-  /** Abrió sin autorización porque estaba programado a esa hora (semana publicada). */
+  /**
+   * Abrió su turno programado (semana publicada): el turno es del día programado. Si no tiene
+   * `authorizedBy`, abrió sin esperar a un admin.
+   */
   scheduledOpening?: { date: string; plan: string };
   /**
    * Un admin autorizó la apertura de alguien que no estaba programado a esa hora (semana publicada).
