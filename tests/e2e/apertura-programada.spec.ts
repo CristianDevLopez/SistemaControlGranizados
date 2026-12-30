@@ -103,7 +103,7 @@ test('Apertura: el cajero programado abre su turno solo y el admin ve a quién l
     await nav(reviewer, 'Revisiones');
     await expect(
       reviewer.getByText(
-        /^No está programado a esta hora: le toca a Caja de prueba \(Noche · .+\)\. Si autorizas, la nómina le paga ese turno a Apoyo sin pedir nota\. La programación no cambia\.$/,
+        /^No está programado a esta hora: le toca a Caja de prueba \(Noche · .+\)\. Si autorizas y se queda al menos la mitad del turno, la nómina le paga a Apoyo el turno de Caja sin pedir nota\. La programación no cambia\.$/,
       ),
     ).toBeVisible();
     await expect(reviewer.getByRole('button', { name: 'Autorizar turno', exact: true })).toBeVisible();

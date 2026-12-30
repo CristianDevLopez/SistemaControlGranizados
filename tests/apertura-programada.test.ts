@@ -120,7 +120,7 @@ test('si abre otra persona, el admin ve a quién le toca y al autorizar la liqui
   state = requested.state;
   const shift = state.shifts.at(-1)!;
   expect(openingContext(state, shift, profiles, at)).toBe(
-    'No está programado a esta hora: le toca a Caja de prueba (Noche · 4:30 pm – 12:30 am). Si autorizas, la nómina le paga ese turno a Segunda sin pedir nota. La programación no cambia.',
+    'No está programado a esta hora: le toca a Caja de prueba (Noche · 4:30 pm – 12:30 am). Si autorizas y se queda al menos la mitad del turno, la nómina le paga a Segunda el turno de Caja sin pedir nota. La programación no cambia.',
   );
 
   state = authorize(state, shift.id, local(week, '17:15')).state;
@@ -128,7 +128,21 @@ test('si abre otra persona, el admin ve a quién le toca y al autorizar la liqui
   expect(approved).toMatchObject({
     status: 'open',
     authorizedBy: admin.id,
-    unscheduledApproval: { by: admin.id, at: local(week, '17:15'), scheduled: [cashier.id] },
+    unscheduledApproval: {
+      by: admin.id,
+      at: local(week, '17:15'),
+      planned: [
+        {
+          personId: cashier.id,
+          date: week,
+          kind: 'night',
+          start: local(week, '16:30'),
+          end: local('2027-01-05', '00:30'),
+          amount: 60000,
+        },
+      ],
+      extra: { kind: 'night', amount: 60000 },
+    },
   });
   // La programación publicada no cambia.
   expect(state.settings[0].payroll!.weeks![0].days[0].shifts.map((item) => item.personId)).toEqual([
@@ -177,10 +191,14 @@ test('el admin autoriza sin anotar nada si la persona está programada o la sema
   // Nadie programado a esa hora (el martes está cerrado): queda como extra autorizado, sin nota.
   let extra = request(published(), second, local('2027-01-05', '15:00')).state;
   expect(openingContext(extra, extra.shifts.at(-1)!, profiles, local('2027-01-05', '15:05'))).toBe(
-    'No hay nadie programado a esta hora. Si autorizas, la nómina lo cuenta como turno extra sin pedir nota.',
+    'No hay nadie programado a esta hora. Si autorizas, la nómina lo cuenta como turno extra sin pedir nota. La programación no cambia.',
   );
   extra = authorize(extra, extra.shifts.at(-1)!.id, local('2027-01-05', '15:05')).state;
-  expect(extra.shifts.at(-1)!.unscheduledApproval).toMatchObject({ by: admin.id, scheduled: [] });
+  expect(extra.shifts.at(-1)!.unscheduledApproval).toMatchObject({
+    by: admin.id,
+    planned: [],
+    extra: { kind: 'night', amount: 60000 },
+  });
   close(extra, extra.shifts.at(-1)!.id, local('2027-01-05', '19:00'));
   const lines = weekLines(extra, profiles, week, '2027-01-10', local('2027-01-11', '10:00'));
   const tuesday = lines.find((line) => line.date === '2027-01-05')!;

@@ -3,13 +3,11 @@ import {
   configureCutoff,
   operatingDay,
   recordBusinessDate,
-  shiftBusinessDate,
   stampBusinessDates,
 } from './operating-day.ts';
 import { applyProfitDistribution } from './profit-distributions.ts';
-import { applyPayroll, isPayrollCategory, payrollData } from './payroll.ts';
+import { applyPayroll, isPayrollCategory, payrollData, unscheduledApproval } from './payroll.ts';
 import { scheduledAt } from './payroll-week.ts';
-import { publishedDay } from './payroll-plan.ts';
 import { expensePaid, expensePaymentAssignee, expensePaymentPlan } from './expense-payment.ts';
 import { orderSuppliers } from './purchase-plan.ts';
 import {
@@ -2322,6 +2320,7 @@ function applyCommandCore(
         openingSkipped: false,
       };
       state.shifts.push(shift);
+      if (!directOpening) message = 'Solicitud enviada. Un administrador debe autorizar el turno.';
       if (directOpening) {
         for (const other of state.shifts)
           if (other.id !== shift.id && other.status === 'requested') {
@@ -2369,18 +2368,11 @@ function applyCommandCore(
       shift.authorizedBy = offline ? actor.offlineAdminId : actor.id;
       shift.openedAt = command.at;
       shift.status = 'open';
-      // Con la semana publicada, autorizar a alguien que no está programado a esta hora queda anotado:
-      // la programación no cambia y la liquidación le paga el turno sin pedir nota.
-      const payroll = payrollData(state);
-      if (publishedDay(payroll, shiftBusinessDate(state, shift))) {
-        const planned = scheduledAt(payroll.weeks, receivedAt);
-        if (!planned.some((item) => item.personId === shift.cashierId))
-          shift.unscheduledApproval = {
-            by: shift.authorizedBy!,
-            at: command.at,
-            scheduled: [...new Set(planned.map((item) => item.personId))],
-          };
-      }
+      // Con la semana publicada, autorizar a alguien que no está programado a esta hora queda anotado con
+      // lo programado en ese momento: la programación no cambia y, mientras siga igual, la liquidación le
+      // paga el turno sin pedir nota.
+      const approval = unscheduledApproval(state, shift.cashierId, shift.authorizedBy!, command.at);
+      if (approval) shift.unscheduledApproval = approval;
       assignReturnedCash(state, shift);
       if (offline) {
         shift.blindOpening = { ...shift.blindOpening, status: 'authorized' };

@@ -260,6 +260,16 @@ export interface BlindClosing {
 }
 export type ClosingCountMode = 'cash' | 'simple' | 'full';
 
+/** Un turno de la programación publicada, tal como estaba cuando un admin autorizó una apertura. */
+export interface ApprovedPlan {
+  personId: ID;
+  date: string;
+  kind: 'morning' | 'night';
+  /** Inicio y fin del turno programado (ISO). */
+  start: string;
+  end: string;
+  amount: number;
+}
 export interface Shift {
   operationalCutoffMinutes?: number;
   operationalExpiresAt?: string;
@@ -302,9 +312,17 @@ export interface Shift {
   scheduledOpening?: { date: string; plan: string };
   /**
    * Un admin autorizó la apertura de alguien que no estaba programado a esa hora (semana publicada).
-   * La programación no cambia: la liquidación paga a quien abrió y no pide nota.
+   * La programación no cambia: la liquidación paga a quien abrió y no pide nota, mientras lo
+   * programado y los valores sigan como estaban al autorizar.
    */
-  unscheduledApproval?: { by: ID; at: string; scheduled: ID[] };
+  unscheduledApproval?: {
+    by: ID;
+    at: string;
+    /** Lo programado a esa hora al autorizar: turno, titular y valor. Si cambia, se pide revisión. */
+    planned: ApprovedPlan[];
+    /** El turno extra que se sugería al autorizar, por si no había nadie programado. */
+    extra: { kind: 'morning' | 'night'; amount: number };
+  };
   authorizedBy?: ID;
   openingAuthorization?: {
     mode: 'automatic' | 'admin' | 'contingency';

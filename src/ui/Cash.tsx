@@ -652,8 +652,10 @@ function EmployeeCash() {
                 setError('');
                 try {
                   const result = await app.run('request_shift', {}, { onlineOnly: true });
+                  // El servidor dice si abrió (programado o caja del local) o si quedó la solicitud.
+                  // Si no trae un mensaje propio (servidor anterior), es una solicitud pendiente.
                   app.toast(
-                    sharedRegister || result.message
+                    result.message && result.message !== 'Registro guardado.'
                       ? result.message
                       : 'Solicitud enviada. Un administrador debe autorizar el turno.',
                   );

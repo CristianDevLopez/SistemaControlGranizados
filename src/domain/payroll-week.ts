@@ -40,8 +40,16 @@ export interface WorkedRegister {
   start: number;
   end: number;
   open: boolean;
-  /** Admin que autorizó la apertura de alguien que no estaba programado a esa hora. */
-  approvedBy?: string;
+  /** Un admin autorizó la apertura de alguien que no estaba programado a esa hora. */
+  approval?: RegisterApproval;
+}
+export interface RegisterApproval {
+  /** Admin que autorizó. */
+  by: string;
+  /** Lo programado a esa hora cuando autorizó (inicio y fin en milisegundos). */
+  planned: { personId: string; date: string; kind?: ShiftKind; start: number; end: number; amount: number }[];
+  /** El turno extra que se sugería al autorizar. */
+  extra: { kind?: ShiftKind; amount: number };
 }
 export interface MatchedDay {
   personId: string;
@@ -117,6 +125,8 @@ export interface ScheduledNow {
   start: number;
   end: number;
   plan: string;
+  /** Valor del turno (la programación que ve el empleado no lo trae). */
+  amount?: number;
 }
 /**
  * Turnos de semanas publicadas que están en curso a esa hora o empiezan dentro de la próxima hora.
@@ -128,7 +138,7 @@ export function scheduledAt(
         days: {
           date: string;
           closed?: boolean;
-          shifts: Pick<PlanShift, 'personId' | 'kind' | 'start' | 'end'>[];
+          shifts: (Pick<PlanShift, 'personId' | 'kind' | 'start' | 'end'> & { amount?: number })[];
         }[];
       }[]
     | undefined,
@@ -151,6 +161,7 @@ export function scheduledAt(
             start,
             end,
             plan: planLabel(shift.kind, shift.start, shift.end),
+            ...(shift.amount === undefined ? {} : { amount: shift.amount }),
           });
       }
     }
@@ -175,10 +186,18 @@ const overlap = (register: WorkedRegister, shift: PlannedShift) =>
   Math.max(0, Math.min(register.end, shift.end) - Math.max(register.start, shift.start));
 const firstName = (name: string) => name.split(' ')[0];
 const approvedText = (register: WorkedRegister, names: Map<string, string>) => {
-  if (!register.approvedBy) return '';
-  const name = names.get(register.approvedBy);
+  if (!register.approval) return '';
+  const name = names.get(register.approval.by);
   return ' · autorizado por ' + (name ? firstName(name) : 'un administrador') + ' al abrir';
 };
+/** El turno sigue igual que cuando el admin autorizó: mismo día, titular, tipo, horario y valor. */
+const samePlan = (approved: RegisterApproval['planned'][number], shift: PlannedShift) =>
+  approved.personId === shift.personId &&
+  approved.date === shift.date &&
+  approved.kind === shift.kind &&
+  approved.start === shift.start &&
+  approved.end === shift.end &&
+  approved.amount === shift.amount;
 
 export function matchShifts(input: {
   planned: PlannedShift[];
@@ -202,12 +221,38 @@ export function matchShifts(input: {
     days.set(key, day);
   };
   const used = new Set<WorkedRegister>();
+  // El rato de cada caja que ya cuenta para un turno: una misma franja no paga dos turnos.
+  const claimed = new Map<WorkedRegister, [number, number][]>();
+  const claim = (register: WorkedRegister, shift: PlannedShift) => {
+    used.add(register);
+    const from = Math.max(register.start, shift.start);
+    const to = Math.min(register.end, shift.end);
+    if (to > from) claimed.set(register, [...(claimed.get(register) ?? []), [from, to]]);
+  };
+  /** Lo que la caja estuvo abierta en el turno y todavía no cuenta para otro. */
+  const free = (register: WorkedRegister, shift: PlannedShift) => {
+    const from = Math.max(register.start, shift.start);
+    const to = Math.min(register.end, shift.end);
+    let total = Math.max(0, to - from);
+    let cursor = from;
+    for (const [start, end] of (claimed.get(register) ?? []).toSorted((a, b) => a[0] - b[0])) {
+      const a = Math.max(start, cursor);
+      const b = Math.min(end, to);
+      if (b > a) {
+        total -= b - a;
+        cursor = b;
+      }
+    }
+    return total;
+  };
+  const half = (shift: PlannedShift) => (shift.end - shift.start) / 2;
+  const lead = scheduledOpeningLead;
   for (const shift of input.planned.toSorted((a, b) => a.start - b.start)) {
     const base = { kind: shift.kind, plan: shift.plan };
     const own = input.registers
       .filter((register) => register.personId === shift.personId && overlap(register, shift) > 0)
       .toSorted((a, b) => overlap(b, shift) - overlap(a, shift));
-    own.forEach((register) => used.add(register));
+    own.forEach((register) => claim(register, shift));
     if (shift.end > input.now) {
       const running = own.find((register) => register.open);
       add(
@@ -257,15 +302,15 @@ export function matchShifts(input: {
       continue;
     }
     const cover = input.registers
-      .filter(
-        (register) =>
-          register.personId !== shift.personId && overlap(register, shift) * 2 >= shift.end - shift.start,
-      )
-      .toSorted((a, b) => overlap(b, shift) - overlap(a, shift))[0];
+      .filter((register) => register.personId !== shift.personId && free(register, shift) >= half(shift))
+      .toSorted((a, b) => free(b, shift) - free(a, shift))[0];
     if (cover) {
-      used.add(cover);
+      claim(cover, shift);
       const coverName = input.names.get(cover.personId) ?? 'otra persona';
-      const approval = approvedText(cover, input.names);
+      // Sin nota solo si el admin autorizó justo este turno y sigue igual (titular, horario y valor).
+      const approval = cover.approval?.planned.some((item) => samePlan(item, shift))
+        ? approvedText(cover, input.names)
+        : '';
       add(
         shift.personId,
         shift.name,
@@ -298,6 +343,10 @@ export function matchShifts(input: {
       continue;
     }
     const anyone = input.registers.some((register) => overlap(register, shift) > 0);
+    // La caja estuvo abierta casi todo el turno, pero ese rato ya cuenta para otro turno a la misma hora.
+    const taken = input.registers.find(
+      (register) => register.personId !== shift.personId && overlap(register, shift) >= half(shift),
+    );
     add(
       shift.personId,
       shift.name,
@@ -305,16 +354,35 @@ export function matchShifts(input: {
       {
         ...base,
         status: 'missing',
-        text: anyone ? 'Otra persona abrió solo parte del turno' : 'No se abrió la caja',
+        text: taken
+          ? 'La caja la tenía ' +
+            firstName(input.names.get(taken.personId) ?? 'otra persona') +
+            ', que ya cuenta para otro turno a esa hora'
+          : anyone
+            ? 'Otra persona abrió solo parte del turno'
+            : 'No se abrió la caja',
         amount: 0,
       },
       shift.start,
     );
   }
+  /** Quienes abren caja y estaban programados a la hora en que abrió (o empezaban dentro de la hora). */
+  const plannedAt = (at: number) =>
+    input.planned.filter(
+      (shift) => input.canOpen.has(shift.personId) && shift.start - lead <= at && at < shift.end,
+    );
   for (const register of input.registers) {
     const name = input.payable.get(register.personId);
     if (used.has(register) || !name) continue;
     const extra = input.extra(register);
+    // Extra sin nota solo si al autorizar no había nadie programado, sigue sin haberlo y el valor es el mismo.
+    // Un relevo o una cobertura parcial de un turno programado pide nota.
+    const approved =
+      !!register.approval &&
+      !register.approval.planned.some((item) => input.canOpen.has(item.personId)) &&
+      !plannedAt(register.start).length &&
+      register.approval.extra.kind === extra.kind &&
+      register.approval.extra.amount === extra.amount;
     add(
       register.personId,
       name,
@@ -323,9 +391,9 @@ export function matchShifts(input: {
         kind: extra.kind,
         status: register.open ? 'now' : 'extra',
         plan: extra.plan,
-        text: registerText(register) + approvedText(register, input.names),
+        text: registerText(register) + (approved ? approvedText(register, input.names) : ''),
         amount: extra.amount,
-        ...(register.approvedBy ? { approved: true as const } : {}),
+        ...(approved ? { approved: true as const } : {}),
       },
       register.start,
     );
