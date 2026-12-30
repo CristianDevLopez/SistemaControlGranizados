@@ -59,6 +59,17 @@ describe('AC-06 · foto o nota, y hora aproximada', () => {
     expect(() => report(state, cups())).toThrow('Escribe una nota si no adjuntas foto.');
   });
 
+  it('solo texto cuenta como nota: un objeto, false, 0 o una lista no reemplazan la foto', () => {
+    const state = fixture();
+    for (const notes of [{}, false, 0, [], ['nota'], null])
+      expect(() => prepareReportedLoss(state, sealedBag({ notes }), at), JSON.stringify(notes)).toThrow(
+        'Escribe una nota si no adjuntas foto.',
+      );
+    expect(() => report(state, sealedBag({ notes: {} }))).toThrow('Escribe una nota si no adjuntas foto.');
+    // Con foto, lo que no es texto se guarda como nota vacía (nunca «[object Object]»).
+    expect(prepareReportedLoss(state, sealedBag({ notes: {}, evidenceId: ids.photo }), at).notes).toBe('');
+  });
+
   it('con foto la nota es opcional (salvo el motivo Otro)', () => {
     const state = fixture();
     expect(prepareReportedLoss(state, sealedBag({ evidenceId: ids.photo }), at)).toMatchObject({

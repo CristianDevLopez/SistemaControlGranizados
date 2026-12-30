@@ -317,7 +317,8 @@ export function prepareReportedLoss(
       String(input.what ?? '').length <= 500,
     'La descripción o nota es demasiado larga.',
   );
-  const notes = String(input.notes ?? '').trim(),
+  // Solo texto cuenta como nota: un objeto, false, 0 o una lista no explican la falta de foto.
+  const notes = typeof input.notes === 'string' ? input.notes.trim() : '',
     evidenceId = input.evidenceId ? String(input.evidenceId) : undefined;
   if (timed && input.reasonType === lossReasonLabels.other)
     check(typeof input.notes === 'string' && notes, 'Escribe una nota para el motivo Otro.');
