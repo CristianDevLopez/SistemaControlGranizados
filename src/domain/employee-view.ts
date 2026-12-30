@@ -296,6 +296,7 @@ export function employeeView(full: State, actor: Actor, at = new Date().toISOStr
           cashierId: actor.id,
           deviceId: shift.deviceId,
           businessDate: shift.businessDate,
+          scheduledOpening: shift.scheduledOpening,
           operationalCutoffMinutes: shift.operationalCutoffMinutes,
           operationalExpiresAt: shift.operationalExpiresAt,
           requestedAt: shift.requestedAt,

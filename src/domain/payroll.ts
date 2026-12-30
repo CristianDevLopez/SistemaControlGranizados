@@ -19,7 +19,13 @@ import {
   type ShiftTemplate,
 } from './payroll-plan.ts';
 import { rehearsalShift } from './closing-archive.ts';
-import { cutoffMinutes, shiftBusinessDate, shiftExpiresAt } from './operating-day.ts';
+import {
+  cutoffMinutes,
+  operatingDay,
+  plannedOpeningDate,
+  shiftBusinessDate,
+  shiftExpiresAt,
+} from './operating-day.ts';
 import {
   dayStart,
   evidenceChanged,
@@ -29,13 +35,14 @@ import {
   matchShifts,
   needsReview,
   planLabel,
+  scheduledAt,
   stillRunning,
   type LineShift,
   type PlannedShift,
   type WorkedRegister,
 } from './payroll-week.ts';
 import { profitSource } from './profit-distributions.ts';
-import type { Actor, Command, Expense, Profile, State } from './types.ts';
+import type { Actor, Command, Expense, Profile, Shift, State } from './types.ts';
 
 export const payrollCategory = 'Personal por días (apoyo)';
 const payrollClassification = {
@@ -367,6 +374,141 @@ function plannedShifts(state: State, payroll: Payroll, from: string, to: string,
   return planned;
 }
 
+/** Turno extra que se sugiere por la hora de apertura: el tipo de turno que empieza más cerca, con su valor. */
+export function extraSuggestion(payroll: Payroll, date: string, opened: number) {
+  const template = shiftTemplate(payroll);
+  const at = (opened - dayStart(date)) / 60000;
+  const distance = (kind: (typeof shiftKinds)[number]) =>
+    Math.abs(minutes(templateSlot(template, kind, date).start) - at);
+  const kind = shiftKinds.toSorted((a, b) => distance(a) - distance(b))[0];
+  return { kind, amount: templateSlot(template, kind, date).amount };
+}
+
+type Scheduled = ReturnType<typeof scheduledAt>[number];
+/** Quienes abren caja (los que pueden cubrir y ser cubiertos en la liquidación). */
+const openers = (profiles: Profile[]) =>
+  new Set(profiles.filter((person) => person.role === 'encargado').map((person) => person.id));
+/** El titular ya abrió caja en ese turno: lo que venga después es un relevo, no una cobertura. */
+const alreadyWorked = (state: State, item: Scheduled, now: number) =>
+  state.shifts.some(
+    (other) =>
+      other.cashierId === item.personId &&
+      !!other.openedAt &&
+      !other.cancellation &&
+      ['open', 'closed', 'provisional'].includes(other.status) &&
+      Date.parse(other.openedAt) < item.end &&
+      (other.closedAt ? Date.parse(other.closedAt) : now) > item.start,
+  );
+/**
+ * El turno que cubre quien abre a esa hora sin estar programado: el primero de otro que abre caja, que
+ * no abrió su titular y del que queda al menos la mitad por delante (como en la liquidación). Es el
+ * único que el aviso promete pagar sin nota, y la autorización queda ligada a él.
+ */
+function coveredShift(state: State, others: Scheduled[], at: string) {
+  const now = Date.parse(at);
+  return others.find(
+    (item) =>
+      !alreadyWorked(state, item, now) && (item.end - Math.max(now, item.start)) * 2 >= item.end - item.start,
+  );
+}
+const approvedPlan = (item: Scheduled) => ({
+  personId: item.personId,
+  date: item.date,
+  kind: item.kind,
+  start: new Date(item.start).toISOString(),
+  end: new Date(item.end).toISOString(),
+  amount: item.amount ?? 0,
+});
+
+/**
+ * Lo que queda anotado cuando un admin autoriza la apertura de alguien que no está programado a esa
+ * hora: lo programado en ese momento (turno, titular y valor), el turno que el aviso dijo que cubre y el
+ * extra que se sugería. Así la liquidación sabe si lo autorizado sigue igual. Sin semana publicada o si
+ * está programado, nada. Sin personas (`profiles` vacío) no promete cubrir ningún turno.
+ */
+export function unscheduledApproval(
+  state: State,
+  cashierId: string,
+  by: string,
+  at: string,
+  profiles: Profile[],
+): Shift['unscheduledApproval'] {
+  const payroll = payrollData(state);
+  const planned = scheduledAt(payroll.weeks, at);
+  const today = operatingDay(state.settings[0], at);
+  if (!planned.length && !publishedDay(payroll, today)) return undefined;
+  if (planned.some((item) => item.personId === cashierId)) return undefined;
+  const opens = openers(profiles);
+  const covers = coveredShift(
+    state,
+    planned.filter((item) => opens.has(item.personId)),
+    at,
+  );
+  const date = plannedOpeningDate(
+    planned.map((item) => item.date),
+    today,
+  );
+  return {
+    by,
+    at,
+    planned: planned.map(approvedPlan),
+    ...(covers ? { covers: approvedPlan(covers) } : {}),
+    extra: extraSuggestion(payroll, date, Date.parse(at)),
+  };
+}
+
+/**
+ * Lo que ve el admin al autorizar una apertura con la semana publicada: si la persona está programada
+ * a esa hora y, si no, a quién le toca y si la nómina pedirá nota. Sin semana publicada no dice nada.
+ * Sigue las mismas reglas que la liquidación (`matchShifts`) y nombra el mismo turno que queda anotado.
+ */
+export function openingContext(state: State, shift: Shift, profiles: Profile[], at: string) {
+  const payroll = payrollData(state);
+  const planned = scheduledAt(payroll.weeks, at);
+  if (!planned.length && !publishedDay(payroll, operatingDay(state.settings[0], at))) return undefined;
+  const own = planned.find((item) => item.personId === shift.cashierId);
+  if (own) return 'Está programado: ' + own.plan + '.';
+  const name = (personId: string) => profiles.find((person) => person.id === personId)?.name;
+  const first = (personId: string) => (name(personId) ?? 'Otra persona').split(' ')[0];
+  const cashier = name(shift.cashierId)?.split(' ')[0] ?? 'quien abre';
+  const opens = openers(profiles);
+  const others = planned.filter((item) => opens.has(item.personId));
+  const unchanged = ' La programación no cambia.';
+  if (!others.length)
+    return (
+      'No hay nadie programado a esta hora. Si autorizas, la nómina lo cuenta como turno extra sin pedir nota.' +
+      unchanged
+    );
+  const now = Date.parse(at);
+  const worked = (item: Scheduled) => alreadyWorked(state, item, now);
+  const listing =
+    'No está programado a esta hora: le toca a ' +
+    others.map((item) => (name(item.personId) ?? 'Otra persona') + ' (' + item.plan + ')').join(' y ') +
+    '.';
+  const covered = coveredShift(state, others, at);
+  if (covered) {
+    const rest = others.filter((item) => item !== covered && !worked(item));
+    return (
+      listing +
+      ' Si autorizas y se queda al menos la mitad del turno, la nómina le paga a ' +
+      cashier +
+      ' el turno de ' +
+      first(covered.personId) +
+      ' sin pedir nota.' +
+      (rest.length
+        ? ' El turno de ' + rest.map((item) => first(item.personId)).join(' y ') + ' sí pide nota.'
+        : '') +
+      unchanged
+    );
+  }
+  return (
+    listing +
+    (others.some(worked) ? ' Es un relevo' : ' Queda menos de la mitad del turno') +
+    ', así que la nómina pedirá una nota para pagarlo.' +
+    unchanged
+  );
+}
+
 /** Aperturas de caja de verdad (sin ensayos, solicitudes ni turnos anulados) con día operativo entre las fechas. */
 function workedRegisters(state: State, from: string, to: string, now: number): WorkedRegister[] {
   return state.shifts.flatMap((shift) => {
@@ -379,7 +521,37 @@ function workedRegisters(state: State, from: string, to: string, now: number): W
     const expires = Date.parse(shiftExpiresAt(state, shift));
     const open = shift.status !== 'closed' && !shift.closedAt && now < expires;
     const end = shift.closedAt ? Date.parse(shift.closedAt) : open ? now : Math.min(expires, now);
-    return [{ personId: shift.cashierId, date, start, end: Math.max(start, end), open }];
+    return [
+      {
+        personId: shift.cashierId,
+        date,
+        start,
+        end: Math.max(start, end),
+        open,
+        ...(shift.unscheduledApproval?.planned
+          ? {
+              approval: {
+                by: shift.unscheduledApproval.by,
+                planned: shift.unscheduledApproval.planned.map((item) => ({
+                  ...item,
+                  start: Date.parse(item.start),
+                  end: Date.parse(item.end),
+                })),
+                ...(shift.unscheduledApproval.covers
+                  ? {
+                      covers: {
+                        ...shift.unscheduledApproval.covers,
+                        start: Date.parse(shift.unscheduledApproval.covers.start),
+                        end: Date.parse(shift.unscheduledApproval.covers.end),
+                      },
+                    }
+                  : {}),
+                extra: shift.unscheduledApproval.extra,
+              },
+            }
+          : {}),
+      },
+    ];
   });
 }
 
@@ -402,7 +574,6 @@ export function weekLines(
     ...profiles.map((person) => [person.id, person.name] as const),
     ...people.map((person) => [person.id, person.name] as const),
   ]);
-  const template = shiftTemplate(payroll);
   const unavailable = decidedDays(state, liquidationId);
   const now = Date.parse(at);
   return matchShifts({
@@ -412,17 +583,10 @@ export function weekLines(
     payable,
     names,
     now,
-    extra: (register) => {
-      const opened = (register.start - dayStart(register.date)) / 60000;
-      const distance = (kind: (typeof shiftKinds)[number]) =>
-        Math.abs(minutes(templateSlot(template, kind, register.date).start) - opened);
-      const kind = shiftKinds.toSorted((a, b) => distance(a) - distance(b))[0];
-      return {
-        kind,
-        amount: templateSlot(template, kind, register.date).amount,
-        plan: 'No estaba programado',
-      };
-    },
+    extra: (register) => ({
+      ...extraSuggestion(payroll, register.date, register.start),
+      plan: 'No estaba programado',
+    }),
   })
     .filter((day) => !unavailable.has(payrollKey(day.personId, day.date)))
     .map((day): PayrollLine => {

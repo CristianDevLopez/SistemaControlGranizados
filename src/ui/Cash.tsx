@@ -6,6 +6,8 @@ import { GlobalCountDialog } from './V5Inventory.tsx';
 import { turnMoneyCards } from '../domain/employee-view.ts';
 import { ShiftAuthorization } from './ShiftAuthorization.tsx';
 import { businessDay } from '../domain/business-date.ts';
+import { openingContext } from '../domain/payroll.ts';
+import { scheduledAt } from '../domain/payroll-week.ts';
 import { useEffect, useRef, useState } from 'react';
 import { Plus, ClipboardCheck, ShieldCheck, Wallet } from 'lucide-react';
 import { useApp } from '../lib/store.tsx';
@@ -609,6 +611,10 @@ function EmployeeCash() {
   // Cualquier cajero con permiso pide turno desde su equipo. Con el turno de otro cajero abierto, solo envía a caja.
   const canStart = actor.role !== 'apoyo' && hasPermission(actor, 'shifts') && !state.sharedShift;
   const sharedRegister = !!actor.registerAuthorizedBy;
+  // Con la semana publicada, quien está programado a esta hora abre sin esperar a un admin.
+  const myTurn = scheduledAt(state.ownPayrollSchedule?.weeks, new Date().toISOString()).find(
+    (item) => item.personId === actor.id,
+  );
   const [count, setCount] = useState<EmployeeCountKind | null>(null);
   const { beforeCount, merchandisePrompt } = useMerchandiseBeforeCount();
   const [employeeTab, setEmployeeTab] = useState<'current' | 'history'>('current');
@@ -646,8 +652,10 @@ function EmployeeCash() {
                 setError('');
                 try {
                   const result = await app.run('request_shift', {}, { onlineOnly: true });
+                  // El servidor dice si abrió (programado o caja del local) o si quedó la solicitud.
+                  // Si no trae un mensaje propio (servidor anterior), es una solicitud pendiente.
                   app.toast(
-                    sharedRegister
+                    result.message && result.message !== 'Registro guardado.'
                       ? result.message
                       : 'Solicitud enviada. Un administrador debe autorizar el turno.',
                   );
@@ -662,10 +670,15 @@ function EmployeeCash() {
             }}
           >
             <Plus size={17} />
-            {starting ? (sharedRegister ? 'Abriendo…' : 'Solicitando…') : 'Abrir turno'}
+            {starting ? (sharedRegister || myTurn ? 'Abriendo…' : 'Solicitando…') : 'Abrir turno'}
           </button>
         )}
       </div>
+      {!active && canStart && myTurn && !sharedRegister && (
+        <p className="notice info" role="status">
+          Te toca {myTurn.plan}. Abres sin esperar autorización.
+        </p>
+      )}
       {sharedRegister && !active && state.registerClosingPending && (
         <p className="notice info" role="status">
           Un administrador debe confirmar el cierre anterior. Después podrás abrir y contar tu turno.
@@ -748,7 +761,9 @@ function EmployeeCash() {
                 <p className="notice info">
                   {active.previousRegisterShiftId
                     ? 'Relevo de caja. Cuenta la apertura de tu turno antes de cobrar.'
-                    : 'Apertura autorizada. Presenta el conteo para empezar a vender.'}
+                    : active.scheduledOpening && !active.authorizedBy
+                      ? 'Abriste tu turno programado. Presenta el conteo para empezar a vender.'
+                      : 'Apertura autorizada. Presenta el conteo para empezar a vender.'}
                 </p>
               )}
               {opening === 'matched' && (
@@ -1043,6 +1058,10 @@ function AdminCash() {
     admin = actor.role === 'admin',
     owns = hasPermission(actor, 'shifts') && isShiftCashier({ ...actor, online: app.online }, active),
     directOpening = admin && app.online;
+  const authorizeContext =
+    active?.status === 'requested' && admin
+      ? openingContext(state, active, profiles, new Date().toISOString())
+      : undefined;
   const { auditId, auditRequest, nextOpeningAudit } = state.settings[0];
   const { beforeCount, merchandisePrompt } = useMerchandiseBeforeCount();
   const operationalAudit =
@@ -1166,6 +1185,9 @@ function AdminCash() {
                 </div>
               )}
               {cashTab === 'current' && <AbsentClosingNotice shift={active} profiles={profiles} />}
+              {cashTab === 'current' && active.status === 'requested' && admin && authorizeContext && (
+                <p className="notice info">{authorizeContext}</p>
+              )}
               <div className="button-row">
                 {cashTab === 'current' && active.status === 'requested' && admin && (
                   <button

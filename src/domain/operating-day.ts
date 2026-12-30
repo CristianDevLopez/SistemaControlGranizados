@@ -99,12 +99,26 @@ export function recordBusinessDate(state: State, record: object): string {
   return date ? operatingDay(state.settings[0], date) : '';
 }
 
+/**
+ * Día operativo de una apertura ligada a la programación publicada. Si se abre antes del corte para un
+ * turno programado del día siguiente (p. ej. a las 5:30 am para el de 6 am), el turno es de ese día.
+ */
+export function plannedOpeningDate(plannedDates: string[], day: string) {
+  const dates = [...new Set(plannedDates)];
+  return dates.length === 1 && dates[0] > day ? dates[0] : day;
+}
+
 /** Stamp only newly recorded events; historic immutable rows are backfilled by the migration. */
 export function stampBusinessDates(before: State, state: State) {
   const priorShifts = new Map(before.shifts.map((shift) => [shift.id, shift]));
   for (const shift of state.shifts) {
     if (shift.openedAt && !priorShifts.get(shift.id)?.openedAt) {
-      shift.businessDate = operatingDay(state.settings[0], shift.openedAt);
+      shift.businessDate = plannedOpeningDate(
+        shift.scheduledOpening
+          ? [shift.scheduledOpening.date]
+          : (shift.unscheduledApproval?.planned ?? []).map((item) => item.date),
+        operatingDay(state.settings[0], shift.openedAt),
+      );
       shift.operationalCutoffMinutes = cutoffMinutes(state.settings[0], shift.openedAt);
       shift.operationalExpiresAt = `${addDays(shift.businessDate, 1)}T${cutoffTime(shift.operationalCutoffMinutes)}:00-05:00`;
     }
