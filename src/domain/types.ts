@@ -323,6 +323,8 @@ export interface Shift {
     at: string;
     /** Lo programado a esa hora al autorizar: turno, titular y valor. Si cambia, se pide revisión. */
     planned: ApprovedPlan[];
+    /** El turno que el aviso dijo que cubre sin nota. Sin él (relevo o cobertura parcial), pide nota. */
+    covers?: ApprovedPlan;
     /** El turno extra que se sugería al autorizar, por si no había nadie programado. */
     extra: { kind: 'morning' | 'night'; amount: number };
   };

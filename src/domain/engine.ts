@@ -2379,7 +2379,13 @@ function applyCommandCore(
       );
       if (planned) shift.scheduledOpening = { date: planned.date, plan: planned.plan };
       else {
-        const approval = unscheduledApproval(state, shift.cashierId, shift.authorizedBy!, command.at);
+        const approval = unscheduledApproval(
+          state,
+          shift.cashierId,
+          shift.authorizedBy!,
+          command.at,
+          access?.profiles ?? [],
+        );
         if (approval) shift.unscheduledApproval = approval;
       }
       assignReturnedCash(state, shift);

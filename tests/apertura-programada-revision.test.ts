@@ -349,3 +349,81 @@ test('3b · el turno de 6 am autorizado a las 5:30, o abierto desde la Caja del 
   });
   expect(opened.result.message).toBe('Turno abierto. Presenta el conteo a ciegas para empezar a cobrar.');
 });
+
+// Tercera revisión de Cristian (29-dic, sobre 0cfe0db): la exención va ligada al turno que nombró el
+// aviso, y cuando el reemplazo pasa a titular se mira cuánto cubrió de verdad.
+
+test('3r-1 · la exención es solo para el turno que nombró el aviso, aunque después republiquen', () => {
+  const morningA: Shift = { personId: cashier.id, kind: 'morning', start: '13:00', end: '17:00' };
+  const nightC: Shift = { personId: third.id, kind: 'night', start: '13:30', end: '17:30' };
+  const authorized = relief(
+    publish(empty(), [morningA, nightC]),
+    second,
+    local(week, '13:30'),
+    local(week, '17:30'),
+  );
+  expect(authorized.context).toBe(
+    'No está programado a esta hora: le toca a Caja de prueba (Mañana · 1 – 5 pm) y Tercera caja (Noche · 1:30 – 5:30 pm). Si autorizas y se queda al menos la mitad del turno, la nómina le paga a Segunda el turno de Caja sin pedir nota. El turno de Tercera sí pide nota. La programación no cambia.',
+  );
+  expect(authorized.shift.unscheduledApproval?.covers).toMatchObject({
+    personId: cashier.id,
+    kind: 'morning',
+    amount: 30000,
+  });
+  expect(view(lines(authorized.state))).toEqual([
+    ['Caja de prueba', week, 0, ['missing Lo cubrió Segunda caja · autorizado por Administrador al abrir ✓']],
+    [
+      'Segunda caja',
+      week,
+      30000,
+      ['cover Cubrió a Caja · abrió 1:30 pm · cerró 5:30 pm · autorizado por Administrador al abrir ✓'],
+    ],
+    ['Tercera caja', week, 0, ['missing La caja la tenía Segunda, que ya cuenta para otro turno a esa hora']],
+  ]);
+
+  // Dejan solo a C y republican: la caja de B cubre a C, pero el aviso no prometió ese turno.
+  let rows = lines(publish(structuredClone(authorized.state), [nightC], 1));
+  expect(view(rows)).toEqual([
+    ['Segunda caja', week, 60000, ['cover Cubrió a Tercera · abrió 1:30 pm · cerró 5:30 pm']],
+    ['Tercera caja', week, 0, ['missing Lo cubrió Segunda caja']],
+  ]);
+  expect(rows.map((line) => needsReview(line))).toEqual([true, true]);
+
+  // Dejan a B como titular del turno de C: tampoco es el turno que nombró el aviso.
+  rows = lines(publish(structuredClone(authorized.state), [{ ...nightC, personId: second.id }], 1));
+  expect(view(rows)).toEqual([
+    [
+      'Segunda caja',
+      week,
+      60000,
+      ['ok Abrió 1:30 pm · cerró 5:30 pm · la programación cambió después de autorizar la apertura'],
+    ],
+  ]);
+  expect(needsReview(rows[0])).toBe(true);
+
+  // Como titular del turno que sí nombró el aviso (el de A), cubriendo más de la mitad: sin nota.
+  rows = lines(publish(structuredClone(authorized.state), [{ ...morningA, personId: second.id }], 1));
+  expect(view(rows)).toEqual([['Segunda caja', week, 30000, ['ok Abrió 1:30 pm · cerró 5:30 pm']]]);
+  expect(needsReview(rows[0])).toBe(false);
+});
+
+test('3r-2 · una cobertura parcial no queda sin nota aunque republiquen el turno a nombre del reemplazo', () => {
+  const morningA: Shift = { personId: cashier.id, kind: 'morning', start: '13:00', end: '17:00' };
+  const partial = relief(publish(empty(), [morningA]), second, local(week, '16:30'), local(week, '17:00'));
+  expect(partial.context).toBe(
+    'No está programado a esta hora: le toca a Caja de prueba (Mañana · 1 – 5 pm). Queda menos de la mitad del turno, así que la nómina pedirá una nota para pagarlo. La programación no cambia.',
+  );
+  expect(partial.shift.unscheduledApproval?.covers).toBeUndefined();
+
+  // Republican el turno de A a nombre de B: media hora no paga $30.000 sin nota.
+  const rows = lines(publish(structuredClone(partial.state), [{ ...morningA, personId: second.id }], 1));
+  expect(view(rows)).toEqual([
+    [
+      'Segunda caja',
+      week,
+      30000,
+      ['ok Abrió 4:30 pm · cerró 5 pm · la programación cambió después de autorizar la apertura'],
+    ],
+  ]);
+  expect(needsReview(rows[0])).toBe(true);
+});

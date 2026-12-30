@@ -45,11 +45,21 @@ export interface WorkedRegister {
   /** Un admin autorizó la apertura de alguien que no estaba programado a esa hora. */
   approval?: RegisterApproval;
 }
+export interface ApprovedShift {
+  personId: string;
+  date: string;
+  kind?: ShiftKind;
+  start: number;
+  end: number;
+  amount: number;
+}
 export interface RegisterApproval {
   /** Admin que autorizó. */
   by: string;
   /** Lo programado a esa hora cuando autorizó (inicio y fin en milisegundos). */
-  planned: { personId: string; date: string; kind?: ShiftKind; start: number; end: number; amount: number }[];
+  planned: ApprovedShift[];
+  /** El turno que el aviso dijo que cubría sin nota. */
+  covers?: ApprovedShift;
   /** El turno extra que se sugería al autorizar. */
   extra: { kind?: ShiftKind; amount: number };
 }
@@ -193,10 +203,10 @@ const approvedText = (register: WorkedRegister, names: Map<string, string>) => {
   return ' · autorizado por ' + (name ? firstName(name) : 'un administrador') + ' al abrir';
 };
 /** El turno sigue igual que cuando el admin autorizó: mismo día, titular, tipo, horario y valor. */
-const samePlan = (approved: RegisterApproval['planned'][number], shift: PlannedShift) =>
+const samePlan = (approved: ApprovedShift, shift: PlannedShift) =>
   approved.personId === shift.personId && sameSlot(approved, shift);
 /** Mismo día, tipo, horario y valor (sin mirar quién es el titular). */
-const sameSlot = (approved: RegisterApproval['planned'][number], shift: PlannedShift) =>
+const sameSlot = (approved: ApprovedShift, shift: PlannedShift) =>
   approved.date === shift.date &&
   approved.kind === shift.kind &&
   approved.start === shift.start &&
@@ -264,17 +274,21 @@ export function matchShifts(input: {
   );
   /**
    * Una apertura autorizada cuando la persona no estaba programada y que ahora cae en un turno suyo
-   * (la republicaron como titular): sin nota solo si ese turno es el que se autorizó (mismo día, tipo,
-   * horario y valor) o el extra que se sugería.
+   * (la republicaron como titular): sin nota solo si cubrió de verdad al menos la mitad de ese turno y
+   * es el que el aviso dijo que cubría (mismo día, tipo, horario y valor) o, si no había nadie
+   * programado, el extra que se sugería.
    */
-  const changedSince = (register: WorkedRegister, shift: PlannedShift) =>
-    !!register.approval &&
-    !register.approval.planned.some((item) => sameSlot(item, shift)) &&
-    !(
-      !register.approval.planned.some((item) => input.canOpen.has(item.personId)) &&
-      register.approval.extra.kind === shift.kind &&
-      register.approval.extra.amount === shift.amount
+  const changedSince = (register: WorkedRegister, shift: PlannedShift) => {
+    const approval = register.approval;
+    if (!approval) return false;
+    if (overlap(register, shift) < half(shift)) return true;
+    if (approval.covers) return !sameSlot(approval.covers, shift);
+    return !(
+      !approval.planned.some((item) => input.canOpen.has(item.personId)) &&
+      approval.extra.kind === shift.kind &&
+      approval.extra.amount === shift.amount
     );
+  };
   for (const shift of planned) {
     const base = { kind: shift.kind, plan: shift.plan };
     const own = owned.get(shift)!;
@@ -336,10 +350,9 @@ export function matchShifts(input: {
     if (cover) {
       claim(cover, shift);
       const coverName = input.names.get(cover.personId) ?? 'otra persona';
-      // Sin nota solo si el admin autorizó justo este turno y sigue igual (titular, horario y valor).
-      const approval = cover.approval?.planned.some((item) => samePlan(item, shift))
-        ? approvedText(cover, input.names)
-        : '';
+      // Sin nota solo si es el turno que nombró el aviso al autorizar y sigue igual (titular, horario y valor).
+      const covers = cover.approval?.covers;
+      const approval = covers && samePlan(covers, shift) ? approvedText(cover, input.names) : '';
       add(
         shift.personId,
         shift.name,

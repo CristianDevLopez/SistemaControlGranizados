@@ -200,3 +200,56 @@ it('abrir antes del corte para el turno de 6 am deja la caja guardada en ese dí
     }),
   ).toBe('2027-01-13');
 }, 60000);
+
+// Tercera revisión (29-dic): al autorizar, el servidor anota el turno que nombró el aviso. Para eso el
+// gateway le pasa las personas al motor (quién abre caja).
+it('al autorizar a un reemplazo, la caja guardada dice qué turno cubre', async () => {
+  const titular = crypto.randomUUID();
+  await db.db.query('insert into auth.users(id,email) values($1,$2)', [titular, `${titular}@test.invalid`]);
+  await db.forBranch(branchId).saveProfile({
+    id: titular,
+    name: 'Segunda caja',
+    username: 'caja2',
+    role: 'encargado',
+    active: true,
+    permissions: { shifts: true },
+  });
+  const later = '2027-01-18';
+  now = local('2027-01-17', '10:00');
+  const published = await submit(
+    cmd(
+      'payroll',
+      {
+        action: 'publish_week',
+        week: later,
+        version: 0,
+        days: weekDates(later).map((date, index) => ({
+          date,
+          closed: index !== 0,
+          reason: '',
+          shifts: index === 0 ? [{ personId: titular, kind: 'morning', start: '13:00', end: '17:00' }] : [],
+        })),
+      },
+      admin,
+      { at: now },
+    ),
+    admin,
+  );
+  expect(published.status, published.message).toBe('accepted');
+  await db.db.exec('delete from public.shifts');
+  now = local(later, '13:00');
+  const requested = await submit(cmd('request_shift', {}, cashier, { at: now, shiftId: undefined }), cashier);
+  expect(requested.status, requested.message).toBe('accepted');
+  now = local(later, '13:05');
+  const shiftId = requested.referenceId;
+  const authorized = await submit(
+    cmd('authorize_shift', { shiftId, base: 0 }, admin, { at: now, shiftId }),
+    admin,
+  );
+  expect(authorized.status, authorized.message).toBe('accepted');
+  const stored = (await db.forBranch(branchId).load()).state.shifts.find((shift) => shift.id === shiftId)!;
+  expect(stored.unscheduledApproval).toMatchObject({
+    by: admin.id,
+    covers: { personId: titular, date: later, kind: 'morning', amount: 30000 },
+  });
+}, 60000);
