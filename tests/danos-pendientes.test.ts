@@ -147,6 +147,18 @@ const decide = (state: State, approve: boolean) => {
   const request = state.requests.find((r) => r.type === 'damage' && r.status === 'pending')!;
   return step(state, 'resolve_request', { requestId: request.id, approve }, admin).state;
 };
+/** Quien lo reportó lo retira antes de entregar el cierre (AC-10): mismo efecto que un rechazo. */
+const withdraw = (state: State) => {
+  const request = state.requests.find((r) => r.type === 'damage' && r.status === 'pending')!;
+  const next = step(state, 'withdraw_request', { requestId: request.id }, cashierActor).state;
+  expect(next.requests.find((r) => r.id === request.id)).toMatchObject({ status: 'rejected' });
+  expect(next.requests.find((r) => r.id === request.id)!.withdrawnAt).toBeTruthy();
+  return next;
+};
+const refusals = [
+  ['rechazado', (state: State) => decide(state, false)],
+  ['retirado por quien lo reportó', withdraw],
+] as const;
 const mermas = (state: State) =>
   state.requests
     .filter((r) => r.merma?.article === cup() && !r.merma.superseded)
@@ -217,15 +229,16 @@ for (const v5 of [false, true])
         });
       }
 
-      it('rechazado antes de contar: es un faltante normal del cierre', () => {
-        let s = decide(report(ready(v5)).state, false);
-        s = close(s, 16, short);
-        expect(recounted).toBe(true);
-        expect(closingCount(s).differences![cup()]).toBe(-4);
-        s = review(s);
-        expect(stockBalances(s)[cup()]).toBe(16);
-        expect(mermas(s)).toEqual(['Cierre:4']);
-      });
+      for (const [how, refuse] of refusals)
+        it(`${how} antes de contar: es un faltante normal del cierre`, () => {
+          let s = refuse(report(ready(v5)).state);
+          s = close(s, 16, short);
+          expect(recounted).toBe(true);
+          expect(closingCount(s).differences![cup()]).toBe(-4);
+          s = review(s);
+          expect(stockBalances(s)[cup()]).toBe(16);
+          expect(mermas(s)).toEqual(['Cierre:4']);
+        });
     });
   }
 
@@ -233,17 +246,23 @@ for (const v5 of [false, true])
 // cierre no se aprueba solo y la merma la registra la revisión, una sola vez.
 for (const v5 of [false, true])
   describe(`rechazo entre el conteo y la entrega · ${v5 ? 'inventario v5' : 'sin v5'}`, () => {
-    it('rechazado antes de entregar: el cierre pasa a revisión y queda una merma de 4', () => {
-      let s = count(report(ready(v5)).state, 16, 0);
-      expect(recounted).toBe(false);
-      later();
-      s = handOver(decide(s, false));
-      expect(s.shifts[0].closingReview?.automatic).toBeFalsy();
-      expect(s.shifts[0].closingReview?.status).toBe('pending');
-      expect(mermas(s)).toEqual([]);
-      s = review(s);
-      expect(stockBalances(s)[cup()]).toBe(16);
-      expect(mermas(s)).toEqual(['Cierre:4']);
+    for (const [how, refuse] of refusals)
+      it(`${how} antes de entregar: el cierre pasa a revisión y queda una merma de 4`, () => {
+        let s = count(report(ready(v5)).state, 16, 0);
+        expect(recounted).toBe(false);
+        later();
+        s = handOver(refuse(s));
+        expect(s.shifts[0].closingReview?.automatic).toBeFalsy();
+        expect(s.shifts[0].closingReview?.status).toBe('pending');
+        expect(mermas(s)).toEqual([]);
+        s = review(s);
+        expect(stockBalances(s)[cup()]).toBe(16);
+        expect(mermas(s)).toEqual(['Cierre:4']);
+      });
+
+    it('después de entregar el cierre ya no se puede retirar: lo decide un admin', () => {
+      const s = handOver(count(report(ready(v5)).state, 16, 0));
+      expect(() => withdraw(s)).toThrow(/[Tt]urno (ya se cerró|cerrado)/);
     });
 
     it('rechazado después de entregar: el cierre se aprobó solo y queda una merma de 4', () => {

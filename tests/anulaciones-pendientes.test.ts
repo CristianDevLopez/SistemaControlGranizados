@@ -338,7 +338,13 @@ interface Setup {
   miscount?: boolean;
 }
 
-function scenario(setup: Setup, c: Case, when: When) {
+/** Quien la pidió la retira antes de entregar el cierre (AC-10): mismo efecto que un rechazo. */
+const withdraw = (state: State) => {
+  const request = state.requests.find((r) => r.type === 'void' && r.status === 'pending')!;
+  return step(state, 'withdraw_request', { requestId: request.id }, cashierActor).state;
+};
+
+function scenario(setup: Setup, c: Case, when: When, withdrawn = false) {
   clock = NOW;
   const first = sell(ready(setup.v5), setup.method);
   let state = first.state;
@@ -354,7 +360,7 @@ function scenario(setup: Setup, c: Case, when: When) {
   later();
   state = ask(state, first.orderId, c.corrected ? 'Error en el pedido' : 'El cliente se arrepintió');
   if (c.thrown) state = reportThrown(state);
-  const decideAll = (s: State) => decideDamage(decide(s, c.approve), true);
+  const decideAll = (s: State) => decideDamage(withdrawn ? withdraw(s) : decide(s, c.approve), true);
   const counted = c.cups - (setup.miscount ? 1 : 0);
   if (when === 'antes del conteo') {
     later();
@@ -419,6 +425,29 @@ for (const setup of SETUPS) {
           const order = state.orders.find((o) => o.id === orderId)!;
           expect(order.status).toBe(c.approve ? 'voided' : 'paid');
         });
+      // Retirarla mientras el turno sigue abierto deja exactamente lo mismo que si un admin la rechaza.
+      if (!c.approve)
+        for (const when of ['antes del conteo', 'entre el conteo y la entrega'] as const)
+          it(`${c.name.replace('rechazada', 'retirada por quien la pidió')} · ${when}`, () => {
+            const rejected = scenario(setup, c, when).state;
+            const { state } = scenario(setup, c, when, true);
+            const request = state.requests.find((r) => r.type === 'void')!;
+            expect(request).toMatchObject({
+              status: 'rejected',
+              resolutionNotes: 'Retirada por quien la pidió.',
+            });
+            expect(request.withdrawnAt).toBeTruthy();
+            expect(balances(state)).toEqual(balances(rejected));
+            expect(cupMermas(state)).toEqual(cupMermas(rejected));
+            expect(cashMermas(state)).toBe(cashMermas(rejected));
+            // Igual salvo los ids, que cambian en cada corrida.
+            const review = (s: State) => ({ ...s.shifts[0].closingReview, countId: undefined });
+            expect(review(state)).toEqual(review(rejected));
+            expect(state.shifts[0].v4Reviews?.at(-1)?.count.paymentDifferences).toEqual(
+              rejected.shifts[0].v4Reviews?.at(-1)?.count.paymentDifferences,
+            );
+            expect(state.orders.find((o) => o.id === request.referenceId)!.status).toBe('paid');
+          });
     }
   });
 }

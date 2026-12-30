@@ -1,8 +1,10 @@
 import { useState } from 'react';
 import { pendingSince, requestLabels, transferPending } from '../domain/requests.ts';
+import { requestStatus } from '../domain/withdraw-request.ts';
 import type { State } from '../domain/types.ts';
 import { useApp } from '../lib/store.tsx';
 import { OwnClosing } from './OwnClosing.tsx';
+import { WithdrawButton } from './WithdrawButton.tsx';
 import { Badge, Empty, FieldsForm, Modal, Panel, date, money, stateNames } from './components.tsx';
 
 export function employeeRequestCount(state: State) {
@@ -84,16 +86,21 @@ export function EmployeeRequests({ onShift }: { onShift: () => void }) {
         {submitted.length ? (
           <div className="requests-list">
             {submitted.map((item) => (
-              <article className="request-card" key={item.id}>
+              <article className={item.withdrawnAt ? 'request-card withdrawn' : 'request-card'} key={item.id}>
                 <Badge tone={item.status === 'pending' ? 'orange' : 'neutral'}>
-                  {stateNames[item.status]}
+                  {stateNames[requestStatus(item)]}
                 </Badge>
                 <h3>{requestLabels[item.type]}</h3>
                 {'orderNumber' in item && item.orderNumber && <p>Pedido #{item.orderNumber}</p>}
                 <p>{item.notes}</p>
-                {item.resolutionNotes && <p>{item.resolutionNotes}</p>}
+                {item.resolutionNotes && <small>{item.resolutionNotes}</small>}
                 {item.at && (
                   <small>{(item.status === 'pending' && pendingSince(item.at)) || date(item.at)}</small>
+                )}
+                {item.withdrawable && (
+                  <div className="button-row">
+                    <WithdrawButton requestId={item.id} label={requestLabels[item.type]} />
+                  </div>
                 )}
               </article>
             ))}

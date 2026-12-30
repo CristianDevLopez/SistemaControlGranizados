@@ -1,4 +1,6 @@
 import { pendingSince } from '../domain/requests.ts';
+import { withdrawBlock } from '../domain/withdraw-request.ts';
+import { WithdrawButton } from './WithdrawButton.tsx';
 import { useMemo, useState } from 'react';
 import { inventoryOpenings } from '../domain/inventory.ts';
 import { operatingDay, shiftBusinessDate } from '../domain/operating-day.ts';
@@ -316,7 +318,9 @@ export function OpeningVoidReview({ request }: { request: Request }) {
           ? 'Anulación pendiente'
           : request.status === 'approved'
             ? 'Aprobada'
-            : 'Rechazada'}
+            : request.withdrawnAt
+              ? 'Retirada por quien la pidió'
+              : 'Rechazada'}
       </p>
       {request.status === 'pending' && (
         <div className="button-row">
@@ -339,7 +343,14 @@ export function OpeningVoidReview({ request }: { request: Request }) {
       )}
       {request.status === 'pending' && blocked && <p>{blocked}</p>}
       {request.by === actor.id && request.status === 'pending' && (
-        <p>Otro administrador debe revisar tu solicitud.</p>
+        <>
+          <p>Otro administrador debe revisar tu solicitud.</p>
+          {!withdrawBlock(state, actor, request) && (
+            <div className="button-row">
+              <WithdrawButton requestId={request.id} label="Anular apertura" />
+            </div>
+          )}
+        </>
       )}
       {decision !== undefined && (
         <Modal

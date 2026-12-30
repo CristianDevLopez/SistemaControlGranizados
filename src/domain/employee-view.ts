@@ -16,6 +16,7 @@ import { isPendingProfitAttempt, isProfitLine } from './profit-distributions.ts'
 
 import { initialState } from './initial.ts';
 import { openingBlock } from './opening-void.ts';
+import { withdrawBlock } from './withdraw-request.ts';
 import {
   archivedRequest,
   archivedShiftReview,
@@ -684,13 +685,15 @@ export function employeeView(full: State, actor: Actor, at = new Date().toISOStr
         (request) =>
           request.by === actor.id && request.type === 'payment_change' && !archivedRequest(full, request),
       )
-      .map(({ id, at, status, notes, resolutionNotes, referenceId }) => ({
-        id,
-        at,
-        status,
-        notes,
-        resolutionNotes,
-        orderNumber: full.orders.find((order) => order.id === referenceId)?.number,
+      .map((request) => ({
+        id: request.id,
+        at: request.at,
+        status: request.status,
+        notes: request.notes,
+        resolutionNotes: request.resolutionNotes,
+        withdrawnAt: request.withdrawnAt,
+        withdrawable: !withdrawBlock(full, actor, request),
+        orderNumber: full.orders.find((order) => order.id === request.referenceId)?.number,
       }));
   safe.ownRequests =
     full.ownRequests ??
@@ -702,13 +705,15 @@ export function employeeView(full: State, actor: Actor, at = new Date().toISOStr
           !['payment_change', 'shift_explanation', 'sync', 'change'].includes(request.type) &&
           !archivedRequest(full, request),
       )
-      .map(({ id, type, at, status, notes, resolutionNotes }) => ({
-        id,
-        type,
-        at,
-        status,
-        notes,
-        resolutionNotes,
+      .map((request) => ({
+        id: request.id,
+        type: request.type,
+        at: request.at,
+        status: request.status,
+        notes: request.notes,
+        resolutionNotes: request.resolutionNotes,
+        withdrawnAt: request.withdrawnAt,
+        withdrawable: !withdrawBlock(full, actor, request),
       }));
   safe.shiftReviewPrompt =
     full.shiftReviewPrompt ??

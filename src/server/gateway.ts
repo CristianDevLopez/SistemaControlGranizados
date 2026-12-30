@@ -57,6 +57,7 @@ const staffCommands = new Set([
   'request_transfer',
   'execute_transfer',
   'answer_shift_review',
+  'withdraw_request',
   'open_package',
   'open_supply',
   'open_bag',

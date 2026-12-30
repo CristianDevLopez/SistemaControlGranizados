@@ -2175,6 +2175,11 @@ dd {
 .request-card h3 {
   font-size: 15px;
 }
+.request-card.withdrawn h3,
+.request-card.withdrawn > p {
+  text-decoration: line-through;
+  color: var(--muted, #6b7280);
+}
 .inventory-card > strong {
   display: block;
   font-size: 27px;

@@ -259,6 +259,7 @@ const schema: Record<string, string[]> = {
     'resolutionNotes',
     'resolutionId',
     'change',
+    'withdrawnAt',
   ],
   goals: [
     'id',

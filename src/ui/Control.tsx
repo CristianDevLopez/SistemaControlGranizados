@@ -1,4 +1,6 @@
 import { TurnCorrectionButton } from './TurnCorrection.tsx';
+import { requestStatus, withdrawBlock } from '../domain/withdraw-request.ts';
+import { WithdrawButton } from './WithdrawButton.tsx';
 import { closingCupPackageHints, openingCupPackageHints } from '../domain/closing-hints.ts';
 import { legacyOpeningNeedsReview } from '../domain/turn-review.ts';
 import { isProfitLine } from '../domain/profit-distributions.ts';
@@ -501,7 +503,7 @@ function LegacyControl({
                                 ? liquidAlertLabels[request.liquidAlert.kind]
                                 : requestLabels[request.type]
                         }
-                        status={request.status}
+                        status={requestStatus(request)}
                         at={request.at}
                       >
                         <p>{request.notes}</p>
@@ -676,6 +678,9 @@ function LegacyControl({
                               >
                                 {entry.pending && !own ? 'Revisar arqueo' : 'Ver arqueo'}
                               </button>
+                            )}
+                            {entry.pending && !withdrawBlock(state, actor, request) && (
+                              <WithdrawButton requestId={request.id} label={requestLabels[request.type]} />
                             )}
                             {ordinary &&
                               !auditCount?.global &&
@@ -1060,6 +1065,11 @@ function LegacyControl({
                       Ver arqueo
                     </button>
                   )}
+                  {entry.source === 'request' && !withdrawBlock(state, actor, entry.item) && (
+                    <div className="button-row">
+                      <WithdrawButton requestId={entry.item.id} label={title} />
+                    </div>
+                  )}
                 </article>
               );
             })}
@@ -1181,7 +1191,7 @@ function RequestCard({
   children: import('react').ReactNode;
 }) {
   return (
-    <article className="request-card">
+    <article className={status === 'withdrawn' ? 'request-card withdrawn' : 'request-card'}>
       <div className="request-head">
         <div>
           <Badge tone={pending ? 'orange' : 'neutral'}>

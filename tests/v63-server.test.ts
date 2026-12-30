@@ -191,6 +191,32 @@ it('cajero offline, aprobación independiente y reintento pasan por API y Postgr
   expect((await store.load()).state.stock).toEqual(once.stock);
 });
 
+it('el cajero retira su solicitud por API y PostgreSQL: queda «Retirada» y el inventario no cambia', async () => {
+  const r = await requested(),
+    loaded = await store.load();
+  const withdraw = (actor: Actor) => ({
+    ...cmd('withdraw_request', { requestId: r.requestId }, actor, {
+      at: new Date(time + 1000).toISOString(),
+      configVersion: loaded.state.settings[0].version,
+    }),
+    branchId,
+  });
+  const refused = await send(other, {}, withdraw(other));
+  expect(refused).toMatchObject({
+    message: 'Solo quien hizo la solicitud puede retirarla.',
+    code: 'FORBIDDEN',
+    finalRejection: true,
+  });
+  const result = await send(cashier, {}, withdraw(cashier));
+  expect(result.status, JSON.stringify(result)).toBe('accepted');
+  const after = (await store.load()).state;
+  const request = after.requests.find((item) => item.id === r.requestId)!;
+  expect(request).toMatchObject({ status: 'rejected', reviewedBy: cashier.id });
+  expect(request.withdrawnAt).toBeTruthy();
+  expect(stockBalances(after)).toEqual(stockBalances(loaded.state));
+  expect(after.bags.find((bag) => bag.id === r.openingId)?.voidedAt).toBeUndefined();
+});
+
 it('el commit rechaza una reversión alterada y conserva la solicitud pendiente', async () => {
   const r = await requested(),
     loaded = await store.load(),

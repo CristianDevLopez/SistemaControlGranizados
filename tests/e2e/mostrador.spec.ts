@@ -952,4 +952,19 @@ test('sube una evidencia desde la cámara o archivo y la vincula a una anulació
     )
     .toBe(1);
   await expect(page.getByRole('button', { name: 'Estado de sincronización' })).toContainText('Sincronizado');
+
+  // AC-10: la pidió por error, la retira antes de entregar el cierre y queda tachada como «Retirada».
+  await nav(page, 'Solicitudes');
+  const card = page.locator('.request-card').filter({ hasText: 'Corrección de prueba con fotografía' });
+  await card.getByRole('button', { name: 'Retirar', exact: true }).click();
+  const confirm = page.getByRole('dialog');
+  await expect(confirm.getByText('Queda como «Retirada» y no cambia nada')).toBeVisible();
+  await confirm.getByRole('button', { name: 'Retirar solicitud', exact: true }).click();
+  await expect(page.getByText('Solicitud retirada. Si te equivocaste, pide la correcta.')).toBeVisible();
+  await expect(card).toHaveClass(/withdrawn/);
+  await expect(card).toContainText('Retirada');
+  await expect(card.getByRole('button', { name: 'Retirar', exact: true })).toHaveCount(0);
+  await nav(page, 'Pedidos');
+  await page.getByRole('button', { name: 'Cobrados', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Solicitar anulación', exact: true })).toBeVisible();
 });
