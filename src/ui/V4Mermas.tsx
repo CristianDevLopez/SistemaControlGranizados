@@ -40,7 +40,7 @@ const shortDate = new Intl.DateTimeFormat('es-CO', {
 });
 const dayText = (day: string) => shortDate.format(new Date(day + 'T12:00:00Z'));
 
-function turnLabel(shift?: Shift) {
+export function turnLabel(shift?: Shift) {
   if (!shift) return 'Sin turno asociado';
   return [date(shift.openedAt ?? shift.requestedAt), shift.closedAt && date(shift.closedAt)]
     .filter(Boolean)

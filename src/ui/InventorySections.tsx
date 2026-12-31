@@ -6,6 +6,7 @@ import { useApp } from '../lib/store.tsx';
 import { V4Stock } from './V4Stock.tsx';
 import { CandyPackages, LiquidPerformancePanel } from './V5Inventory.tsx';
 import { InventoryLossReports } from './V4Mermas.tsx';
+import { MermaMonthReport } from './MermaMonthReport.tsx';
 import { OpeningHistory } from './OpeningVoids.tsx';
 import { Panel, date } from './components.tsx';
 import { presentations } from '../domain/v5-inventory.ts';
@@ -114,6 +115,7 @@ export function InventorySections({
         )}
         {tab === 'loss' && (
           <>
+            <MermaMonthReport />
             {report('liquid')}
             <LiquidPerformancePanel state={state} />
             <InventoryLossReports />

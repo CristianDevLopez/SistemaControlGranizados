@@ -160,6 +160,26 @@ export function lossQuoteReady(input: Record<string, any>) {
       return false;
   }
 }
+/**
+ * MR-20: la merma lleva siempre las dos medidas. El líquido suelto que se pierde vale, en venta, los
+ * vasos de 16 oz que habría dado, al precio de su tipo (con o sin licor). Devuelve el valor por onza,
+ * o nada si no hay un tamaño con precio de ese tipo.
+ */
+export function looseLiquidSale(state: State, flavorId: string) {
+  const liquor = !!state.flavors.find((f) => f.id === flavorId)?.alcohol;
+  const reference = state.sizes
+    .filter((s) => s.active && s.id !== COOLER_SIZE_ID && s.cups > 0 && s.ounces > 0)
+    .sort((a, b) => Math.abs(a.ounces - 16) - Math.abs(b.ounces - 16))[0];
+  const price = reference && ((liquor ? reference.alcoholPrice : reference.plainPrice) ?? 0);
+  if (!price) return undefined;
+  return {
+    saleValue: price / reference.cups / reference.ounces,
+    saleBasis: `Vasos de ${reference.name} ${liquor ? 'con licor' : 'sin licor'} que habría dado`,
+    /** Tamaño de referencia: las onzas entre `cupOunces` son los vasos que habría dado el líquido. */
+    cupName: reference.name,
+    cupOunces: reference.ounces,
+  };
+}
 export function lossPreview(state: State, input: Record<string, any>, at: string) {
   const components: Record<string, number> = {};
   let description = '';
@@ -176,18 +196,11 @@ export function lossPreview(state: State, input: Record<string, any>, at: string
   );
   const flavor = state.flavors.find((f) => f.id === input.flavorId && f.active);
   const size = state.sizes.find((s) => s.id === input.sizeId && s.active);
-  // MR-20: la merma lleva siempre las dos medidas. El líquido suelto que se pierde vale, en venta, los
-  // vasos de 16 oz que habría dado, al precio de su tipo (con o sin licor).
   const liquidSale = (flavorId: string) => {
-    const liquor = !!state.flavors.find((f) => f.id === flavorId)?.alcohol;
-    const reference = state.sizes
-      .filter((s) => s.active && s.id !== COOLER_SIZE_ID && s.cups > 0 && s.ounces > 0)
-      .sort((a, b) => Math.abs(a.ounces - 16) - Math.abs(b.ounces - 16))[0];
-    const price = reference && ((liquor ? reference.alcoholPrice : reference.plainPrice) ?? 0);
-    if (!price) return;
+    const sale = looseLiquidSale(state, flavorId);
+    if (!sale) return;
     saleArticle = 'liquid:' + flavorId;
-    saleValue = price / reference.cups / reference.ounces;
-    saleBasis = `Vasos de ${reference.name} ${liquor ? 'con licor' : 'sin licor'} que habría dado`;
+    ({ saleValue, saleBasis } = sale);
   };
   if (input.kind === 'served') {
     const ids = Array.isArray(input.flavorIds) ? [...new Set<string>(input.flavorIds)] : [];
