@@ -159,11 +159,11 @@ describe('vaso conservado por la API y PostgreSQL', () => {
     return result.results[0];
   };
 
-  it('la consulta de costo del cajero y el reporte aprobado respetan la casilla', async () => {
+  it('la consulta de costo del admin y el reporte aprobado respetan la casilla', async () => {
     clock = NOW;
     const sizeId = (await db.load()).state.sizes[0].id;
     const body = { kind: 'served', flavorIds: [ids.flavor], sizeId, quantity: 1, keptCup: true };
-    const preview = await post('loss-preview', body, cashier);
+    const preview = await post('loss-preview', body, admin);
     expect(preview.description).toContain('se conservó el vaso');
     expect(preview).not.toHaveProperty('components');
     const report = await command(

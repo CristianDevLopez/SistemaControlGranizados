@@ -978,13 +978,8 @@ export function createGateway(options: GatewayOptions) {
         await rate(`loss-preview:${profile.id}`, 60, 60);
         // El costo no usa el estado de subida de fotos ni de avisos: no se consultan.
         const { state } = await store.load({ enrich: false });
-        assert(
-          actor.role === 'admin' ||
-            (state.shifts.some((s) => s.status === 'open' && s.cashierId === actor.id) &&
-              hasPermission(actor, 'inventory')),
-          'Solo el responsable del turno o un admin puede consultar el costo.',
-          'FORBIDDEN',
-        );
+        // Los costos no se le muestran a caja: quien reporta una pérdida no los necesita.
+        assert(actor.role === 'admin', 'Solo un admin puede consultar el costo.', 'FORBIDDEN');
         const preview = lossPreview(state, body, new Date().toISOString());
         return json({
           estimatedCost: preview.estimatedCost,

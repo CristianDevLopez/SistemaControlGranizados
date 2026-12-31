@@ -10,7 +10,7 @@ beforeAll(async () => {
   api = createGateway({ backend: db, allowedOrigins: [], now: () => new Date(NOW) });
 }, 60000);
 afterAll(async () => await db?.db.close());
-test('la cotización de pérdida permite solo responsable/admin y no revela saldos ni costos unitarios', async () => {
+test('la cotización de pérdida es solo para un admin: caja no recibe ningún costo', async () => {
   for (const actor of [cashier, admin, support]) {
     const response = await api(
       new Request('http://localhost/dexter/loss-preview', {
@@ -30,12 +30,13 @@ test('la cotización de pérdida permite solo responsable/admin y no revela sald
         }),
       }),
     );
-    expect(response.status).toBe(actor.role === 'apoyo' ? 403 : 200);
+    expect(response.status).toBe(actor.role === 'admin' ? 200 : 403);
     const result = await response.json();
     expect(result).not.toHaveProperty('components');
     expect(result).not.toHaveProperty('unitCosts');
     expect(result).not.toHaveProperty('stock');
-    if (actor.role !== 'apoyo') expect(result).toHaveProperty('estimatedCost');
+    if (actor.role === 'admin') expect(result).toHaveProperty('estimatedCost');
+    else expect(result).not.toHaveProperty('estimatedCost');
   }
 });
 
