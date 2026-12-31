@@ -7,7 +7,15 @@ import type { Merma } from './v4-types.ts';
 
 type Cost = NonNullable<Merma['costBreakdown']>[string];
 
-function componentValue(state: State, article: string, at: string): Omit<Cost, 'quantity'> {
+// MR-15: toda merma lleva costo. Sin compra anterior se usa la primera compra posterior y queda
+// como «estimado», con la fecha de esa compra. `later: false` reproduce la regla anterior y sirve para
+// reconstruir el desglose de pérdidas viejas que no lo guardaron.
+function componentValue(
+  state: State,
+  article: string,
+  at: string,
+  { later = true }: { later?: boolean } = {},
+): Omit<Cost, 'quantity'> {
   const settings = state.settings[0];
   if (article === 'cash') return { unitCost: 1, source: 'real' };
   const candy = candies(state).find((item) => item.id === article);
@@ -20,18 +28,30 @@ function componentValue(state: State, article: string, at: string): Omit<Cost, '
     candidates.set(article.replace('liquid:', 'sealed_bag:'), settings.bagOunces);
   for (const item of configured.filter((item) => item.candyId === article))
     candidates.set('candy_pack:' + item.id, item.contents);
-  for (const shipment of state.shipments
-    .filter(
-      (item) =>
-        item.at <= at &&
-        item.status !== 'voided' &&
-        (!item.expenseId ||
-          state.expenses.some((expense) => expense.id === item.expenseId && expense.status === 'approved')),
-    )
-    .sort((a, b) => b.at.localeCompare(a.at))) {
-    const row = shipment.items.find((item) => candidates.has(item.article) && item.unitCost > 0);
+  const purchases = state.shipments.filter(
+    (item) =>
+      item.status !== 'voided' &&
+      (!item.expenseId ||
+        state.expenses.some((expense) => expense.id === item.expenseId && expense.status === 'approved')),
+  );
+  const priced = (shipment: State['shipments'][number]) =>
+    shipment.items.find((item) => candidates.has(item.article) && item.unitCost > 0);
+  for (const shipment of purchases.filter((item) => item.at <= at).sort((a, b) => b.at.localeCompare(a.at))) {
+    const row = priced(shipment);
     if (row) return { unitCost: row.unitCost / candidates.get(row.article)!, source: 'real' };
   }
+  if (later)
+    for (const shipment of purchases
+      .filter((item) => item.at > at)
+      .sort((a, b) => a.at.localeCompare(b.at))) {
+      const row = priced(shipment);
+      if (row)
+        return {
+          unitCost: row.unitCost / candidates.get(row.article)!,
+          source: 'estimated',
+          purchaseAt: shipment.at,
+        };
+    }
   const reference = configured.find((item) => item.candyId === article && item.active && item.cost > 0);
   const supply = settings.v5?.supplyCatalog?.find((item) => item.id === article && item.cost > 0);
   const estimate =
@@ -61,37 +81,49 @@ export function revalueCurrentMonthLosses(before: State, state: State, at: strin
   const oldIds = new Set(before.requests.filter((request) => request.merma).map((request) => request.id));
   for (const request of state.requests) {
     const loss = request.merma;
-    if (
-      !loss ||
-      loss.superseded ||
-      !oldIds.has(request.id) ||
-      !recordBusinessDate(state, request).startsWith(month)
-    )
-      continue;
+    if (!loss || loss.superseded || !oldIds.has(request.id)) continue;
+    // El costo ya puesto solo cambia dentro del mes operativo. Lo que quedó sin costo se completa
+    // aunque sea de un mes anterior (MR-15).
+    const currentMonth = recordBusinessDate(state, request).startsWith(month);
+    if (!currentMonth && !loss.costMissing) continue;
+    const lossAt = mermaDate(state, request);
     const items = { [loss.article]: loss.quantity, ...(loss.emptyCup ? {} : loss.components) };
-    const breakdown = loss.costBreakdown ?? lossCostBreakdown(before, items, mermaDate(state, request));
+    const breakdown =
+      loss.costBreakdown ??
+      Object.fromEntries(
+        Object.entries(items).map(([article, quantity]) => [
+          article,
+          { quantity, ...componentValue(before, article, lossAt, { later: false }) },
+        ]),
+      );
     if (!loss.costBreakdown && Math.abs(totalLossCost(breakdown) - loss.unitCost * loss.quantity) > 0.000001)
       continue;
     const changed: string[] = [];
     for (const [article, row] of Object.entries(breakdown)) {
       if (row.source === 'real') continue;
-      const previous = componentValue(before, article, at);
-      const next = componentValue(state, article, at);
-      const hadPresentation = before.settings[0].v5?.presentations?.some(
-        (item) => (item.candyId === article || 'candy_pack:' + item.id === article) && item.cost > 0,
-      );
-      const hasPresentation = state.settings[0].v5?.presentations?.some(
-        (item) => (item.candyId === article || 'candy_pack:' + item.id === article) && item.cost > 0,
-      );
-      if (
-        !(next.source === 'real' && previous.source !== 'real') &&
-        !(
-          next.source === 'estimated' &&
-          (previous.source === 'missing' || (!hadPresentation && hasPresentation))
+      let next: Omit<Cost, 'quantity'> | undefined;
+      if (currentMonth) {
+        const previous = componentValue(before, article, at);
+        const now = componentValue(state, article, at);
+        const hadPresentation = before.settings[0].v5?.presentations?.some(
+          (item) => (item.candyId === article || 'candy_pack:' + item.id === article) && item.cost > 0,
+        );
+        const hasPresentation = state.settings[0].v5?.presentations?.some(
+          (item) => (item.candyId === article || 'candy_pack:' + item.id === article) && item.cost > 0,
+        );
+        if (
+          (now.source === 'real' && previous.source !== 'real') ||
+          (now.source === 'estimated' &&
+            (previous.source === 'missing' || (!hadPresentation && hasPresentation)))
         )
-      )
-        continue;
-      breakdown[article] = { ...row, ...next };
+          next = now;
+      }
+      if (!next && row.source === 'missing') {
+        const filled = componentValue(state, article, lossAt);
+        if (filled.source !== 'missing') next = filled;
+      }
+      if (!next) continue;
+      breakdown[article] = { quantity: row.quantity, ...next };
       changed.push(article);
     }
     if (!changed.length) continue;

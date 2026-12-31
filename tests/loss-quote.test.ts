@@ -71,3 +71,31 @@ it('lo escrito en «¿Qué?» no cambia el costo, la foto obligatoria ni los cos
     lossQuoteInput({ what: 'V' }, 'other', 'closed'),
   );
 });
+
+it('MR-20 el líquido suelto que se pierde lleva precio de venta: los vasos de 16 oz que habría dado', () => {
+  const sixteen = state.sizes.find((item) => item.ounces === 16)!;
+  const spilled = lossPreview(state, { kind: 'open_bag', flavorId: ids.flavor, fraction: 0.5 }, NOW);
+  expect(spilled).toMatchObject({
+    saleArticle: 'liquid:' + ids.flavor,
+    saleValue: sixteen.alcoholPrice! / 16,
+    saleBasis: `Vasos de ${sixteen.name} con licor que habría dado`,
+  });
+  // 80 oz de un sabor sin licor son 5 vasos de 16 oz sin licor.
+  const other = lossPreview(
+    state,
+    { kind: 'other', what: 'Falla de máquina', article: 'liquid:' + ids.plain, quantity: 80 },
+    NOW,
+  );
+  expect(other.saleArticle).toBe('liquid:' + ids.plain);
+  expect(other.saleValue! * other.components['liquid:' + ids.plain]).toBe(5 * sixteen.plainPrice!);
+  expect(other.saleBasis).toBe(`Vasos de ${sixteen.name} sin licor que habría dado`);
+});
+
+it('MR-20 no cambia el precio de venta del granizado servido ni se lo pone a lo que no es líquido', () => {
+  const served = lossPreview(state, { kind: 'served', sizeId: size, flavorIds: [ids.flavor] }, NOW);
+  expect(served.saleArticle).toBe('cup:' + size);
+  expect(lossPreview(state, { kind: 'cups', sizeId: size, quantity: 2 }, NOW).saleArticle).toBeUndefined();
+  expect(
+    lossPreview(state, { kind: 'other', what: 'Vaso roto', article: 'cup:' + size }, NOW).saleArticle,
+  ).toBeUndefined();
+});

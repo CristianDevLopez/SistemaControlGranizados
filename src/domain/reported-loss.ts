@@ -3,6 +3,7 @@ import { articles } from './engine.ts';
 import { candies, candyRecipe, componentCost } from './v4-catalog.ts';
 import { presentations, packageArticle, netBagOunces } from './v5-inventory.ts';
 import { addDays, businessDay } from './business-date.ts';
+import { COOLER_SIZE_ID } from './initial.ts';
 
 const lossReasonLabels = {
   damaged: 'Llegó dañado',
@@ -175,6 +176,19 @@ export function lossPreview(state: State, input: Record<string, any>, at: string
   );
   const flavor = state.flavors.find((f) => f.id === input.flavorId && f.active);
   const size = state.sizes.find((s) => s.id === input.sizeId && s.active);
+  // MR-20: la merma lleva siempre las dos medidas. El líquido suelto que se pierde vale, en venta, los
+  // vasos de 16 oz que habría dado, al precio de su tipo (con o sin licor).
+  const liquidSale = (flavorId: string) => {
+    const liquor = !!state.flavors.find((f) => f.id === flavorId)?.alcohol;
+    const reference = state.sizes
+      .filter((s) => s.active && s.id !== COOLER_SIZE_ID && s.cups > 0 && s.ounces > 0)
+      .sort((a, b) => Math.abs(a.ounces - 16) - Math.abs(b.ounces - 16))[0];
+    const price = reference && ((liquor ? reference.alcoholPrice : reference.plainPrice) ?? 0);
+    if (!price) return;
+    saleArticle = 'liquid:' + flavorId;
+    saleValue = price / reference.cups / reference.ounces;
+    saleBasis = `Vasos de ${reference.name} ${liquor ? 'con licor' : 'sin licor'} que habría dado`;
+  };
   if (input.kind === 'served') {
     const ids = Array.isArray(input.flavorIds) ? [...new Set<string>(input.flavorIds)] : [];
     check(
@@ -202,6 +216,7 @@ export function lossPreview(state: State, input: Record<string, any>, at: string
     const fraction = Number(input.fraction);
     check(flavor && [1 / 8, 0.25, 0.5, 7 / 8].includes(fraction), 'Selecciona sabor y fracción derramada.');
     add('liquid:' + flavor.id, netBagOunces(state) * fraction);
+    liquidSale(flavor.id);
     description = `Bolsa abierta · ${flavor.name} · ${fraction * 100}%`;
   } else if (input.kind === 'sealed_bag') {
     check(flavor, 'Selecciona el sabor.');
@@ -231,6 +246,7 @@ export function lossPreview(state: State, input: Record<string, any>, at: string
       'Selecciona el artículo.',
     );
     add(input.article, qty);
+    if (String(input.article).startsWith('liquid:')) liquidSale(String(input.article).slice(7));
     description = input.what.trim();
   }
   check(Object.keys(components).length, 'La pérdida debe incluir algún componente.');

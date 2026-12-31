@@ -42,7 +42,13 @@ export interface Merma {
   costMissing?: boolean;
   costBreakdown?: Record<
     string,
-    { quantity: number; unitCost: number; source: 'missing' | 'estimated' | 'real' }
+    {
+      quantity: number;
+      unitCost: number;
+      source: 'missing' | 'estimated' | 'real';
+      /** Fecha de la compra posterior que se usó como costo estimado (MR-15). */
+      purchaseAt?: string;
+    }
   >;
   saleBasis?: string;
   accountingAt?: string;
