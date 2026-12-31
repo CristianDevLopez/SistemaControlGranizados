@@ -63,6 +63,10 @@ function componentValue(
   return { unitCost: estimate, source: estimate ? 'estimated' : 'missing' };
 }
 
+/** Sin costo, o con un costo que no salió de una compra: lo reemplaza la compra cuando llega. */
+const provisional = (row: Pick<Cost, 'source' | 'purchaseAt'>) =>
+  row.source === 'missing' || (row.source === 'estimated' && !row.purchaseAt);
+
 export function lossCostBreakdown(state: State, items: Record<string, number>, at: string) {
   return Object.fromEntries(
     Object.entries(items).map(([article, quantity]) => [
@@ -82,10 +86,12 @@ export function revalueCurrentMonthLosses(before: State, state: State, at: strin
   for (const request of state.requests) {
     const loss = request.merma;
     if (!loss || loss.superseded || !oldIds.has(request.id)) continue;
-    // El costo ya puesto solo cambia dentro del mes operativo. Lo que quedó sin costo se completa
-    // aunque sea de un mes anterior (MR-15).
+    // El costo que salió de una compra solo cambia dentro del mes operativo. Lo que quedó sin costo, o
+    // con un costo de catálogo, es provisional: se ajusta con la compra aunque sea de un mes anterior
+    // (MR-15).
     const currentMonth = recordBusinessDate(state, request).startsWith(month);
-    if (!currentMonth && !loss.costMissing) continue;
+    if (!currentMonth && !loss.costMissing && !Object.values(loss.costBreakdown ?? {}).some(provisional))
+      continue;
     const lossAt = mermaDate(state, request);
     const items = { [loss.article]: loss.quantity, ...(loss.emptyCup ? {} : loss.components) };
     const breakdown =
@@ -118,9 +124,10 @@ export function revalueCurrentMonthLosses(before: State, state: State, at: strin
         )
           next = now;
       }
-      if (!next && row.source === 'missing') {
+      if (!next && provisional(row)) {
         const filled = componentValue(state, article, lossAt);
-        if (filled.source !== 'missing') next = filled;
+        const fromPurchase = filled.source === 'real' || !!filled.purchaseAt;
+        if (row.source === 'missing' ? filled.source !== 'missing' : fromPurchase) next = filled;
       }
       if (!next) continue;
       breakdown[article] = { quantity: row.quantity, ...next };

@@ -488,12 +488,14 @@ it('MR-15 completa la pérdida sin costo de un mes anterior aunque la compra ya 
       [liquid]: { quantity: 12, unitCost: 50, source: 'real' },
     },
   });
-  // Una pérdida del mismo mes que ya tenía costo no se toca.
+  // Una pérdida del mismo mes cuyo costo ya salió de una compra no se toca.
   approvedLoss(state, cup, old, {
     shiftId: undefined,
     accountingAt: september,
     unitCost: 90,
-    costBreakdown: { [cup]: { quantity: 1, unitCost: 90, source: 'estimated' } },
+    costBreakdown: {
+      [cup]: { quantity: 1, unitCost: 90, source: 'estimated', purchaseAt: '2026-09-24T15:00:00.000Z' },
+    },
   });
   const next = structuredClone(state);
   purchase(next, sealed, 32000, NOW);
@@ -510,6 +512,36 @@ it('MR-15 completa la pérdida sin costo de un mes anterior aunque la compra ya 
     `Costo actualizado de $600 a $1620 COP · ${cup}`,
   );
   expect(next.requests[1].merma).toMatchObject({ unitCost: 90 });
+  expect(next.requests[1].merma?.history).toEqual([]);
+});
+
+it('MR-15 la compra reemplaza el costo provisional de un mes anterior y respeta el que ya salió de una compra', () => {
+  const { state, count, cup } = scenario();
+  const september = '2026-09-23T15:00:00.000Z';
+  const old = { ...count, id: crypto.randomUUID(), at: september };
+  const past = { shiftId: undefined, accountingAt: september };
+  // Costo puesto a mano o de catálogo: es provisional.
+  approvedLoss(state, cup, old, {
+    ...past,
+    unitCost: 400,
+    costBreakdown: { [cup]: { quantity: 1, unitCost: 400, source: 'estimated' } },
+  });
+  // Costo estimado con una compra anterior: ya no cambia fuera de su mes.
+  approvedLoss(state, cup, old, {
+    ...past,
+    unitCost: 300,
+    costBreakdown: {
+      [cup]: { quantity: 1, unitCost: 300, source: 'estimated', purchaseAt: '2026-09-24T15:00:00.000Z' },
+    },
+  });
+  const next = structuredClone(state);
+  purchase(next, cup, 510, NOW);
+  revalueCurrentMonthLosses(state, next, NOW, admin.id);
+  expect(next.requests[0].merma).toMatchObject({
+    unitCost: 510,
+    costBreakdown: { [cup]: { quantity: 1, unitCost: 510, source: 'estimated', purchaseAt: NOW } },
+  });
+  expect(next.requests[1].merma).toMatchObject({ unitCost: 300 });
   expect(next.requests[1].merma?.history).toEqual([]);
 });
 
