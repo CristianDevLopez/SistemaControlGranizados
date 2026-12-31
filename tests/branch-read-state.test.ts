@@ -5,8 +5,12 @@ import { COLLECTIONS } from '../src/domain/types.ts';
 import { admin } from './support/fixture.ts';
 
 it('conserva el estado completo por local, su revisión y el desempate por id', async () => {
-  const migration = '20261231001500_dexter_branch_read_state.sql';
-  const backend = await PgBackend.create({ beforeMigration: migration });
+  const migrations = [
+    '20261231001500_dexter_branch_read_state.sql',
+    '20261231001501_dexter_revision_conflict.sql',
+    '20261231002500_dexter_branch_read_bounded.sql',
+  ];
+  const backend = await PgBackend.create({ beforeMigration: migrations[0] });
   const { db } = backend;
   try {
     const access = await backend.platform(admin.id, 'access');
@@ -34,7 +38,8 @@ it('conserva el estado completo por local, su revisión y el desempate por id', 
       ).rows[0].value;
     const before = await read();
     const second = await backend.forBranch(other.id).load();
-    await db.exec(await readFile(new URL('../supabase/migrations/' + migration, import.meta.url), 'utf8'));
+    for (const migration of migrations)
+      await db.exec(await readFile(new URL('../supabase/migrations/' + migration, import.meta.url), 'utf8'));
     await db.exec('set role service_role');
     const after = await read();
     expect(after).toEqual(before);
