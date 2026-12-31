@@ -50,6 +50,8 @@ export interface MermaReportRow extends MermaMeasures {
   costNotes: MermaCostNote[];
   /** Líquido suelto: los vasos que habría dado, que son la base de su precio de venta. */
   saleCups?: { cups: number; size: string };
+  /** No tiene precio de venta propio: vale su costo en las dos medidas. */
+  saleAtCost?: boolean;
 }
 
 export interface MermaTypeRow extends MermaMeasures {
@@ -166,6 +168,26 @@ export function mermaMonthReport(state: State, month: string): MermaMonthReport 
       if (!loss.saleValue) sale = rule.saleValue * quantity;
       if (sale) saleCups = { cups: quantity / rule.cupOunces, size: rule.cupName };
     }
+    // MR-21 al mostrar: la bolsa sellada vale los vasos que da su líquido, y el paquete cerrado que
+    // faltó en el cuadre, un granizado con licor por cada vaso. El cierre no guarda ese precio.
+    if (!sale && loss.article.startsWith('sealed_bag:')) {
+      const bag = looseLiquidSale(state, loss.article.slice(11));
+      if (bag) {
+        const ounces = state.settings[0].bagOunces * quantity;
+        sale = bag.saleValue * ounces;
+        saleCups = { cups: ounces / bag.cupOunces, size: bag.cupName };
+      }
+    }
+    if (!sale && inCuadre && loss.article.startsWith('package:')) {
+      const size = state.sizes.find((item) => item.id === loss.article.slice(8));
+      const price = size && (size.alcoholPrice ?? size.plainPrice ?? 0) / (size.cups || 1);
+      if (price) sale = price * state.settings[0].cupPackageUnits * quantity;
+    }
+    // MR-21: coronita, nevera vacía, dulces e insumos valen su costo en las dos medidas; su precio de
+    // venta ya lo lleva el vaso. Vasos, paquetes, bolsas y líquido tienen su propia regla de venta.
+    const ownSale = /^(cup|package|sealed_bag|liquid):/.test(loss.article);
+    const saleAtCost = !cash && !ownSale && !sale;
+    if (saleAtCost) sale = cost;
     const origin = lossOrigin(loss);
     const type = types.get(origin) ?? {
       origin,
@@ -205,6 +227,7 @@ export function mermaMonthReport(state: State, month: string): MermaMonthReport 
       costMissing: lacksCost && !cost,
       costNotes: notes,
       ...(saleCups && { saleCups }),
+      ...(saleAtCost && { saleAtCost }),
     };
     const group = inCuadre ? cuadre : damages;
     group.rows.push(row);

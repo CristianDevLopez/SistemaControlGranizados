@@ -91,6 +91,21 @@ it('MR-20 el líquido suelto que se pierde lleva precio de venta: los vasos de 1
   expect(other.saleBasis).toBe(`Vasos de ${sixteen.name} sin licor que habría dado`);
 });
 
+it('MR-21 la bolsa sellada que se pierde vale en venta los vasos de 16 oz que da', () => {
+  const sixteen = state.sizes.find((item) => item.ounces === 16)!;
+  const ounces = state.settings[0].bagOunces;
+  const bags = lossPreview(state, { kind: 'sealed_bag', flavorId: ids.flavor, quantity: 2 }, NOW);
+  expect(bags.saleArticle).toBe('sealed_bag:' + ids.flavor);
+  expect(bags.saleValue).toBeCloseTo((sixteen.alcoholPrice! / 16) * ounces, 6);
+  expect(bags.saleBasis).toBe(`Vasos de ${sixteen.name} con licor que habría dado`);
+  const other = lossPreview(
+    state,
+    { kind: 'other', what: 'Se rompió en bodega', article: 'sealed_bag:' + ids.plain },
+    NOW,
+  );
+  expect(other.saleValue).toBeCloseTo((sixteen.plainPrice! / 16) * ounces, 6);
+});
+
 it('MR-20 no cambia el precio de venta del granizado servido ni se lo pone a lo que no es líquido', () => {
   const served = lossPreview(state, { kind: 'served', sizeId: size, flavorIds: [ids.flavor] }, NOW);
   expect(served.saleArticle).toBe('cup:' + size);

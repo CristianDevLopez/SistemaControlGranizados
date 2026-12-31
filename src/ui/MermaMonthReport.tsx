@@ -79,6 +79,7 @@ function LossRow({ row, detail, chip }: { row: MermaReportRow; detail: string; c
             En venta: {plural(row.saleCups.cups, 'vaso', 'vasos', 1)} de {row.saleCups.size}
           </small>
         )}
+        {row.saleAtCost && <small>En venta vale su costo: el precio ya lo lleva el vaso</small>}
       </td>
       <td className="v">{row.sale ? money(row.sale) : '—'}</td>
       <td className="v">{row.costMissing ? 'Falta' : money(row.cost)}</td>

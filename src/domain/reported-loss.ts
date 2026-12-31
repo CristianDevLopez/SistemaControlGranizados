@@ -202,6 +202,15 @@ export function lossPreview(state: State, input: Record<string, any>, at: string
     saleArticle = 'liquid:' + flavorId;
     ({ saleValue, saleBasis } = sale);
   };
+  // MR-21: la bolsa sellada vale, en venta, los vasos que da su líquido. Es la misma cuenta del líquido
+  // suelto, con las onzas de la bolsa entera.
+  const bagSale = (flavorId: string) => {
+    const sale = looseLiquidSale(state, flavorId);
+    if (!sale) return;
+    saleArticle = 'sealed_bag:' + flavorId;
+    saleValue = sale.saleValue * state.settings[0].bagOunces;
+    saleBasis = sale.saleBasis;
+  };
   if (input.kind === 'served') {
     const ids = Array.isArray(input.flavorIds) ? [...new Set<string>(input.flavorIds)] : [];
     check(
@@ -234,6 +243,7 @@ export function lossPreview(state: State, input: Record<string, any>, at: string
   } else if (input.kind === 'sealed_bag') {
     check(flavor, 'Selecciona el sabor.');
     add('sealed_bag:' + flavor.id, qty);
+    bagSale(flavor.id);
     description = `${qty} bolsa(s) sellada(s) · ${flavor.name}`;
   } else if (input.kind === 'cups') {
     check(size, 'Selecciona el tamaño.');
@@ -260,6 +270,7 @@ export function lossPreview(state: State, input: Record<string, any>, at: string
     );
     add(input.article, qty);
     if (String(input.article).startsWith('liquid:')) liquidSale(String(input.article).slice(7));
+    if (String(input.article).startsWith('sealed_bag:')) bagSale(String(input.article).slice(11));
     description = input.what.trim();
   }
   check(Object.keys(components).length, 'La pérdida debe incluir algún componente.');

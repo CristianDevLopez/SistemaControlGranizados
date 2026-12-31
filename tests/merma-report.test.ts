@@ -116,9 +116,13 @@ it('muestra cada merma con las dos medidas y suma los totales del mes', () => {
   );
   state.orders = [sale(), sale(), sale({ businessDate: '2026-11-02' }), sale({ status: 'voided' })];
   const report = mermaMonthReport(state, MONTH);
+  // MR-21: la bolsa sellada vale en venta los vasos de 16 oz que da su líquido.
+  const bag = (sixteen.alcoholPrice! / sixteen.ounces) * state.settings[0].bagOunces;
 
-  expect(report.total).toEqual({ sale: 28000, cost: 6000 + 32000 + 600 });
-  expect(report.cuadre).toMatchObject({ sale: 28000, cost: 38000, cups: 2, others: 1 });
+  expect(report.total.cost).toBe(6000 + 32000 + 600);
+  expect(report.total.sale).toBeCloseTo(28000 + bag, 6);
+  expect(report.cuadre).toMatchObject({ cost: 38000, cups: 2, others: 1 });
+  expect(report.cuadre.sale).toBeCloseTo(28000 + bag, 6);
   expect(report.damages).toMatchObject({ sale: 0, cost: 600, cases: 1 });
   expect(report.cuadre.rows).toMatchObject([
     {
@@ -134,13 +138,18 @@ it('muestra cada merma con las dos medidas y suma los totales del mes', () => {
       costMissing: false,
       costNotes: [],
     },
-    { article: sealed, name: 'Bolsas · Sabor de prueba con licor', open: true, sale: 0, cost: 32000 },
+    { article: sealed, name: 'Bolsas · Sabor de prueba con licor', open: true, cost: 32000 },
   ]);
+  expect(report.cuadre.rows[1].sale).toBeCloseTo(bag, 6);
+  expect(report.cuadre.rows[1].saleCups).toEqual({
+    cups: state.settings[0].bagOunces / sixteen.ounces,
+    size: sixteen.name,
+  });
   expect(report.damages.rows).toMatchObject([
     { name: 'Vasos · 16 oz', quantity: 3, day: '2026-10-10', reason: 'Llegó dañado', sale: 0, cost: 600 },
   ]);
   expect(report.types).toEqual([
-    { origin: 'Faltante de conteo', cases: 2, cash: false, sale: 28000, cost: 38000 },
+    { origin: 'Faltante de conteo', cases: 2, cash: false, sale: 28000 + bag, cost: 38000 },
     { origin: 'Daño reportado', cases: 1, cash: false, sale: 0, cost: 600 },
   ]);
 
@@ -150,7 +159,7 @@ it('muestra cada merma con las dos medidas y suma los totales del mes', () => {
   );
   expect(report.days.find((day) => day.day === DAY)).toEqual({
     day: DAY,
-    cuadre: { sale: 28000, cost: 38000 },
+    cuadre: { sale: 28000 + bag, cost: 38000 },
     damages: { sale: 0, cost: 0 },
   });
   expect(report.days.find((day) => day.day === '2026-10-10')).toMatchObject({
@@ -383,4 +392,23 @@ it('nombra el componente en los avisos de costo', () => {
     of: 'del paquete',
   });
   expect(componentNoun('coronita', 'Coronitas')).toEqual({ component: 'Coronitas', of: 'de Coronitas' });
+});
+
+it('MR-21 lo que no tiene precio de venta propio vale su costo en las dos medidas', () => {
+  const state = ready();
+  const candy = 'supply:bombones';
+  loss(state, candy, { type: 'Reportadas', quantity: 40, unitCost: 25, reason: 'Se mojaron' });
+  // El paquete cerrado que faltó en el cuadre vale un granizado con licor por cada vaso.
+  loss(state, 'package:' + sixteen.id, { unitCost: 9000, shiftId: ids.shift });
+  // El vaso vacío dañado sigue sin precio de venta: esa regla está por decidir.
+  loss(state, cup, { type: 'Reportadas', unitCost: 250, reason: 'Defecto de fábrica' });
+  const report = mermaMonthReport(state, MONTH);
+
+  expect(report.damages.rows).toMatchObject([
+    { article: candy, sale: 1000, cost: 1000, saleAtCost: true },
+    { article: cup, sale: 0, cost: 250 },
+  ]);
+  expect(report.cuadre.rows).toMatchObject([
+    { sale: (sixteen.alcoholPrice ?? sixteen.plainPrice!) * state.settings[0].cupPackageUnits, cost: 9000 },
+  ]);
 });
