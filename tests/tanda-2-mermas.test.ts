@@ -248,7 +248,9 @@ it.each([false, true])(
     ).state;
     const losses = applied.requests.filter((item) => item.merma);
     expect(losses.length).toBeGreaterThan(2);
-    expect(losses.reduce((sum, request) => sum + lostSaleValue(request), 0)).toBe(14000);
+    // MR-23: un granizado que se riega es un daño. Vale su costo de mercancía, sin venta perdida.
+    expect(losses.reduce((sum, request) => sum + lostSaleValue(request), 0)).toBe(0);
+    expect(losses.every((request) => !request.merma!.saleValue)).toBe(true);
     expect(losses.every((request) => request.merma!.state === (recoverable ? 'open' : 'lost'))).toBe(true);
     if (!recoverable) expect(losses[0].merma!.history[0].notes).toContain('Se derramó');
   },

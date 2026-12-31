@@ -72,45 +72,23 @@ it('lo escrito en «¿Qué?» no cambia el costo, la foto obligatoria ni los cos
   );
 });
 
-it('MR-20 el líquido suelto que se pierde lleva precio de venta: los vasos de 16 oz que habría dado', () => {
-  const sixteen = state.sizes.find((item) => item.ounces === 16)!;
-  const spilled = lossPreview(state, { kind: 'open_bag', flavorId: ids.flavor, fraction: 0.5 }, NOW);
-  expect(spilled).toMatchObject({
-    saleArticle: 'liquid:' + ids.flavor,
-    saleValue: sixteen.alcoholPrice! / 16,
-    saleBasis: `Vasos de ${sixteen.name} con licor que habría dado`,
-  });
-  // 80 oz de un sabor sin licor son 5 vasos de 16 oz sin licor.
-  const other = lossPreview(
-    state,
-    { kind: 'other', what: 'Falla de máquina', article: 'liquid:' + ids.plain, quantity: 80 },
-    NOW,
-  );
-  expect(other.saleArticle).toBe('liquid:' + ids.plain);
-  expect(other.saleValue! * other.components['liquid:' + ids.plain]).toBe(5 * sixteen.plainPrice!);
-  expect(other.saleBasis).toBe(`Vasos de ${sixteen.name} sin licor que habría dado`);
-});
-
-it('MR-21 la bolsa sellada que se pierde vale en venta los vasos de 16 oz que da', () => {
-  const sixteen = state.sizes.find((item) => item.ounces === 16)!;
-  const ounces = state.settings[0].bagOunces;
-  const bags = lossPreview(state, { kind: 'sealed_bag', flavorId: ids.flavor, quantity: 2 }, NOW);
-  expect(bags.saleArticle).toBe('sealed_bag:' + ids.flavor);
-  expect(bags.saleValue).toBeCloseTo((sixteen.alcoholPrice! / 16) * ounces, 6);
-  expect(bags.saleBasis).toBe(`Vasos de ${sixteen.name} con licor que habría dado`);
-  const other = lossPreview(
-    state,
-    { kind: 'other', what: 'Se rompió en bodega', article: 'sealed_bag:' + ids.plain },
-    NOW,
-  );
-  expect(other.saleValue).toBeCloseTo((sixteen.plainPrice! / 16) * ounces, 6);
-});
-
-it('MR-20 no cambia el precio de venta del granizado servido ni se lo pone a lo que no es líquido', () => {
-  const served = lossPreview(state, { kind: 'served', sizeId: size, flavorIds: [ids.flavor] }, NOW);
-  expect(served.saleArticle).toBe('cup:' + size);
-  expect(lossPreview(state, { kind: 'cups', sizeId: size, quantity: 2 }, NOW).saleArticle).toBeUndefined();
-  expect(
-    lossPreview(state, { kind: 'other', what: 'Vaso roto', article: 'cup:' + size }, NOW).saleArticle,
-  ).toBeUndefined();
+it('MR-23 ningún daño reportado lleva precio de venta: vale su costo de mercancía', () => {
+  const previews = [
+    lossPreview(state, { kind: 'served', sizeId: size, flavorIds: [ids.flavor] }, NOW),
+    lossPreview(state, { kind: 'served', sizeId: size, flavorIds: [ids.flavor], keptCup: true }, NOW),
+    lossPreview(state, { kind: 'open_bag', flavorId: ids.flavor, fraction: 0.5 }, NOW),
+    lossPreview(state, { kind: 'sealed_bag', flavorId: ids.flavor, quantity: 2 }, NOW),
+    lossPreview(state, { kind: 'cups', sizeId: size, quantity: 2 }, NOW),
+    lossPreview(
+      state,
+      { kind: 'other', what: 'Falla de máquina', article: 'liquid:' + ids.plain, quantity: 80 },
+      NOW,
+    ),
+  ];
+  for (const preview of previews) {
+    expect(preview).not.toHaveProperty('saleArticle');
+    expect(preview).not.toHaveProperty('saleValue');
+    expect(preview).not.toHaveProperty('saleBasis');
+    expect(Object.keys(preview.components).length).toBeGreaterThan(0);
+  }
 });

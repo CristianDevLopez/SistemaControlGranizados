@@ -3,7 +3,6 @@ import { articles } from './engine.ts';
 import { candies, candyRecipe, componentCost } from './v4-catalog.ts';
 import { presentations, packageArticle, netBagOunces } from './v5-inventory.ts';
 import { addDays, businessDay } from './business-date.ts';
-import { COOLER_SIZE_ID } from './initial.ts';
 
 const lossReasonLabels = {
   damaged: 'Llegó dañado',
@@ -161,31 +160,13 @@ export function lossQuoteReady(input: Record<string, any>) {
   }
 }
 /**
- * MR-20: la merma lleva siempre las dos medidas. El líquido suelto que se pierde vale, en venta, los
- * vasos de 16 oz que habría dado, al precio de su tipo (con o sin licor). Devuelve el valor por onza,
- * o nada si no hay un tamaño con precio de ese tipo.
+ * MR-23: un daño reportado se sabe cómo pasó y vale solo su costo de mercancía (vaso, líquido, dulces).
+ * No lleva precio de venta: ese es solo para lo que falta en el cuadre. Los campos `sale*` del reporte
+ * quedan para los reportes anteriores.
  */
-export function looseLiquidSale(state: State, flavorId: string) {
-  const liquor = !!state.flavors.find((f) => f.id === flavorId)?.alcohol;
-  const reference = state.sizes
-    .filter((s) => s.active && s.id !== COOLER_SIZE_ID && s.cups > 0 && s.ounces > 0)
-    .sort((a, b) => Math.abs(a.ounces - 16) - Math.abs(b.ounces - 16))[0];
-  const price = reference && ((liquor ? reference.alcoholPrice : reference.plainPrice) ?? 0);
-  if (!price) return undefined;
-  return {
-    saleValue: price / reference.cups / reference.ounces,
-    saleBasis: `Vasos de ${reference.name} ${liquor ? 'con licor' : 'sin licor'} que habría dado`,
-    /** Tamaño de referencia: las onzas entre `cupOunces` son los vasos que habría dado el líquido. */
-    cupName: reference.name,
-    cupOunces: reference.ounces,
-  };
-}
 export function lossPreview(state: State, input: Record<string, any>, at: string) {
   const components: Record<string, number> = {};
   let description = '';
-  let saleValue = 0,
-    saleArticle: string | undefined,
-    saleBasis: string | undefined;
   const add = (article: string, n: number) => {
     if (n) components[article] = (components[article] ?? 0) + n;
   };
@@ -196,21 +177,6 @@ export function lossPreview(state: State, input: Record<string, any>, at: string
   );
   const flavor = state.flavors.find((f) => f.id === input.flavorId && f.active);
   const size = state.sizes.find((s) => s.id === input.sizeId && s.active);
-  const liquidSale = (flavorId: string) => {
-    const sale = looseLiquidSale(state, flavorId);
-    if (!sale) return;
-    saleArticle = 'liquid:' + flavorId;
-    ({ saleValue, saleBasis } = sale);
-  };
-  // MR-21: la bolsa sellada vale, en venta, los vasos que da su líquido. Es la misma cuenta del líquido
-  // suelto, con las onzas de la bolsa entera.
-  const bagSale = (flavorId: string) => {
-    const sale = looseLiquidSale(state, flavorId);
-    if (!sale) return;
-    saleArticle = 'sealed_bag:' + flavorId;
-    saleValue = sale.saleValue * state.settings[0].bagOunces;
-    saleBasis = sale.saleBasis;
-  };
   if (input.kind === 'served') {
     const ids = Array.isArray(input.flavorIds) ? [...new Set<string>(input.flavorIds)] : [];
     check(
@@ -221,16 +187,10 @@ export function lossPreview(state: State, input: Record<string, any>, at: string
       'Selecciona tamaño y uno o dos sabores.',
     );
     // E-05: se botó el líquido (y los dulces) y se volvió a servir en el mismo vaso. El vaso no se
-    // pierde y la venta sigue, así que no cuenta como venta perdida.
+    // pierde.
     const keptCup = input.keptCup === true;
     if (!keptCup) add('cup:' + size.id, size.cups * qty);
     for (const id of ids) add('liquid:' + id, (size.ounces * qty) / ids.length);
-    const alcohol = ids.some((id) => state.flavors.find((f) => f.id === id)?.alcohol);
-    if (!keptCup) {
-      saleArticle = 'cup:' + size.id;
-      saleValue = ((alcohol ? size.alcoholPrice : size.plainPrice) ?? 0) / size.cups;
-      saleBasis = `Precio de ${size.name} ${alcohol ? 'con licor' : 'sin licor'}`;
-    }
     if (input.withCandy === true)
       for (const [id, n] of Object.entries(candyRecipe(state, size.id))) add(id, n * qty);
     description = `${qty} granizado(s) ${size.name} · ${ids.map((id) => state.flavors.find((f) => f.id === id)!.name).join(' / ')}${input.withCandy ? ' · con dulces' : ''}${keptCup ? ' · se conservó el vaso' : ''}`;
@@ -238,12 +198,10 @@ export function lossPreview(state: State, input: Record<string, any>, at: string
     const fraction = Number(input.fraction);
     check(flavor && [1 / 8, 0.25, 0.5, 7 / 8].includes(fraction), 'Selecciona sabor y fracción derramada.');
     add('liquid:' + flavor.id, netBagOunces(state) * fraction);
-    liquidSale(flavor.id);
     description = `Bolsa abierta · ${flavor.name} · ${fraction * 100}%`;
   } else if (input.kind === 'sealed_bag') {
     check(flavor, 'Selecciona el sabor.');
     add('sealed_bag:' + flavor.id, qty);
-    bagSale(flavor.id);
     description = `${qty} bolsa(s) sellada(s) · ${flavor.name}`;
   } else if (input.kind === 'cups') {
     check(size, 'Selecciona el tamaño.');
@@ -269,8 +227,6 @@ export function lossPreview(state: State, input: Record<string, any>, at: string
       'Selecciona el artículo.',
     );
     add(input.article, qty);
-    if (String(input.article).startsWith('liquid:')) liquidSale(String(input.article).slice(7));
-    if (String(input.article).startsWith('sealed_bag:')) bagSale(String(input.article).slice(11));
     description = input.what.trim();
   }
   check(Object.keys(components).length, 'La pérdida debe incluir algún componente.');
@@ -303,7 +259,6 @@ export function lossPreview(state: State, input: Record<string, any>, at: string
     costMissing,
     photoRequired,
     description,
-    ...(saleArticle && { saleArticle, saleValue, saleBasis }),
   };
 }
 export function prepareReportedLoss(

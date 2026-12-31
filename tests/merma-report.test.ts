@@ -120,10 +120,11 @@ it('muestra cada merma con las dos medidas y suma los totales del mes', () => {
   const bag = (sixteen.alcoholPrice! / sixteen.ounces) * state.settings[0].bagOunces;
 
   expect(report.total.cost).toBe(6000 + 32000 + 600);
-  expect(report.total.sale).toBeCloseTo(28000 + bag, 6);
+  expect(report.total.sale).toBeCloseTo(28000 + bag + 600, 6);
   expect(report.cuadre).toMatchObject({ cost: 38000, cups: 2, others: 1 });
   expect(report.cuadre.sale).toBeCloseTo(28000 + bag, 6);
-  expect(report.damages).toMatchObject({ sale: 0, cost: 600, cases: 1 });
+  // MR-22: el vaso dañado vale su costo de mercancía en las dos medidas.
+  expect(report.damages).toMatchObject({ sale: 600, cost: 600, cases: 1 });
   expect(report.cuadre.rows).toMatchObject([
     {
       article: cup,
@@ -146,11 +147,11 @@ it('muestra cada merma con las dos medidas y suma los totales del mes', () => {
     size: sixteen.name,
   });
   expect(report.damages.rows).toMatchObject([
-    { name: 'Vasos · 16 oz', quantity: 3, day: '2026-10-10', reason: 'Llegó dañado', sale: 0, cost: 600 },
+    { name: 'Vasos · 16 oz', quantity: 3, day: '2026-10-10', reason: 'Llegó dañado', sale: 600, cost: 600 },
   ]);
   expect(report.types).toEqual([
     { origin: 'Faltante de conteo', cases: 2, cash: false, sale: 28000 + bag, cost: 38000 },
-    { origin: 'Daño reportado', cases: 1, cash: false, sale: 0, cost: 600 },
+    { origin: 'Daño reportado', cases: 1, cash: false, sale: 600, cost: 600 },
   ]);
 
   // Por día: una entrada por cada día operativo del mes, con el cuadre y los daños aparte.
@@ -164,7 +165,7 @@ it('muestra cada merma con las dos medidas y suma los totales del mes', () => {
   });
   expect(report.days.find((day) => day.day === '2026-10-10')).toMatchObject({
     cuadre: { sale: 0, cost: 0 },
-    damages: { sale: 0, cost: 600 },
+    damages: { sale: 600, cost: 600 },
   });
   const sum = (key: 'sale' | 'cost') =>
     report.days.reduce((total, day) => total + day.cuadre[key] + day.damages[key], 0);
@@ -259,69 +260,73 @@ it('marca el costo que falta, entero o de un componente', () => {
   expect(report).toMatchObject({ estimated: 0, missing: 3 });
 });
 
-it('calcula al mostrar el precio de venta del líquido suelto que se guardó en cero, sin tocar el dato', () => {
-  // 80 oz de un sabor sin licor reportadas por el camino real.
-  const state = reported(ready(), {
-    kind: 'other',
-    what: 'Falla de máquina',
-    article: plain,
-    quantity: 80,
-  });
-  const request = state.requests.find((item) => item.merma?.article === plain)!;
-  const stored = mermaMonthReport(state, MONTH).damages.rows[0];
-  expect(stored).toMatchObject({
-    name: 'Líquido · Sabor de prueba sin licor',
-    quantity: 80,
-    unit: 'oz',
-    reason: 'Derrame',
-    sale: 5 * sixteen.plainPrice!,
-    saleCups: { cups: 5, size: '16 oz' },
-  });
-
-  // Así quedaron las pérdidas anteriores a la regla: sin precio de venta en la merma ni en el reporte.
-  request.merma!.saleValue = 0;
-  delete request.merma!.saleBasis;
-  const source = state.requests.find((item) => item.id === request.merma!.reportedLossId)!.reportedLoss!;
-  delete source.saleArticle;
-  delete source.saleValue;
-  delete source.saleBasis;
-  // Otra vieja, sin reporte detrás, de un sabor con licor; y líquido que faltó en un cuadre.
-  loss(state, liquor, { type: 'Daños', quantity: 32, unitCost: 100 }, '2026-10-23T18:00:00.000Z');
-  loss(state, liquor, { type: 'Cierre', quantity: 32, unitCost: 100, shiftId: ids.shift });
+it('MR-23 el líquido regado y la bolsa rota valen su costo; la bolsa que falta, los vasos que da', () => {
+  // 80 oz de un sabor sin licor reportadas por el camino real, con costo de compra.
+  const stocked = ready();
+  purchase(stocked, plain, 50, '2026-10-20T15:00:00.000Z');
+  const state = reported(stocked, { kind: 'other', what: 'Falla de máquina', article: plain, quantity: 80 });
+  // Un reporte anterior a la regla que guardó precio de venta: tampoco cuenta como venta.
+  loss(
+    state,
+    liquor,
+    { type: 'Reportadas', quantity: 32, unitCost: 100, saleValue: 1000 },
+    '2026-10-23T18:00:00.000Z',
+  );
+  // Una bolsa sellada rota y una que faltó en el cuadre.
+  loss(
+    state,
+    sealed,
+    { type: 'Reportadas', unitCost: 32000, reason: 'Se rompió' },
+    '2026-10-23T19:00:00.000Z',
+  );
+  loss(state, sealed, { unitCost: 32000, shiftId: ids.shift });
   const before = structuredClone(state);
   const report = mermaMonthReport(state, MONTH);
 
-  expect(report.damages.rows.map((row) => [row.article, row.sale, row.saleCups])).toEqual([
-    [plain, 5 * sixteen.plainPrice!, { cups: 5, size: '16 oz' }],
-    [liquor, 2 * sixteen.alcoholPrice!, { cups: 2, size: '16 oz' }],
+  expect(report.damages.rows.map((row) => [row.article, row.sale, row.cost, row.saleCups])).toEqual([
+    [plain, 4000, 4000, undefined],
+    [liquor, 3200, 3200, undefined],
+    [sealed, 32000, 32000, undefined],
   ]);
-  expect(report.damages.sale).toBe(2 * sixteen.alcoholPrice! + 5 * sixteen.plainPrice!);
-  // El líquido del cuadre no es líquido suelto: se queda sin precio de venta.
-  expect(report.cuadre.rows[0]).toMatchObject({ article: liquor, sale: 0 });
-  expect(report.cuadre.rows[0].saleCups).toBeUndefined();
+  expect(report.damages.rows.every((row) => row.saleAtCost)).toBe(true);
+  expect(report.damages).toMatchObject({ sale: 39200, cost: 39200 });
+  // La bolsa que desapareció sí se mide a precio de venta: los vasos de 16 oz que da.
+  const bag = (sixteen.alcoholPrice! / sixteen.ounces) * state.settings[0].bagOunces;
+  expect(report.cuadre.rows).toHaveLength(1);
+  expect(report.cuadre.rows[0].sale).toBeCloseTo(bag, 6);
+  expect(report.cuadre.rows[0]).toMatchObject({ article: sealed, cost: 32000 });
+  expect(report.cuadre.rows[0].saleAtCost).toBeUndefined();
+  expect(report.cuadre.rows[0].saleCups).toEqual({
+    cups: state.settings[0].bagOunces / sixteen.ounces,
+    size: sixteen.name,
+  });
   expect(state).toEqual(before);
 });
 
-it('no cuenta dos veces el líquido de un granizado reportado: la venta va en la fila del vaso', () => {
-  const served = { kind: 'served', sizeId: twelve.id, flavorIds: [ids.flavor], quantity: 1 };
-  const state = reported(ready(), served);
-  const report = mermaMonthReport(state, MONTH);
+it('MR-23 un granizado que se riega vale su mercancía: vaso, líquido y dulces, sin precio de venta', () => {
+  const served = { kind: 'served', sizeId: twelve.id, flavorIds: [ids.flavor], quantity: 1, withCandy: true };
+  const stocked = ready();
+  for (const article of [cup, liquor, 'supply:bombones'])
+    purchase(stocked, article, 100, '2026-10-20T15:00:00.000Z');
+  const report = mermaMonthReport(reported(stocked, served), MONTH);
 
-  expect(report.damages.rows.map((row) => [row.article, row.sale])).toEqual(
-    expect.arrayContaining([
-      [cup, twelve.alcoholPrice],
-      [liquor, 0],
-    ]),
-  );
-  expect(report.damages.rows).toHaveLength(2);
-  expect(report.damages.rows.find((row) => row.article === liquor)!.saleCups).toBeUndefined();
-  expect(report.damages).toMatchObject({ sale: twelve.alcoholPrice, cases: 1 });
-  expect(report.total.sale).toBe(twelve.alcoholPrice);
-  expect(report.types).toMatchObject([{ origin: 'Daño reportado', cases: 1, sale: twelve.alcoholPrice }]);
+  expect(report.damages.rows.length).toBeGreaterThan(2);
+  expect(report.damages.rows.map((row) => row.article)).toEqual(expect.arrayContaining([cup, liquor]));
+  expect(report.damages.cost).toBeGreaterThan(0);
+  expect(report.damages.sale).toBe(report.damages.cost);
+  expect(report.damages.rows.every((row) => row.sale === row.cost)).toBe(true);
+  expect(report.damages.cases).toBe(1);
+  expect(report.total).toEqual({ sale: report.damages.cost, cost: report.damages.cost });
+  expect(report.types).toMatchObject([{ origin: 'Daño reportado', cases: 1, sale: report.damages.cost }]);
 
-  // Si el vaso se conservó, la venta siguió: el líquido botado no lleva venta perdida.
-  const kept = mermaMonthReport(reported(ready(), { ...served, keptCup: true }), MONTH);
-  expect(kept.damages.rows.map((row) => [row.article, row.sale])).toEqual([[liquor, 0]]);
+  // Si el vaso se conservó, el vaso no se pierde: quedan el líquido y los dulces, a su costo.
+  const keptStocked = ready();
+  for (const article of [cup, liquor, 'supply:bombones'])
+    purchase(keptStocked, article, 100, '2026-10-20T15:00:00.000Z');
+  const kept = mermaMonthReport(reported(keptStocked, { ...served, keptCup: true }), MONTH);
+  expect(kept.damages.rows.some((row) => row.article === cup)).toBe(false);
+  expect(kept.damages.cost).toBeGreaterThan(0);
+  expect(kept.damages.sale).toBe(kept.damages.cost);
 });
 
 it('deja el faltante de efectivo solo en «Por tipo», con el mismo importe en las dos medidas', () => {
@@ -400,13 +405,15 @@ it('MR-21 lo que no tiene precio de venta propio vale su costo en las dos medida
   loss(state, candy, { type: 'Reportadas', quantity: 40, unitCost: 25, reason: 'Se mojaron' });
   // El paquete cerrado que faltó en el cuadre vale un granizado con licor por cada vaso.
   loss(state, 'package:' + sixteen.id, { unitCost: 9000, shiftId: ids.shift });
-  // El vaso vacío dañado sigue sin precio de venta: esa regla está por decidir.
+  // MR-22: un vaso dañado no es un vaso que faltó. Vale solo su costo de mercancía.
   loss(state, cup, { type: 'Reportadas', unitCost: 250, reason: 'Defecto de fábrica' });
+  loss(state, 'package:' + twelve.id, { type: 'Reportadas', unitCost: 9000, reason: 'Se mojó' });
   const report = mermaMonthReport(state, MONTH);
 
   expect(report.damages.rows).toMatchObject([
     { article: candy, sale: 1000, cost: 1000, saleAtCost: true },
-    { article: cup, sale: 0, cost: 250 },
+    { article: cup, sale: 250, cost: 250, saleAtCost: true },
+    { article: 'package:' + twelve.id, sale: 9000, cost: 9000, saleAtCost: true },
   ]);
   expect(report.cuadre.rows).toMatchObject([
     { sale: (sixteen.alcoholPrice ?? sixteen.plainPrice!) * state.settings[0].cupPackageUnits, cost: 9000 },

@@ -69,8 +69,9 @@ describe('daño de granizado servido con el vaso conservado', () => {
     expect(Object.keys(candy).length).toBeGreaterThan(0);
     expect(kept.components).toEqual({ [liquid]: size().ounces, ...candy });
     expect(whole.components).toEqual({ [cup()]: size().cups, [liquid]: size().ounces, ...candy });
+    // MR-23: un daño vale su costo de mercancía; ni el vaso conservado ni el granizado entero llevan venta.
     expect(kept).not.toHaveProperty('saleArticle');
-    expect(whole.saleArticle).toBe(cup());
+    expect(whole).not.toHaveProperty('saleArticle');
     expect(kept.description).toContain('se conservó el vaso');
     expect(whole.description).not.toContain('vaso');
     // La consulta de costo del cajero lleva la casilla.

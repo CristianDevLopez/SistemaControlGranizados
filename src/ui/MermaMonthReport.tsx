@@ -60,7 +60,18 @@ function MeasureTable({ label, children }: { label: string; children: ReactNode 
   );
 }
 
-function LossRow({ row, detail, chip }: { row: MermaReportRow; detail: string; chip?: ReactNode }) {
+function LossRow({
+  row,
+  detail,
+  chip,
+  costNote,
+}: {
+  row: MermaReportRow;
+  detail: string;
+  chip?: ReactNode;
+  /** En el cuadre se avisa en la fila cuando algo no lleva precio de venta. En los daños es la regla. */
+  costNote?: boolean;
+}) {
   return (
     <tr>
       <td>
@@ -79,7 +90,7 @@ function LossRow({ row, detail, chip }: { row: MermaReportRow; detail: string; c
             En venta: {plural(row.saleCups.cups, 'vaso', 'vasos', 1)} de {row.saleCups.size}
           </small>
         )}
-        {row.saleAtCost && <small>En venta vale su costo: el precio ya lo lleva el vaso</small>}
+        {costNote && row.saleAtCost && <small>En venta vale su costo de mercancía</small>}
       </td>
       <td className="v">{row.sale ? money(row.sale) : '—'}</td>
       <td className="v">{row.costMissing ? 'Falta' : money(row.cost)}</td>
@@ -141,7 +152,8 @@ export function MermaMonthReport() {
             </p>
             <p className="merma-report-note">
               Merma es lo que se pierde: lo que faltó en el cuadre de un turno y los daños reportados con su
-              causa. Las dos medidas van siempre juntas: a precio de venta y a costo. Aquí solo se consulta.
+              causa. Las dos medidas van siempre juntas: lo que faltó se mide a precio de venta y a costo; un
+              daño vale su costo de mercancía en las dos. Aquí solo se consulta.
             </p>
             <div className="stats-grid">
               <Stat label="A precio de venta" value={money(total.sale)} note={share(total.sale)} />
@@ -243,7 +255,8 @@ export function MermaMonthReport() {
                         <LossRow
                           key={row.id}
                           row={row}
-                          detail={dayText(row.day) + (shift ? ' · Turno ' + turnLabel(shift) : '')}
+                          detail={shift ? 'Turno ' + turnLabel(shift) : dayText(row.day)}
+                          costNote
                           chip={
                             <Badge tone={row.open ? 'orange' : 'neutral'}>
                               {row.open ? 'Sin decidir' : 'Perdido'}
@@ -257,13 +270,15 @@ export function MermaMonthReport() {
                   <p className="merma-report-note">Nada faltó en el cuadre este mes.</p>
                 )}
                 <p className="merma-report-note">
-                  En venta, un vaso que no aparece vale lo de un granizado con licor de ese tamaño. Su costo
-                  es el vaso, el líquido y los dulces.
+                  En venta, un vaso que no aparece vale lo de un granizado con licor de ese tamaño; una bolsa
+                  sellada, los vasos que habría dado. Su costo es el vaso, el líquido y los dulces.
                 </p>
               </section>
               <section className="merma-report-block">
                 <h3>Daños reportados</h3>
-                <p className="merma-report-note">Con su causa.</p>
+                <p className="merma-report-note">
+                  Con su causa. Un daño vale su costo de mercancía en las dos medidas: vaso, líquido y dulces.
+                </p>
                 {damages.rows.length ? (
                   <MeasureTable label="Artículo">
                     {damages.rows.map((row) => (

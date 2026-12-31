@@ -1,10 +1,10 @@
 import { addDays, businessDay } from './business-date.ts';
 import { summarizeSales } from './dashboard.ts';
 import { articles } from './engine.ts';
+import { COOLER_SIZE_ID } from './initial.ts';
 import { currentMerma, lossOrigin, lostSaleValue, mermaDate } from './mermas.ts';
 import { recordBusinessDate } from './operating-day.ts';
 import { isSale } from './payment-methods.ts';
-import { looseLiquidSale } from './reported-loss.ts';
 import type { State } from './types.ts';
 import type { Merma } from './v4-types.ts';
 
@@ -48,9 +48,9 @@ export interface MermaReportRow extends MermaMeasures {
   /** No hay costo de ningún componente. */
   costMissing: boolean;
   costNotes: MermaCostNote[];
-  /** Líquido suelto: los vasos que habría dado, que son la base de su precio de venta. */
+  /** Bolsa sellada que faltó: los vasos que habría dado, que son la base de su precio de venta. */
   saleCups?: { cups: number; size: string };
-  /** No tiene precio de venta propio: vale su costo en las dos medidas. */
+  /** No tiene precio de venta: vale su costo de mercancía en las dos medidas. */
   saleAtCost?: boolean;
 }
 
@@ -90,6 +90,24 @@ const add = (total: MermaMeasures, row: MermaMeasures) => {
   total.sale += row.sale;
   total.cost += row.cost;
 };
+
+/**
+ * MR-21: el líquido de una bolsa vale, en venta, los vasos de 16 oz que da, al precio de su tipo (con o
+ * sin licor). Devuelve el precio por onza y el tamaño de referencia, o nada si ese tipo no tiene precio.
+ */
+function bagCupSale(state: State, flavorId: string) {
+  const liquor = !!state.flavors.find((flavor) => flavor.id === flavorId)?.alcohol;
+  const reference = state.sizes
+    .filter((size) => size.active && size.id !== COOLER_SIZE_ID && size.cups > 0 && size.ounces > 0)
+    .sort((a, b) => Math.abs(a.ounces - 16) - Math.abs(b.ounces - 16))[0];
+  const price = reference && ((liquor ? reference.alcoholPrice : reference.plainPrice) ?? 0);
+  if (!price) return undefined;
+  return {
+    perOunce: price / reference.cups / reference.ounces,
+    name: reference.name,
+    ounces: reference.ounces,
+  };
+}
 
 /** Cómo se nombra un componente en los avisos de costo. */
 export function componentNoun(article: string, name: string) {
@@ -153,40 +171,29 @@ export function mermaMonthReport(state: State, month: string): MermaMonthReport 
     const inCuadre = !cash && loss.type === 'Cierre';
     const cost = loss.unitCost * quantity;
     const report = loss.reportedLossId ? requests.get(loss.reportedLossId)?.reportedLoss : undefined;
+    // MR-19 y MR-23: solo lo que faltó en el cuadre se mide como venta. `lostSaleValue` ya deja en
+    // cero el daño y el vaso reclasificado como vacío.
     let sale = cash ? cost : lostSaleValue(request) * share;
     let saleCups: MermaReportRow['saleCups'];
-    // Líquido suelto. Si iba en un granizado reportado, la venta va en la fila del vaso; y si el vaso
-    // se conservó, no hubo venta perdida.
-    const loose =
-      loss.article.startsWith('liquid:') &&
-      !inCuadre &&
-      (!report || report.saleArticle === loss.article || (!report.saleArticle && report.kind !== 'served'));
-    const rule = loose ? looseLiquidSale(state, loss.article.slice(7)) : undefined;
-    if (rule) {
-      // MR-20: las pérdidas de líquido suelto anteriores a la regla se guardaron sin precio de venta.
-      // No se migran: el valor se calcula al mostrarlas, con los precios de hoy.
-      if (!loss.saleValue) sale = rule.saleValue * quantity;
-      if (sale) saleCups = { cups: quantity / rule.cupOunces, size: rule.cupName };
-    }
-    // MR-21 al mostrar: la bolsa sellada vale los vasos que da su líquido, y el paquete cerrado que
-    // faltó en el cuadre, un granizado con licor por cada vaso. El cierre no guarda ese precio.
-    if (!sale && loss.article.startsWith('sealed_bag:')) {
-      const bag = looseLiquidSale(state, loss.article.slice(11));
-      if (bag) {
+    // MR-21 al mostrar: la bolsa sellada que faltó vale los vasos que da su líquido, y el paquete
+    // cerrado, un granizado con licor por cada vaso. El cierre no guarda ese precio.
+    if (inCuadre && !sale && loss.article.startsWith('sealed_bag:')) {
+      const cup = bagCupSale(state, loss.article.slice(11));
+      if (cup) {
         const ounces = state.settings[0].bagOunces * quantity;
-        sale = bag.saleValue * ounces;
-        saleCups = { cups: ounces / bag.cupOunces, size: bag.cupName };
+        sale = cup.perOunce * ounces;
+        saleCups = { cups: ounces / cup.ounces, size: cup.name };
       }
     }
-    if (!sale && inCuadre && loss.article.startsWith('package:')) {
+    if (inCuadre && !sale && loss.article.startsWith('package:')) {
       const size = state.sizes.find((item) => item.id === loss.article.slice(8));
       const price = size && (size.alcoholPrice ?? size.plainPrice ?? 0) / (size.cups || 1);
       if (price) sale = price * state.settings[0].cupPackageUnits * quantity;
     }
-    // MR-21: coronita, nevera vacía, dulces e insumos valen su costo en las dos medidas; su precio de
-    // venta ya lo lleva el vaso. Vasos, paquetes, bolsas y líquido tienen su propia regla de venta.
-    const ownSale = /^(cup|package|sealed_bag|liquid):/.test(loss.article);
-    const saleAtCost = !cash && !ownSale && !sale;
+    // MR-21 a MR-23: lo demás vale su costo de mercancía en las dos medidas: todo daño (vaso roto,
+    // líquido regado, bolsa rota, granizado que se riega) y lo que no tiene precio de venta propio
+    // (coronita, nevera, dulces, insumos).
+    const saleAtCost = !cash && !sale;
     if (saleAtCost) sale = cost;
     const origin = lossOrigin(loss);
     const type = types.get(origin) ?? {
