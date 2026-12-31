@@ -110,6 +110,35 @@ it('reintenta un mismo comando sin duplicar pagos ni consumos', async () => {
   expect(result.payments.filter((p) => p.eventId === pay.id)).toHaveLength(1);
   expect(result.deliveries.filter((p) => p.eventId === pay.id)).toHaveLength(1);
 });
+it('limita los reintentos con revisión obsoleta y acepta el mismo comando una sola vez', async () => {
+  const command = cmd('taste', { flavorId: ids.flavor });
+  const original = PgBackend.prototype.commit;
+  const commit = vi.spyOn(PgBackend.prototype, 'commit').mockImplementation(function (
+    this: PgBackend,
+    revision,
+    ...args
+  ) {
+    return original.call(this, revision - 1, ...args);
+  });
+  try {
+    const interrupted = await request('commands', { commands: [command] });
+    expect(interrupted.status).toBe(503);
+    expect(interrupted.body.code).toBe('RETRY_SYNC');
+    expect(commit).toHaveBeenCalledTimes(5);
+    expect(await db.receipt(command.id)).toBeNull();
+    commit.mockImplementationOnce(function (this: PgBackend, revision, ...args) {
+      return original.call(this, revision - 1, ...args);
+    });
+    commit.mockImplementation(original);
+    const retry = await request('commands', { commands: [command] });
+    expect(retry.body.results[0].status).toBe('accepted');
+    expect(commit).toHaveBeenCalledTimes(7);
+    await request('commands', { commands: [command] });
+    expect(commit).toHaveBeenCalledTimes(7);
+  } finally {
+    commit.mockRestore();
+  }
+});
 it('reintenta un cobro interrumpido por timeout sin crear una conciliación ni duplicarlo', async () => {
   const state = (await db.load()).state;
   const create = cmd('create_order', {
@@ -281,9 +310,12 @@ it('detecta cambio de revisión y dispositivos desactivados en el servidor', asy
   const loaded = await db.load(),
     c = cmd('taste', { flavorId: ids.flavor });
   const applied = applyCommand(loaded.state, c, cashier, NOW);
-  await expect(db.commit(loaded.revision - 1, c, applied.state, applied.result)).rejects.toThrow(
-    /REVISION_CONFLICT/,
-  );
+  // PostgREST no debe repetir una transacción con la misma revisión obsoleta.
+  await expect(db.commit(loaded.revision - 1, c, applied.state, applied.result)).rejects.toMatchObject({
+    code: 'PT409',
+    message: 'REVISION_CONFLICT',
+  });
+  expect((await db.load()).revision).toBe(loaded.revision);
   const device = (await db.devices()).find((d) => d.id === cashier.deviceId)!;
   await db.saveDevice({ ...device, active: false });
   try {
