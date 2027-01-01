@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { initialState } from '../src/domain/initial.ts';
 import { SupabaseBackend } from '../src/server/backend.ts';
 import { COLLECTIONS, type State } from '../src/domain/types.ts';
+import { RAW_CACHE_FULL_TTL_MS, RAW_CACHE_TTL_MS } from '../src/server/raw-cache.ts';
 
 const branchState = (name: string): State => ({
   ...initialState(),
@@ -182,12 +183,55 @@ describe('V6 raw backend cache', () => {
       for (const branch of ['a', 'b', 'c', 'd', 'e']) await root.forBranch(branch).load();
       await root.forBranch('a').load();
       expect(fake.calls.filter((call) => call === 'dexter_branch_read_state')).toHaveLength(6);
-      vi.advanceTimersByTime(60_001);
+      vi.advanceTimersByTime(RAW_CACHE_FULL_TTL_MS + 1);
       await root.forBranch('a').load();
       expect(fake.calls.filter((call) => call === 'dexter_branch_read_state')).toHaveLength(7);
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('tras una pausa pide solo los cambios, pero renueva la vista de empleados', async () => {
+    vi.useFakeTimers();
+    try {
+      const fake = new FakeSupabase(['a']);
+      const store = backend(fake, 'a');
+      await store.load();
+      vi.advanceTimersByTime(RAW_CACHE_TTL_MS + 1);
+      fake.calls.length = 0;
+      await store.load({ enrich: false });
+      expect(fake.calls).toEqual(['dexter_branch_security']);
+      vi.advanceTimersByTime(RAW_CACHE_FULL_TTL_MS);
+      fake.revisions.set('a', 2);
+      fake.states.set('a', { ...branchState('a'), flavors: [{ id: 'a-flavor', name: 'nuevo' }] as never });
+      fake.calls.length = 0;
+      expect((await store.load({ enrich: false })).state.flavors[0].name).toBe('nuevo');
+      expect(fake.calls).toEqual(['dexter_branch_security', 'dexter_branch_read_delta']);
+
+      const staff = backend(new FakeSupabase(['b']), 'b');
+      const calls = (staff as unknown as { client: FakeSupabase }).client.calls;
+      await staff.loadSync(1, true);
+      vi.advanceTimersByTime(RAW_CACHE_TTL_MS + 1);
+      await staff.loadSync(1, true);
+      expect(calls.filter((call) => call === 'dexter_branch_read_staff_view')).toHaveLength(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('conserva la copia si otro proceso avanzó la revisión antes de guardar', async () => {
+    const fake = new FakeSupabase(['a']);
+    const store = backend(fake, 'a');
+    await store.load();
+    fake.revisions.set('a', 2);
+    fake.states.set('a', { ...branchState('a'), flavors: [{ id: 'otro', name: 'otro equipo' }] as never });
+    await store.commit(2, { type: 'v4' } as never, {}, { ok: true } as never);
+    fake.calls.length = 0;
+    const next = await store.load({ enrich: false });
+    expect(next.revision).toBe(3);
+    expect(next.state.flavors.map((flavor) => flavor.name)).toContain('otro equipo');
+    expect(fake.calls).toEqual(['dexter_branch_security', 'dexter_branch_read_delta']);
+    expect(fake.deltaBases).toEqual([1]);
   });
 
   it('advances a matching cache after a successful commit', async () => {
