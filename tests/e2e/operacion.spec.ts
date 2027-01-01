@@ -1341,7 +1341,8 @@ test('comparte un QR legible y canjea dos de tres cortesías sin consumir la sob
     flavorIds: [ids.flavor],
     stackable: true,
     startsAt: '2026-01-01T00:00:00Z',
-    endsAt: '2027-12-01T00:00:00Z',
+    // Fechas relativas al día de la prueba: con una fecha fija la prueba dejó de pasar el 1-ene-2027.
+    endsAt: new Date(Date.now() + 365 * 86400000).toISOString(),
   });
   const promotion = await execute(
     request,
@@ -1353,7 +1354,7 @@ test('comparte un QR legible y canjea dos de tres cortesías sin consumir la sob
     await execute(request, 'issue_coupon', {
       promotionId: promotion.referenceId,
       courtesy: true,
-      expiresAt: '2027-01-01T00:00:00Z',
+      expiresAt: new Date(Date.now() + 30 * 86400000).toISOString(),
     });
   const coupons = (await snapshot(request)).state.coupons;
   await login(page, 'admin@test.invalid');
