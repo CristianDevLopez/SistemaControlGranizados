@@ -9,7 +9,14 @@ export type RawDelta = {
 export type RawSnapshot = { state: State; revision: number };
 
 export const RAW_CACHE_MAX_LOCALS = 4;
+/** Vistas parciales, y preferencia por una lectura acotada frente a copiar el estado completo. */
 export const RAW_CACHE_TTL_MS = 60_000;
+/**
+ * Inactividad tras la que se descarta el estado completo. Antes de cada uso se consulta la revisión y
+ * se aplican solo los cambios, así que una copia sin uso reciente sigue siendo una base válida.
+ * No sirve para la vista compacta de empleados, cuyos totales dependen de la hora en que se leyó.
+ */
+export const RAW_CACHE_FULL_TTL_MS = 10 * 60_000;
 
 const copy = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
 

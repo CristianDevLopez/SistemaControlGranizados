@@ -2,7 +2,7 @@
 
 ## Qué provoca una lectura completa
 
-Antes del cambio, cobrar o canjear en v4 pedía el contexto de mostrador y después el estado completo. Abrir una tablet y reconectar con una revisión atrasada también podían cargar todas las colecciones. La caché se comparte por local dentro de cada proceso de la función y caduca a los 60 segundos. Un proceso nuevo, la expulsión de la entrada o una revisión que retrocede vuelven a consultar PostgreSQL. Las estadísticas agregadas de producción no indican la ruta, el equipo ni el estado de esa caché.
+Antes del cambio, cobrar o canjear en v4 pedía el contexto de mostrador y después el estado completo. Abrir una tablet y reconectar con una revisión atrasada también podían cargar todas las colecciones. La caché se comparte por local dentro de cada proceso de la función. El estado completo se descarta tras 10 minutos sin uso y, antes de reutilizarlo, se consulta la revisión y se piden solo los cambios; la vista de empleados caduca a los 60 segundos porque sus totales dependen de la hora. Un proceso nuevo, la expulsión de la entrada o una revisión que retrocede vuelven a consultar PostgreSQL. Las estadísticas agregadas de producción no indican la ruta, el equipo ni el estado de esa caché.
 
 El cobro ordinario usa ahora una lectura por pedido que incluye las dependencias de costos, inventario y alertas v4. Reemplazos, créditos, catálogo programado y umbrales semanales conservan el cálculo completo. En caja y apoyo, el inicio del protocolo 6 y la sincronización con cambios leen las colecciones que necesita la vista de empleados. El servidor aplica los permisos y la proyección habituales después de la consulta. La caché de empleados tiene una clave distinta de la administrativa.
 

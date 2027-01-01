@@ -5,6 +5,7 @@ import { counterState } from './counter-state.ts';
 import {
   applyRawDelta,
   changedIds,
+  RAW_CACHE_FULL_TTL_MS,
   RAW_CACHE_TTL_MS,
   createRawCacheStore,
   type RawCacheStore,
@@ -252,7 +253,7 @@ export class SupabaseBackend implements Backend {
     const entry = this.rawCache.peek(key);
     const usable =
       !!entry?.snapshot &&
-      Date.now() - entry.loadedAt <= RAW_CACHE_TTL_MS &&
+      Date.now() - entry.loadedAt <= (scoped ? RAW_CACHE_TTL_MS : RAW_CACHE_FULL_TTL_MS) &&
       entry.snapshot.revision <= targetRevision;
     return this.rawCache.resolve(key, async (previous) => {
       if (usable && previous) {
@@ -491,7 +492,17 @@ export class SupabaseBackend implements Backend {
         this.cacheKey(),
         applyRawDelta(cached.snapshot, { revision: nextRevision, changes: state }),
       );
-    } else {
+    } else if (
+      // Otro proceso avanzó la revisión: la copia anterior sigue siendo válida y el próximo uso pide
+      // los cambios desde ella, incluidos los de esta operación.
+      !(
+        typeof nextRevision === 'number' &&
+        committed.status === 'accepted' &&
+        cached?.snapshot &&
+        cached.snapshot.revision < nextRevision &&
+        !cached.inflight
+      )
+    ) {
       this.rawCache.invalidate(this.cacheKey());
     }
     return committed;
