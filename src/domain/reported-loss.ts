@@ -159,12 +159,14 @@ export function lossQuoteReady(input: Record<string, any>) {
       return false;
   }
 }
+/**
+ * MR-23: un daño reportado se sabe cómo pasó y vale solo su costo de mercancía (vaso, líquido, dulces).
+ * No lleva precio de venta: ese es solo para lo que falta en el cuadre. Los campos `sale*` del reporte
+ * quedan para los reportes anteriores.
+ */
 export function lossPreview(state: State, input: Record<string, any>, at: string) {
   const components: Record<string, number> = {};
   let description = '';
-  let saleValue = 0,
-    saleArticle: string | undefined,
-    saleBasis: string | undefined;
   const add = (article: string, n: number) => {
     if (n) components[article] = (components[article] ?? 0) + n;
   };
@@ -185,16 +187,10 @@ export function lossPreview(state: State, input: Record<string, any>, at: string
       'Selecciona tamaño y uno o dos sabores.',
     );
     // E-05: se botó el líquido (y los dulces) y se volvió a servir en el mismo vaso. El vaso no se
-    // pierde y la venta sigue, así que no cuenta como venta perdida.
+    // pierde.
     const keptCup = input.keptCup === true;
     if (!keptCup) add('cup:' + size.id, size.cups * qty);
     for (const id of ids) add('liquid:' + id, (size.ounces * qty) / ids.length);
-    const alcohol = ids.some((id) => state.flavors.find((f) => f.id === id)?.alcohol);
-    if (!keptCup) {
-      saleArticle = 'cup:' + size.id;
-      saleValue = ((alcohol ? size.alcoholPrice : size.plainPrice) ?? 0) / size.cups;
-      saleBasis = `Precio de ${size.name} ${alcohol ? 'con licor' : 'sin licor'}`;
-    }
     if (input.withCandy === true)
       for (const [id, n] of Object.entries(candyRecipe(state, size.id))) add(id, n * qty);
     description = `${qty} granizado(s) ${size.name} · ${ids.map((id) => state.flavors.find((f) => f.id === id)!.name).join(' / ')}${input.withCandy ? ' · con dulces' : ''}${keptCup ? ' · se conservó el vaso' : ''}`;
@@ -263,7 +259,6 @@ export function lossPreview(state: State, input: Record<string, any>, at: string
     costMissing,
     photoRequired,
     description,
-    ...(saleArticle && { saleArticle, saleValue, saleBasis }),
   };
 }
 export function prepareReportedLoss(

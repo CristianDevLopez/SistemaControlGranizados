@@ -4512,3 +4512,156 @@ td > .flavor-photo-badge {
     font-size: 13px;
   }
 }
+
+/* Informe de mermas del mes · Inventario › Mermas y rendimiento */
+.merma-report-panel {
+  margin-bottom: 22px;
+}
+.merma-report {
+  --merma-cuadre: #c2571a;
+  --merma-damage: #2370cd;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 18px;
+  padding: 18px 22px 22px;
+}
+.merma-report-month {
+  max-width: 16rem;
+}
+.merma-report-headline {
+  font-family: Manrope, 'DM Sans', Arial, sans-serif;
+  font-size: clamp(18px, 3.2vw, 24px);
+  font-weight: 750;
+  line-height: 1.25;
+  letter-spacing: -0.03em;
+  color: var(--ink);
+  text-wrap: balance;
+}
+.merma-report-note,
+.merma-report-legend {
+  font-size: 12px;
+}
+.merma-report .stats-grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+}
+.merma-report .stat {
+  min-width: 0;
+}
+.merma-report .stat > strong {
+  font-size: 22px;
+  overflow-wrap: anywhere;
+}
+.merma-report .stat small {
+  font-size: 12px;
+}
+.merma-report-block {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: 8px;
+}
+.merma-report-heading {
+  flex-wrap: wrap;
+}
+.merma-report-lists {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr));
+  gap: 18px 28px;
+}
+.merma-report-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+}
+.merma-report-legend i {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  margin-right: 6px;
+  border-radius: 2px;
+}
+.merma-report-legend i,
+.merma-report-bars i {
+  background: var(--merma-cuadre);
+}
+.merma-report-legend i.damage,
+.merma-report-bars i.damage {
+  background: var(--merma-damage);
+}
+.merma-report-bars {
+  display: flex;
+  align-items: flex-end;
+  gap: 3px;
+  height: 150px;
+  border-bottom: 1px solid var(--line);
+}
+.merma-report-bars > div {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding-top: 2px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 2px;
+}
+.merma-report-bars i {
+  flex: none;
+  width: 100%;
+  max-width: 24px;
+  min-height: 2px;
+}
+.merma-report-bars i:first-child {
+  border-radius: 4px 4px 0 0;
+}
+.merma-report-days {
+  display: flex;
+  gap: 3px;
+  color: var(--muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.merma-report-days span {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  justify-content: center;
+  white-space: nowrap;
+}
+.merma-report-table th,
+.merma-report-table td {
+  padding: 10px 0 10px 12px;
+}
+.merma-report-table th {
+  background: none;
+}
+.merma-report-table th:first-child,
+.merma-report-table td:first-child {
+  width: 100%;
+  padding-left: 0;
+  overflow-wrap: anywhere;
+}
+.merma-report-table td strong {
+  color: var(--ink);
+}
+.merma-report-table td small {
+  font-size: 11px;
+}
+.merma-report-table .v {
+  text-align: right;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+@media (max-width: 650px) {
+  .merma-report {
+    padding: 16px;
+  }
+  .merma-report .stats-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .merma-report-bars,
+  .merma-report-days {
+    gap: 2px;
+  }
+}

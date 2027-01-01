@@ -46,9 +46,16 @@ export function currentMerma(state: State, request: Request) {
   );
 }
 
+/**
+ * MR-19 y MR-23: precio de venta de lo que faltó en el cuadre, que es lo único que se mide como venta.
+ * Un daño (reportado, de transporte o de dulces) y el vaso que se reclasificó como vacío valen solo su
+ * costo de mercancía, aunque un reporte anterior haya guardado un precio de venta.
+ */
 export function lostSaleValue(request: Request) {
   const loss = request.merma;
-  return !loss || loss.article === 'cash' || loss.emptyCup ? 0 : loss.saleValue * loss.quantity;
+  return !loss || loss.type !== 'Cierre' || loss.article === 'cash' || loss.emptyCup
+    ? 0
+    : loss.saleValue * loss.quantity;
 }
 
 export function canReclassifyServedLoss(loss: Merma) {

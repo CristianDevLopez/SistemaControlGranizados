@@ -1,15 +1,8 @@
-import { api } from '../lib/api.ts';
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 import { useApp } from '../lib/store.tsx';
 import { articles } from '../domain/engine.ts';
 import { presentations } from '../domain/v5-inventory.ts';
-import {
-  lossPreview,
-  lossQuoteInput,
-  lossQuoteReady,
-  lossReasons,
-  type ReportedLoss,
-} from '../domain/reported-loss.ts';
+import { lossPreview, lossReasons, type ReportedLoss } from '../domain/reported-loss.ts';
 import { addDays, businessDay } from '../domain/business-date.ts';
 import { date, FieldsForm, Modal, money, type Field } from './components.tsx';
 
@@ -53,31 +46,8 @@ export function ReportLoss({ onClose }: { onClose: () => void }) {
   try {
     preview = lossPreview(state, { ...values, kind, candyMode: mode }, new Date().toISOString());
   } catch {}
-  type CostPreview = Pick<
-    ReturnType<typeof lossPreview>,
-    'estimatedCost' | 'costMissing' | 'photoRequired' | 'description'
-  >;
-  // Solo se consulta el costo cuando la pérdida tiene lo necesario, y no con cada letra de «¿Qué?».
-  const quoteBody = lossQuoteInput(values, kind, mode);
-  const quoteKey = JSON.stringify(quoteBody);
-  const quoteReady = lossQuoteReady(quoteBody);
-  const [quote, setQuote] = useState<{ key: string; value: CostPreview }>();
-  useEffect(() => {
-    if (actor.role === 'admin' || !app.online || !quoteReady) return;
-    let alive = true;
-    const timer = setTimeout(() => {
-      void api<CostPreview>('loss-preview', JSON.parse(quoteKey))
-        .then((value) => {
-          if (alive) setQuote({ key: quoteKey, value });
-        })
-        .catch(() => {});
-    }, 350);
-    return () => {
-      alive = false;
-      clearTimeout(timer);
-    };
-  }, [quoteKey, quoteReady, actor.role, app.online]);
-  const costPreview = actor.role === 'admin' ? preview : quote?.key === quoteKey ? quote.value : undefined;
+  // El costo de una pérdida lo ve solo un admin. Quien reporta desde caja no lo consulta ni lo ve.
+  const costPreview = actor.role === 'admin' ? preview : undefined;
   const fields: Field[] = [
     {
       name: 'kind',

@@ -71,3 +71,24 @@ it('lo escrito en «¿Qué?» no cambia el costo, la foto obligatoria ni los cos
     lossQuoteInput({ what: 'V' }, 'other', 'closed'),
   );
 });
+
+it('MR-23 ningún daño reportado lleva precio de venta: vale su costo de mercancía', () => {
+  const previews = [
+    lossPreview(state, { kind: 'served', sizeId: size, flavorIds: [ids.flavor] }, NOW),
+    lossPreview(state, { kind: 'served', sizeId: size, flavorIds: [ids.flavor], keptCup: true }, NOW),
+    lossPreview(state, { kind: 'open_bag', flavorId: ids.flavor, fraction: 0.5 }, NOW),
+    lossPreview(state, { kind: 'sealed_bag', flavorId: ids.flavor, quantity: 2 }, NOW),
+    lossPreview(state, { kind: 'cups', sizeId: size, quantity: 2 }, NOW),
+    lossPreview(
+      state,
+      { kind: 'other', what: 'Falla de máquina', article: 'liquid:' + ids.plain, quantity: 80 },
+      NOW,
+    ),
+  ];
+  for (const preview of previews) {
+    expect(preview).not.toHaveProperty('saleArticle');
+    expect(preview).not.toHaveProperty('saleValue');
+    expect(preview).not.toHaveProperty('saleBasis');
+    expect(Object.keys(preview.components).length).toBeGreaterThan(0);
+  }
+});

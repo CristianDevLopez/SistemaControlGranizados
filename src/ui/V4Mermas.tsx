@@ -40,7 +40,7 @@ const shortDate = new Intl.DateTimeFormat('es-CO', {
 });
 const dayText = (day: string) => shortDate.format(new Date(day + 'T12:00:00Z'));
 
-function turnLabel(shift?: Shift) {
+export function turnLabel(shift?: Shift) {
   if (!shift) return 'Sin turno asociado';
   return [date(shift.openedAt ?? shift.requestedAt), shift.closedAt && date(shift.closedAt)]
     .filter(Boolean)
@@ -139,6 +139,8 @@ function LossHistory({ request }: { request: Request }) {
         .filter((item) => item.merma?.reportedLossId === reportRequest?.id && !item.merma?.superseded)
         .reduce((sum, item) => sum + lostSaleValue(item), 0)
     : lostSaleValue(request);
+  // MR-23: lo que no faltó en un cuadre es un daño y vale solo su costo de mercancía.
+  const atCost = loss.article !== 'cash' && loss.type !== 'Cierre' && loss.type !== 'Efectivo';
   return (
     <div className="loss-history-detail">
       <p>
@@ -185,18 +187,27 @@ function LossHistory({ request }: { request: Request }) {
         <EvidenceButton key={id} id={id} />
       ))}
       <h3>Componentes y valoración</h3>
-      <p>
-        Costo {money(cost)} · Valor de venta {money(sales)}
-      </p>
-      <p>
-        {loss.saleBasis ??
-          report?.saleBasis ??
-          (loss.article === 'cash'
-            ? 'Importe faltante de efectivo'
-            : loss.saleValue
-              ? 'Valor registrado en la operación original'
-              : 'Sin valor de venta registrado')}
-      </p>
+      {atCost ? (
+        <>
+          <p>Costo de mercancía {money(cost)}</p>
+          <p>Es un daño: vale su costo de mercancía y no lleva precio de venta.</p>
+        </>
+      ) : (
+        <>
+          <p>
+            Costo {money(cost)} · Valor de venta {money(sales)}
+          </p>
+          <p>
+            {loss.saleBasis ??
+              report?.saleBasis ??
+              (loss.article === 'cash'
+                ? 'Importe faltante de efectivo'
+                : loss.saleValue
+                  ? 'Valor registrado en la operación original'
+                  : 'Sin valor de venta registrado')}
+          </p>
+        </>
+      )}
       <ul>
         {breakdown ? (
           Object.entries(breakdown).map(([article, row]) => (

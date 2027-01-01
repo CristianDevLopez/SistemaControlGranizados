@@ -493,9 +493,12 @@ describe('fotos y costo de mermas', () => {
       [cashier.id, branch],
     );
     const sizeId = (await db.forBranch(branch).load()).state.sizes[0].id;
-    const preview = await call(cashier, 'loss-preview', {
-      body: { kind: 'served', candyMode: 'closed', sizeId, flavorIds: [ids.flavor], quantity: 1 },
-    });
+    const body = { kind: 'served', candyMode: 'closed', sizeId, flavorIds: [ids.flavor], quantity: 1 };
+    // Caja no recibe costos, ni siquiera con permiso de inventario y turno abierto.
+    const refused = await call(cashier, 'loss-preview', { body });
+    expect(refused.status).toBe(403);
+    expect(refused.body).not.toHaveProperty('estimatedCost');
+    const preview = await call(admin, 'loss-preview', { body });
     expect(preview.status, JSON.stringify(preview.body)).toBe(200);
     expect(preview.body).toMatchObject({
       estimatedCost: expect.any(Number),

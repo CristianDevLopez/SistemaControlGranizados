@@ -2,7 +2,7 @@ import { expect, it } from 'vitest';
 import { applyCommand, stockBalances } from '../src/domain/engine.ts';
 import { lostSaleValue } from '../src/domain/mermas.ts';
 import { surplusChoices } from '../src/domain/loss-surplus.ts';
-import { revalueCurrentMonthLosses } from '../src/domain/loss-valuation.ts';
+import { lossCostBreakdown, revalueCurrentMonthLosses } from '../src/domain/loss-valuation.ts';
 import { servedCupLoss } from '../src/domain/v4-runtime.ts';
 import type { Count, Request, State } from '../src/domain/types.ts';
 import { admin, approveChange, cashier, cmd, fixture, ids, NOW, other, run } from './support/fixture.ts';
@@ -248,7 +248,9 @@ it.each([false, true])(
     ).state;
     const losses = applied.requests.filter((item) => item.merma);
     expect(losses.length).toBeGreaterThan(2);
-    expect(losses.reduce((sum, request) => sum + lostSaleValue(request), 0)).toBe(14000);
+    // MR-23: un granizado que se riega es un daño. Vale su costo de mercancía, sin venta perdida.
+    expect(losses.reduce((sum, request) => sum + lostSaleValue(request), 0)).toBe(0);
+    expect(losses.every((request) => !request.merma!.saleValue)).toBe(true);
     expect(losses.every((request) => request.merma!.state === (recoverable ? 'open' : 'lost'))).toBe(true);
     if (!recoverable) expect(losses[0].merma!.history[0].notes).toContain('Se derramó');
   },
@@ -415,9 +417,143 @@ it('B-03 actualiza solo componentes sin costo real del mes operativo e incluye p
     notes: '',
   });
   revalueCurrentMonthLosses(state, next, NOW, admin.id);
-  expect(next.requests.map((request) => request.merma?.unitCost)).toEqual([170, 90, 0]);
+  // MR-15: la de septiembre no tenía costo y lo recibe de la primera compra posterior, como estimado.
+  expect(next.requests.map((request) => request.merma?.unitCost)).toEqual([170, 90, 170]);
   expect(next.requests[0].merma).toMatchObject({ state: 'lost', costMissing: false });
   expect(next.requests[0].merma?.history[0]).toMatchObject({ by: admin.id, at: NOW });
+  expect(next.requests[0].merma?.costBreakdown?.[cup]).toEqual({
+    quantity: 1,
+    unitCost: 170,
+    source: 'real',
+  });
+  expect(next.requests[2].merma).toMatchObject({
+    costMissing: false,
+    costBreakdown: { [cup]: { quantity: 1, unitCost: 170, source: 'estimated', purchaseAt: NOW } },
+  });
+});
+
+function purchase(state: State, article: string, unitCost: number, at: string) {
+  state.shipments.push({
+    id: crypto.randomUUID(),
+    by: admin.id,
+    from: 'Tarazá',
+    at,
+    supplier: 'Prueba',
+    items: [{ article, quantity: 10, unitCost }],
+    status: 'received',
+    notes: '',
+  });
+}
+
+it('MR-15 valora con la primera compra posterior, como estimado, cuando no hay compra anterior', () => {
+  const { state, cup } = scenario();
+  const pack = cup.replace('cup:', 'package:');
+  const units = state.settings[0].cupPackageUnits;
+  expect(lossCostBreakdown(state, { [cup]: 2 }, closingAt)[cup]).toEqual({
+    quantity: 2,
+    unitCost: 0,
+    source: 'missing',
+  });
+  purchase(state, pack, 10200, '2026-10-25T15:00:00.000Z');
+  purchase(state, pack, 15000, '2026-10-27T15:00:00.000Z');
+  // La compra que sigue a la pérdida, no la más reciente.
+  expect(lossCostBreakdown(state, { [cup]: 2 }, closingAt)[cup]).toEqual({
+    quantity: 2,
+    unitCost: 10200 / units,
+    source: 'estimated',
+    purchaseAt: '2026-10-25T15:00:00.000Z',
+  });
+  // Con una compra anterior, manda esa y el costo es real.
+  purchase(state, pack, 9000, '2026-10-20T15:00:00.000Z');
+  expect(lossCostBreakdown(state, { [cup]: 2 }, closingAt)[cup]).toEqual({
+    quantity: 2,
+    unitCost: 9000 / units,
+    source: 'real',
+  });
+});
+
+it('MR-15 completa la pérdida sin costo de un mes anterior aunque la compra ya existiera', () => {
+  const { state, count, cup } = scenario();
+  const september = '2026-09-23T15:00:00.000Z';
+  const old = { ...count, id: crypto.randomUUID(), at: september };
+  // Caso real de diciembre: el vaso se perdió el 8, la compra se registró el 10 y quedó «sin costo».
+  purchase(state, cup, 510, '2026-09-25T15:00:00.000Z');
+  approvedLoss(state, cup, old, {
+    quantity: 2,
+    costMissing: true,
+    shiftId: undefined,
+    accountingAt: september,
+    components: { [liquid]: 12 },
+    unitCost: 300,
+    costBreakdown: {
+      [cup]: { quantity: 2, unitCost: 0, source: 'missing' },
+      [liquid]: { quantity: 12, unitCost: 50, source: 'real' },
+    },
+  });
+  // Una pérdida del mismo mes cuyo costo ya salió de una compra no se toca.
+  approvedLoss(state, cup, old, {
+    shiftId: undefined,
+    accountingAt: september,
+    unitCost: 90,
+    costBreakdown: {
+      [cup]: { quantity: 1, unitCost: 90, source: 'estimated', purchaseAt: '2026-09-24T15:00:00.000Z' },
+    },
+  });
+  const next = structuredClone(state);
+  purchase(next, sealed, 32000, NOW);
+  revalueCurrentMonthLosses(state, next, NOW, admin.id);
+  expect(next.requests[0].merma).toMatchObject({
+    costMissing: false,
+    unitCost: (2 * 510 + 12 * 50) / 2,
+    costBreakdown: {
+      [cup]: { quantity: 2, unitCost: 510, source: 'estimated', purchaseAt: '2026-09-25T15:00:00.000Z' },
+      [liquid]: { quantity: 12, unitCost: 50, source: 'real' },
+    },
+  });
+  expect(next.requests[0].merma?.history.at(-1)?.notes).toBe(
+    `Costo actualizado de $600 a $1620 COP · ${cup}`,
+  );
+  expect(next.requests[1].merma).toMatchObject({ unitCost: 90 });
+  expect(next.requests[1].merma?.history).toEqual([]);
+});
+
+it('MR-15 la compra reemplaza el costo provisional de un mes anterior y respeta el que ya salió de una compra', () => {
+  const { state, count, cup } = scenario();
+  const september = '2026-09-23T15:00:00.000Z';
+  const old = { ...count, id: crypto.randomUUID(), at: september };
+  const past = { shiftId: undefined, accountingAt: september };
+  // Costo puesto a mano o de catálogo: es provisional.
+  approvedLoss(state, cup, old, {
+    ...past,
+    unitCost: 400,
+    costBreakdown: { [cup]: { quantity: 1, unitCost: 400, source: 'estimated' } },
+  });
+  // Costo estimado con una compra anterior: ya no cambia fuera de su mes.
+  approvedLoss(state, cup, old, {
+    ...past,
+    unitCost: 300,
+    costBreakdown: {
+      [cup]: { quantity: 1, unitCost: 300, source: 'estimated', purchaseAt: '2026-09-24T15:00:00.000Z' },
+    },
+  });
+  const next = structuredClone(state);
+  purchase(next, cup, 510, NOW);
+  revalueCurrentMonthLosses(state, next, NOW, admin.id);
+  expect(next.requests[0].merma).toMatchObject({
+    unitCost: 510,
+    costBreakdown: { [cup]: { quantity: 1, unitCost: 510, source: 'estimated', purchaseAt: NOW } },
+  });
+  expect(next.requests[1].merma).toMatchObject({ unitCost: 300 });
+  expect(next.requests[1].merma?.history).toEqual([]);
+});
+
+it('MR-15 deja «sin costo» lo que nunca se ha comprado', () => {
+  const { state, count, cup } = scenario();
+  approvedLoss(state, cup, count, { state: 'lost', costMissing: true });
+  const next = structuredClone(state);
+  purchase(next, sealed, 32000, NOW);
+  revalueCurrentMonthLosses(state, next, NOW, admin.id);
+  expect(next.requests[0].merma).toMatchObject({ unitCost: 0, costMissing: true });
 });
 
 it('B-09 excluye el intento reemplazado y conserva el descarte con usuario y fecha', () => {
